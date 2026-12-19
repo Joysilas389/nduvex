@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { profileFile } from "./engine/client";
 import type { DatasetProfile } from "./types";
 import { Landing } from "./components/Landing";
+import { LogoMark, Wordmark } from "./components/Logo";
 import { ProgressView, overall, type ProgressState } from "./components/ProgressView";
 import { ProfileView } from "./components/ProfileView";
 
@@ -52,8 +53,8 @@ export default function App() {
       <nav className="navbar bg-body border-bottom shadow-sm sticky-top">
         <div className="container-xl flex-nowrap">
           <button className="navbar-brand btn btn-link text-decoration-none text-body d-flex align-items-center gap-2 p-0 m-0" onClick={() => setView({ kind: "landing" })} aria-label="NDUVEX home">
-            <span className="brand-mark"><i className="bi bi-grid-3x3-gap-fill" /></span>
-            <span className="fw-bold">NDUVEX</span>
+            <span className="brand-mark"><LogoMark size={30} color="#fff" /></span>
+            <Wordmark className="fw-bold" />
             <span className="text-body-secondary small d-none d-md-inline">Natural Data Understanding</span>
           </button>
           <div className="d-flex align-items-center gap-2">
