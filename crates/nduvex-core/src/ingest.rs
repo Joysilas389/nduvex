@@ -14,6 +14,7 @@
 use std::fs::File;
 use std::io::{BufReader, Cursor, Read};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use arrow::array::RecordBatch;
@@ -101,6 +102,24 @@ pub struct Ingested {
     pub info: SourceInfo,
     pub schema: SchemaRef,
     pub batches: Box<dyn Iterator<Item = Result<RecordBatch>> + Send>,
+    /// Work consumed so far, in `progress_unit`s (bytes or rows).
+    pub progress: Arc<AtomicU64>,
+    pub progress_total: u64,
+    pub progress_unit: &'static str,
+}
+
+/// Reader wrapper that counts bytes consumed, for progress reporting.
+struct CountingReader<R> {
+    inner: R,
+    count: Arc<AtomicU64>,
+}
+
+impl<R: Read> Read for CountingReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.count.fetch_add(n as u64, Ordering::Relaxed);
+        Ok(n)
+    }
 }
 
 /// Open a source and return its metadata and a lazy batch stream.
@@ -231,10 +250,15 @@ fn open_delimited(
         .map(|f| Field::new(f.name(), DataType::Utf8, true))
         .collect();
     let schema: SchemaRef = Arc::new(Schema::new(fields));
+    let progress = Arc::new(AtomicU64::new(0));
+    let counted = CountingReader {
+        inner: source.open()?,
+        count: progress.clone(),
+    };
     let reader = arrow::csv::ReaderBuilder::new(schema.clone())
         .with_format(format)
         .with_batch_size(opts.batch_size)
-        .build(source.open()?)?;
+        .build(counted)?;
     Ok(Ingested {
         info: SourceInfo {
             name: source.name(),
@@ -246,6 +270,9 @@ fn open_delimited(
         },
         schema,
         batches: Box::new(reader.map(|r| r.map_err(NduError::from))),
+        progress,
+        progress_total: size_bytes,
+        progress_unit: "bytes",
     })
 }
 
@@ -256,14 +283,20 @@ fn open_parquet(
     size_bytes: u64,
 ) -> Result<Ingested> {
     use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
-    let reader = match source {
-        Source::Path(p) => ParquetRecordBatchReaderBuilder::try_new(File::open(p)?)?
-            .with_batch_size(opts.batch_size)
-            .build()?,
-        Source::Bytes { data, .. } => ParquetRecordBatchReaderBuilder::try_new(data.clone())?
-            .with_batch_size(opts.batch_size)
-            .build()?,
+    let (reader, total_rows) = match source {
+        Source::Path(p) => {
+            let b = ParquetRecordBatchReaderBuilder::try_new(File::open(p)?)?;
+            let n = b.metadata().file_metadata().num_rows() as u64;
+            (b.with_batch_size(opts.batch_size).build()?, n)
+        }
+        Source::Bytes { data, .. } => {
+            let b = ParquetRecordBatchReaderBuilder::try_new(data.clone())?;
+            let n = b.metadata().file_metadata().num_rows() as u64;
+            (b.with_batch_size(opts.batch_size).build()?, n)
+        }
     };
+    let progress = Arc::new(AtomicU64::new(0));
+    let counter = progress.clone();
     let schema = arrow::array::RecordBatchReader::schema(&reader);
     Ok(Ingested {
         info: SourceInfo {
@@ -275,6 +308,14 @@ fn open_parquet(
             raw_text_columns: false,
         },
         schema,
-        batches: Box::new(reader.map(|r| r.map_err(NduError::from))),
+        batches: Box::new(reader.map(move |r| {
+            if let Ok(b) = &r {
+                counter.fetch_add(b.num_rows() as u64, Ordering::Relaxed);
+            }
+            r.map_err(NduError::from)
+        })),
+        progress,
+        progress_total: total_rows,
+        progress_unit: "rows",
     })
 }

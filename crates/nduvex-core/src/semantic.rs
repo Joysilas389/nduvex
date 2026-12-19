@@ -36,6 +36,30 @@ pub enum VariableKind {
     Mixed,
 }
 
+impl VariableKind {
+    /// Human-readable name used in explanations.
+    pub fn label(self) -> &'static str {
+        use VariableKind::*;
+        match self {
+            Empty => "empty",
+            Constant => "constant",
+            Identifier => "identifier",
+            NumericCode => "numeric code",
+            Binary => "binary",
+            Categorical => "categorical",
+            CategoricalCode => "categorical code",
+            OrdinalScore => "ordinal score",
+            Count => "count",
+            ContinuousMeasurement => "measurement",
+            Proportion => "proportion",
+            Percentage => "percentage",
+            Date => "date",
+            FreeText => "free text",
+            Mixed => "mixed",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Candidate {
     pub kind: VariableKind,
@@ -357,8 +381,9 @@ pub fn assess(c: &ColumnProfile) -> SemanticAssessment {
     });
     if cands.len() > 1 && cands[0].support == cands[1].support {
         unresolved.push(format!(
-            "Interpretations '{:?}' and '{:?}' are equally supported by the values.",
-            cands[0].kind, cands[1].kind
+            "'{}' and '{}' are equally supported by the values.",
+            cands[0].kind.label(),
+            cands[1].kind.label()
         ));
     }
     SemanticAssessment {

@@ -401,6 +401,7 @@ impl ColumnAccumulator {
         shapes.truncate(8);
 
         let date_summary = dates.map(|d| DateSummary {
+            histogram: d.histogram.clone(),
             count: d.count,
             min: civil_from_days(d.min as i64),
             max: civil_from_days(d.max as i64),
@@ -496,6 +497,8 @@ pub struct DateSummary {
     pub max: String,
     pub median: String,
     pub layouts: BTreeMap<DateLayout, u64>,
+    /// Bin edges are days since 1970-01-01.
+    pub histogram: super::numeric::Histogram,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

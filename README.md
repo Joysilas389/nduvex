@@ -17,8 +17,19 @@ What works today:
 * Value-first semantic interpretation: identifier, numeric code, categorical code, ordinal score, count, measurement, proportion, date, free text… each with evidence, support level and stated ambiguity; units read from column names.
 * Findings with method, version, parameters, evidence, alternatives and limitations: duplicate rows, missingness blocks, placeholder values (`-999`, isolated zeros), censored values (`<20`), label variants (`Female`/`female`), day-first vs month-first dates, repeated identifiers (longitudinal structure), and more.
 * Nothing is ever modified, and no detection is reported as a confirmed error.
+* Histograms (with far outliers counted separately, not drawn), Pearson and Spearman correlations, a missingness map and live progress reporting.
 
-## Try it
+## Web app (runs entirely in your browser)
+
+`web/` is a React + TypeScript interface that runs the real NDUVEX engine compiled to WebAssembly. Files are read and analysed on the user's device; nothing is uploaded, and the page's Content Security Policy blocks connections to other sites. It shows live ingestion progress, an overview of what each variable appears to be, a column explorer (interpretations with evidence, distributions, quantiles, value kinds, missing-value markers), findings with a GlassBox inspector (method, parameters, evidence, alternatives, limitations, affected rows), a missingness map, a correlation matrix and a raw data preview, in light and dark themes.
+
+```bash
+cd web && npm ci && npm run wasm && npm run samples && npm run dev
+```
+
+It deploys to GitHub Pages from `main` through `.github/workflows/pages.yml` (Settings → Pages → Source: GitHub Actions).
+
+## Try the CLI
 
 ```bash
 cargo run --release -p nduvex-cli -- profile testdata/clinical.csv

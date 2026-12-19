@@ -41,7 +41,7 @@ The repository was empty when work started on 2026-12-19: no commits, no code, n
                  └──────────────────────────────┘                  └─────────────────────────────────────┘
 ```
 
-Crates today: `nduvex-core` (engine) and `nduvex-cli` (`nduvex profile <file>`). Planned: `nduvex-wasm` (browser bindings), `nduvex-server` (only when multi-user or very large datasets need it), `nduvex-py` (Python bindings).
+Crates today: `nduvex-core` (engine), `nduvex-cli` (`nduvex profile <file>`) and `nduvex-wasm` (browser build with a small C-style ABI and no generated glue). Planned: `nduvex-server` (only when multi-user or very large datasets need it), `nduvex-py` (Python bindings).
 
 ## 4. Internal dataset representation
 
@@ -120,7 +120,7 @@ The interface is to be built to the standard of a world-class senior front-end e
 | 2 | Typed view; relationship discovery (identities, date arithmetic, functional dependencies, conditional missingness such as "pregnancy status missing exactly when sex is male"); unit-scale mixtures (e.g. haemoglobin in g/dL vs g/L) | Next |
 | 3 | Unsupervised and supervised detectors (§8), contextual and temporal anomalies, method comparison | |
 | 4 | Remediation plans, previews, approval, versioned execution, rollback, re-validation | |
-| 5 | WebAssembly bindings and the GitHub Pages application with GlassBox | Starts alongside Phase 2 |
+| 5 | WebAssembly bindings and the GitHub Pages application with GlassBox | First version done: profile, findings inspector, missingness map, correlations |
 | 6 | Reports, readiness assessments | |
 | 7 | Optimisation and comparative benchmarks | |
 

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/nduvex-core", "crates/nduvex-cli"]
+members = ["crates/nduvex-core", "crates/nduvex-cli", "crates/nduvex-wasm"]
 
 [workspace.package]
 version = "0.1.0"
@@ -10,7 +10,7 @@ repository = "https://github.com/Joysilas389/nduvex"
 rust-version = "1.85"
 
 [workspace.dependencies]
-arrow = { version = "60", default-features = false, features = ["csv", "prettyprint"] }
+arrow = { version = "60", default-features = false, features = ["csv"] }
 parquet = { version = "60", default-features = false, features = ["arrow", "snap"] }
 rayon = "1.12"
 serde = { version = "1", features = ["derive"] }
@@ -24,3 +24,10 @@ bytes = "1"
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# Browser build: small and fast to download.
+[profile.wasm]
+inherits = "release"
+opt-level = "s"
+strip = true
+panic = "abort"

@@ -28,3 +28,24 @@ jobs:
         run: cargo test --all
       - name: Core builds for WebAssembly
         run: cargo check -p nduvex-core --target wasm32-unknown-unknown --no-default-features
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Type-check and build the web app
+        working-directory: web
+        run: |
+          npm ci
+          npm run wasm
+          npm run samples
+          npm run build

@@ -12,6 +12,7 @@ pub mod checks;
 pub mod column;
 pub mod hll;
 pub mod numeric;
+pub mod sample;
 pub mod token;
 
 use std::collections::HashMap;
@@ -26,9 +27,32 @@ use column::{ColumnAccumulator, ColumnProfile, RowBits};
 pub const ENGINE: &str = "nduvex-core";
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-#[derive(Debug, Clone, Default)]
+/// Progress report: `done` of `total` units of the named stage.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Progress {
+    pub stage: &'static str,
+    pub done: u64,
+    pub total: u64,
+    pub unit: &'static str,
+    pub rows: u64,
+}
+
+pub type ProgressFn = std::sync::Arc<dyn Fn(Progress) + Send + Sync>;
+
+#[derive(Clone, Default)]
 pub struct ProfileOptions {
     pub ingest: IngestOptions,
+    /// Called after every batch and at each stage boundary.
+    pub progress: Option<ProgressFn>,
+}
+
+impl std::fmt::Debug for ProfileOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProfileOptions")
+            .field("ingest", &self.ingest)
+            .field("progress", &self.progress.is_some())
+            .finish()
+    }
 }
 
 /// Exact duplicate rows: every later copy points at the first occurrence.
@@ -60,6 +84,10 @@ pub struct DatasetProfile {
     pub columns: Vec<ColumnProfile>,
     pub duplicates: DuplicateSummary,
     pub findings: Vec<Finding>,
+    /// First rows exactly as read, for display.
+    pub preview: Vec<Vec<Option<String>>>,
+    pub missing_matrix: sample::MissingMatrix,
+    pub correlations: sample::Correlations,
     pub run: RunInfo,
     /// Per-column missingness bitmaps, aligned with `columns`.
     #[serde(skip)]
@@ -84,7 +112,7 @@ fn mix(h: u64, x: u64) -> u64 {
 /// Profile a source end to end.
 pub fn profile(source: &Source, opts: &ProfileOptions) -> Result<DatasetProfile> {
     let start = Clock::start();
-    let ing = ingest::open(source, &opts.ingest)?;
+    let mut ing = ingest::open(source, &opts.ingest)?;
     let mut accs: Vec<ColumnAccumulator> = ing
         .schema
         .fields()
@@ -98,8 +126,9 @@ pub fn profile(source: &Source, opts: &ProfileOptions) -> Result<DatasetProfile>
     let mut group_seen: HashMap<u64, ()> = HashMap::new();
     let mut rows = 0u64;
     let mut batches = 0u64;
+    let mut sampler = sample::RowSampler::new(accs.len());
 
-    for batch in ing.batches {
+    for batch in ing.batches.by_ref() {
         let batch = batch?;
         let n = batch.num_rows();
         let cols = batch.columns();
@@ -117,6 +146,7 @@ pub fn profile(source: &Source, opts: &ProfileOptions) -> Result<DatasetProfile>
             acc.push_array(col, rows, h)?;
         }
 
+        sampler.push_batch(&batch, rows);
         for i in 0..n {
             let mut h = 0xCBF2_9CE4_8422_2325u64;
             for ch in &cell_hashes {
@@ -140,6 +170,27 @@ pub fn profile(source: &Source, opts: &ProfileOptions) -> Result<DatasetProfile>
         }
         rows += n as u64;
         batches += 1;
+        if let Some(cb) = &opts.progress {
+            cb(Progress {
+                stage: "profiling",
+                done: ing
+                    .progress
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                    .min(ing.progress_total),
+                total: ing.progress_total,
+                unit: ing.progress_unit,
+                rows,
+            });
+        }
+    }
+    if let Some(cb) = &opts.progress {
+        cb(Progress {
+            stage: "analysing",
+            done: 0,
+            total: 1,
+            unit: "steps",
+            rows,
+        });
     }
     drop(first_seen);
 
@@ -155,12 +206,41 @@ pub fn profile(source: &Source, opts: &ProfileOptions) -> Result<DatasetProfile>
         })
         .collect();
 
+    use crate::semantic::VariableKind as K;
+    let eligible: Vec<usize> = columns
+        .iter()
+        .filter(|c| {
+            let k = c
+                .semantic
+                .as_ref()
+                .and_then(|s| s.primary())
+                .map(|p| p.kind);
+            matches!(
+                k,
+                Some(
+                    K::ContinuousMeasurement
+                        | K::Count
+                        | K::Proportion
+                        | K::Percentage
+                        | K::OrdinalScore
+                )
+            ) && c.numeric.is_some()
+        })
+        .map(|c| c.index)
+        .collect();
+    let names: Vec<String> = columns.iter().map(|c| c.name.clone()).collect();
+    let correlations = sample::correlations(&names, &sampler, &eligible, rows);
+    let missing_matrix = sample::missing_matrix(&missing_maps, rows);
+
     let mut profile = DatasetProfile {
         source: ing.info,
         rows,
         columns,
         duplicates: dup,
         findings: Vec::new(),
+        preview: std::mem::take(&mut sampler.preview),
+        missing_matrix,
+        correlations,
         run: RunInfo {
             engine: ENGINE.into(),
             engine_version: ENGINE_VERSION.into(),

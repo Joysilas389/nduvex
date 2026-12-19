@@ -1,0 +1,17 @@
+[package]
+name = "nduvex-wasm"
+description = "NDUVEX engine compiled to WebAssembly: profiling runs entirely in the browser."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+nduvex-core = { path = "../nduvex-core", default-features = false }
+serde_json.workspace = true
+bytes.workspace = true

@@ -201,9 +201,127 @@ impl NumericAccumulator {
             distinct,
             distinct_is_exact,
             quantiles_exact: exact,
+            histogram: {
+                // Display range: Tukey's far fences (3 × IQR beyond the
+                // quartiles), so a few extreme or placeholder values do not
+                // flatten the distribution. Values outside are counted, not hidden.
+                let (q1, q3) = (q(0.25), q(0.75));
+                let iqr = q3 - q1;
+                let (lo, hi) = if iqr > 0.0 {
+                    let (f_lo, f_hi) = (q1 - 3.0 * iqr, q3 + 3.0 * iqr);
+                    // Tighten to the most extreme values inside the fences.
+                    let r = &self.reservoir;
+                    let lo = if self.min >= f_lo {
+                        self.min
+                    } else {
+                        r.iter().copied().find(|&v| v >= f_lo).unwrap_or(f_lo)
+                    };
+                    let hi = if self.max <= f_hi {
+                        self.max
+                    } else {
+                        r.iter().rev().copied().find(|&v| v <= f_hi).unwrap_or(f_hi)
+                    };
+                    (lo, hi)
+                } else {
+                    (self.min, self.max)
+                };
+                histogram(
+                    &value_counts,
+                    &self.reservoir,
+                    self.n,
+                    lo,
+                    hi,
+                    self.integer_valued == self.n,
+                    (self.min, self.max),
+                )
+            },
             strictly_increasing: self.strictly_increasing && self.n > 1,
             sorted_values: value_counts,
         })
+    }
+}
+
+/// Equal-width histogram. Exact when built from exact value counts,
+/// otherwise scaled from the reservoir sample (`exact = false`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Histogram {
+    /// Bin edges, `counts.len() + 1` values; bins are [lo, hi) except the last.
+    pub edges: Vec<f64>,
+    pub counts: Vec<u64>,
+    pub exact: bool,
+    /// Values below the first edge / above the last edge (outside the
+    /// display range), reported separately.
+    pub below: u64,
+    pub above: u64,
+}
+
+pub const HIST_BINS: usize = 30;
+
+fn histogram(
+    exact_counts: &[(f64, u64)],
+    sample: &[f64],
+    n: u64,
+    min: f64,
+    max: f64,
+    integral: bool,
+    full: (f64, f64),
+) -> Histogram {
+    let clipped = min > full.0 || max < full.1;
+    if max.partial_cmp(&min) != Some(std::cmp::Ordering::Greater) {
+        return Histogram {
+            edges: vec![min, max],
+            counts: vec![n],
+            exact: true,
+            below: 0,
+            above: 0,
+        };
+    }
+    // Integer data with a short range gets one bin per integer.
+    let (lo, width, bins) = if integral && max - min < 60.0 {
+        (
+            min.floor() - 0.5,
+            1.0,
+            (max.floor() - min.floor()) as usize + 1,
+        )
+    } else {
+        (min, (max - min) / HIST_BINS as f64, HIST_BINS)
+    };
+    let hi = lo + width * bins as f64;
+    let mut counts = vec![0u64; bins];
+    let (mut below, mut above) = (0u64, 0u64);
+    let mut add = |v: f64, c: u64| {
+        if clipped && v < lo {
+            below += c;
+        } else if clipped && v > hi {
+            above += c;
+        } else {
+            let i = (((v - lo) / width).max(0.0) as usize).min(bins - 1);
+            counts[i] += c;
+        }
+    };
+    let exact = !exact_counts.is_empty();
+    if exact {
+        for &(v, c) in exact_counts {
+            add(v, c);
+        }
+    } else {
+        for &v in sample {
+            add(v, 1);
+        }
+        let scale = n as f64 / sample.len().max(1) as f64;
+        counts
+            .iter_mut()
+            .for_each(|c| *c = (*c as f64 * scale).round() as u64);
+        below = (below as f64 * scale).round() as u64;
+        above = (above as f64 * scale).round() as u64;
+    }
+    let edges = (0..=bins).map(|i| lo + width * i as f64).collect();
+    Histogram {
+        edges,
+        counts,
+        exact,
+        below,
+        above,
     }
 }
 
@@ -243,6 +361,7 @@ pub struct NumericSummary {
     pub distinct_is_exact: bool,
     pub quantiles_exact: bool,
     pub strictly_increasing: bool,
+    pub histogram: Histogram,
     /// Every distinct value with its count, ascending (empty if over the cap).
     #[serde(skip)]
     pub sorted_values: Vec<(f64, u64)>,

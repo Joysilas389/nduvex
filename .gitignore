@@ -2,6 +2,8 @@
 /testdata/public/
 /web/node_modules/
 /web/dist/
-/web/src/wasm/pkg/
+/web/public/nduvex.wasm
+/web/public/samples/
+*.tsbuildinfo
 *.swp
 .DS_Store
