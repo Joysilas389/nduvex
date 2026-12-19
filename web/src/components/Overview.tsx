@@ -25,7 +25,7 @@ export function Overview({ p, openFinding, openColumn }: { p: DatasetProfile; op
           {top.length === 0 ? <p className="muted">No integrity concerns were raised by the current checks.</p> : (
             <div className="understanding-list">
               {top.map((f) => (
-                <button key={f.id} className="understanding-item" style={{ background: "none", border: 0, padding: 0, cursor: "pointer", textAlign: "left" }} onClick={() => openFinding(f.id)}>
+                <button key={f.id} className="understanding-item" onClick={() => openFinding(f.id)}>
                   <StatusIcon status={f.status} size={16} />
                   <span><b style={{ fontWeight: 600 }}>{f.title}</b><br /><span className="faint" style={{ fontSize: 12 }}>{STATUS_LABEL[f.status]} · {f.method.id}</span></span>
                 </button>
@@ -38,7 +38,7 @@ export function Overview({ p, openFinding, openColumn }: { p: DatasetProfile; op
             <div className="card-head"><h2>Open questions NDUVEX cannot settle alone</h2></div>
             <div className="understanding-list">
               {unresolved.map(({ c, q }, i) => (
-                <button key={i} className="understanding-item" style={{ background: "none", border: 0, padding: 0, cursor: "pointer", textAlign: "left" }} onClick={() => openColumn(c.index)}>
+                <button key={i} className="understanding-item" onClick={() => openColumn(c.index)}>
                   <StatusIcon status="undetermined" size={16} />
                   <span><b style={{ fontWeight: 600 }}>{c.name}</b> <span className="muted">{q}</span></span>
                 </button>

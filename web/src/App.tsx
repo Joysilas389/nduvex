@@ -5,7 +5,7 @@ import type { DatasetProfile } from "./types";
 import { Landing } from "./components/Landing";
 import { ProgressView, type ProgressState } from "./components/ProgressView";
 import { ProfileView } from "./components/ProfileView";
-import { Lock, Moon, Sun } from "./components/Icons";
+import { Moon, Sun } from "./components/Icons";
 
 type View =
   | { kind: "landing" }
@@ -46,15 +46,13 @@ export default function App() {
   return (
     <div className="app">
       <header className="topbar">
-        <button className="brand" onClick={() => setView({ kind: "landing" })} aria-label="NDUVEX home">
-          <span className="brand-mark">
-            <svg width="16" height="16" viewBox="0 0 32 32" aria-hidden><path d="M8 25V7l16 18V7" stroke="currentColor" strokeWidth="3.5" fill="none" strokeLinecap="round" strokeLinejoin="round" /></svg>
-          </span>
-          NDUVEX <small>Discover what data conceals</small>
+        <button className="wordmark" onClick={() => setView({ kind: "landing" })} aria-label="NDUVEX home">
+          <span className="glyph" aria-hidden><i /><i className="o" /><i /><i /><i className="h" /><i /><i /><i className="o" /><i /></span>
+          NDUVEX <small>Natural Data Understanding</small>
         </button>
         <span className="spacer" />
-        <span className="privacy-pill" title="The engine runs in your browser. Files are never uploaded."><Lock size={14} /> Data never leaves this device</span>
-        <button className="icon-btn" onClick={toggle} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}>{theme === "dark" ? <Sun /> : <Moon />}</button>
+        <span className="local-flag" title="The engine runs in your browser. Files are never uploaded."><span className="led" aria-hidden />Local<span className="txt-long">&nbsp;only · nothing uploaded</span></span>
+        <button className="icon-btn" onClick={toggle} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}>{theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}</button>
       </header>
       <main>
         <AnimatePresence mode="wait">
@@ -63,7 +61,7 @@ export default function App() {
             {view.kind === "working" && <ProgressView p={view.p} />}
             {view.kind === "done" && <ProfileView p={view.profile} ms={view.ms} onReset={() => setView({ kind: "landing" })} />}
             {view.kind === "error" && (
-              <div className="card error-card">
+              <div className="error-card">
                 <h2>NDUVEX could not read {view.file}</h2>
                 <p className="muted">{view.message}</p>
                 <button className="btn primary" style={{ marginTop: 16 }} onClick={() => setView({ kind: "landing" })}>Try another file</button>
@@ -73,7 +71,8 @@ export default function App() {
         </AnimatePresence>
       </main>
       <footer>
-        NDUVEX is open source (Apache 2.0). Natural Data Understanding: understand before cleaning, investigate before correcting, prove before transforming.
+        <span>NDUVEX · open source, Apache 2.0</span>
+        <span>Understand before cleaning · investigate before correcting · prove before transforming</span>
       </footer>
     </div>
   );

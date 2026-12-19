@@ -8,7 +8,7 @@ import { FindingsView } from "./FindingsView";
 import { MissingnessView } from "./MissingnessView";
 import { CorrelationView } from "./CorrelationView";
 import { PreviewView } from "./PreviewView";
-import { Back, Download, Lock } from "./Icons";
+import { Back, Download } from "./Icons";
 
 type Tab = "overview" | "columns" | "findings" | "missing" | "correlations" | "preview";
 
@@ -49,23 +49,23 @@ export function ProfileView({ p, ms, onReset }: { p: DatasetProfile; ms: number;
   return (
     <div>
       <div className="profile-head">
-        <button className="icon-btn" onClick={onReset} aria-label="Analyse another file"><Back /></button>
-        <div style={{ flex: 1, minWidth: 0 }}>
+        <button className="icon-btn" onClick={onReset} aria-label="Analyse another file"><Back size={18} /></button>
+        <div style={{ minWidth: 0 }}>
           <h1>{p.source.name}</h1>
-          <div className="chips">
-            <span className="chip">{p.source.format === "parquet" ? "Parquet" : `Delimited text, “${p.source.delimiter === "\t" ? "tab" : p.source.delimiter}”`}</span>
-            <span className="chip">{bytes(p.source.size_bytes)}</span>
-            <span className="chip mono" title="BLAKE3 fingerprint of the exact file bytes">blake3 {p.source.fingerprint.slice(0, 16)}…</span>
-            <span className="chip">{p.run.engine} {p.run.engine_version}</span>
-            <span className="chip"><Lock size={12} /> processed locally</span>
+          <div className="meta-line">
+            <span>{p.source.format === "parquet" ? "Parquet" : `Delimited “${p.source.delimiter === "\t" ? "tab" : p.source.delimiter}”`}</span>
+            <span>{bytes(p.source.size_bytes)}</span>
+            <span title="BLAKE3 fingerprint of the exact file bytes">blake3 {p.source.fingerprint.slice(0, 12)}…</span>
+            <span>{p.run.engine} {p.run.engine_version}</span>
+            <span>processed locally</span>
           </div>
         </div>
-        <button className="btn" onClick={download}><Download /> Export profile (JSON)</button>
+        <button className="btn" onClick={download}><Download size={16} /> Export JSON</button>
       </div>
 
       <div className="tiles">
         {tiles.map(([label, value, sub], i) => (
-          <motion.div key={label} className="card tile" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05, duration: 0.35 }}>
+          <motion.div key={label} className="tile" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.04, duration: 0.3 }}>
             <div className="label">{label}</div>
             <div className="value num">{value}</div>
             <div className="sub">{sub}</div>

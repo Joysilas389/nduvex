@@ -15,6 +15,8 @@ interface Props {
   yAxisTitle?: string;
   /** Upper bound on cell width, to keep matrices square-ish. */
   maxCell?: number;
+  /** Lower bound on cell width; narrower screens scroll sideways instead. */
+  minCell?: number;
   /** Text shown inside each cell (only drawn when cells are large enough). */
   cellText?: (x: number, y: number) => string;
   /** Ink for cell text, chosen for contrast against the cell fill. */
@@ -22,7 +24,7 @@ interface Props {
 }
 
 /** Matrix of cells. Labels sit on the axes; colour scale has its own key. */
-export function Heatmap({ xLabels, yLabels, value, color, tip, label, cellH, showYLabels = true, yAxisTitle, maxCell, cellText, cellInk }: Props) {
+export function Heatmap({ xLabels, yLabels, value, color, tip, label, cellH, showYLabels = true, yAxisTitle, maxCell, minCell = 0, cellText, cellInk }: Props) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const { show, hide, node } = useTooltip();
   const reduce = useReducedMotion();
@@ -31,7 +33,8 @@ export function Heatmap({ xLabels, yLabels, value, color, tip, label, cellH, sho
   const top = 8;
   const bottom = Math.min(120, 16 + maxLabel * 5.6);
   const w = Math.max(0, width - left - 8);
-  const cw = xLabels.length ? Math.min(maxCell ?? Infinity, w / xLabels.length) : 0;
+  const cw = xLabels.length ? Math.max(minCell, Math.min(maxCell ?? Infinity, w / xLabels.length)) : 0;
+  const svgW = Math.max(width, left + cw * xLabels.length + 8);
   const ch = cellH ?? Math.max(4, Math.min(maxCell ?? 28, cw));
   const h = ch * yLabels.length;
   const gap = cw > 8 ? 2 : 0;
@@ -42,7 +45,8 @@ export function Heatmap({ xLabels, yLabels, value, color, tip, label, cellH, sho
   return (
     <div className="chart" ref={ref} onPointerLeave={hide}>
       {width > 0 && (
-        <svg width={width} height={top + h + bottom} role="img" aria-label={label}>
+        <div className="chart-scroll">
+        <svg width={svgW} height={top + h + bottom} role="img" aria-label={label}>
           <g transform={`translate(${left},${top})`}>
             {yLabels.map((yl, yi) => (
               <g key={yi}>
@@ -81,6 +85,7 @@ export function Heatmap({ xLabels, yLabels, value, color, tip, label, cellH, sho
             )}
           </g>
         </svg>
+        </div>
       )}
       {node}
     </div>

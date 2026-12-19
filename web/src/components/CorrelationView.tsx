@@ -42,6 +42,7 @@ export function CorrelationView({ p }: { p: DatasetProfile }) {
               value={(x, y) => m[y * k + x]}
               color={divColor}
               maxCell={64}
+              minCell={40}
               cellText={(x, y) => { const v = m[y * k + x]; return v === null ? "" : v.toFixed(2); }}
               cellInk={(x, y) => (Math.abs(m[y * k + x] ?? 0) > 0.55 ? "#ffffff" : "var(--text-primary)")}
               tip={(x, y) => <TipRows title={`${c.columns[y]} × ${c.columns[x]}`} rows={[[method === "spearman" ? "Spearman ρ" : "Pearson r", num(m[y * k + x], 3)], ["Complete pairs", int(c.n[y * k + x])]]} />}
