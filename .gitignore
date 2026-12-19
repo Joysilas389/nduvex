@@ -1,0 +1,7 @@
+/target
+/testdata/public/
+/web/node_modules/
+/web/dist/
+/web/src/wasm/pkg/
+*.swp
+.DS_Store

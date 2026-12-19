@@ -1,0 +1,18 @@
+[package]
+name = "nduvex-cli"
+description = "Command-line interface for NDUVEX."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "nduvex"
+path = "src/main.rs"
+
+[dependencies]
+nduvex-core = { path = "../nduvex-core" }
+clap.workspace = true
+anyhow.workspace = true
+serde_json.workspace = true
