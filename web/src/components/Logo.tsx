@@ -23,12 +23,15 @@ function line([c0, r0]: Cell, [c1, r1]: Cell): Cell[] {
 }
 
 const GRID = 10;
-/** The hand-drawn mark: short left stem, a long diagonal, and a right stroke leaning back across it. */
+/** The hand-drawn mark: short left stem, a long diagonal, and a right stroke that turns at 45° and crosses it into an X. */
 const MARK: Cell[] = (() => {
   const strokes = [
+    // Every stroke is either upright or at exactly 45°, so the cubes
+    // line up in straight rows.
     line([0, 0], [0, 5]),
     line([0, 0], [9, 9]),
-    line([7, 0], [5, 9]),
+    line([9, 0], [9, 3]),
+    line([9, 3], [3, 9]),
   ];
   const seen = new Set<string>();
   return strokes.flat().filter(([c, r]) => {
