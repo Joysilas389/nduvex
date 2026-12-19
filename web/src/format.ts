@@ -1,4 +1,4 @@
-import type { Status, Support, VariableKind } from "./types";
+import type { ColumnBehaviour, Status, Support } from "./types";
 
 const nf = new Intl.NumberFormat("en-US");
 export const int = (n: number) => nf.format(Math.round(n));
@@ -28,53 +28,33 @@ export function dayToDate(d: number): string {
   return new Date(Math.round(d) * 86400000).toISOString().slice(0, 10);
 }
 
-export const KIND_LABEL: Record<VariableKind, string> = {
-  empty: "Empty",
-  constant: "Constant",
-  identifier: "Identifier",
-  numeric_code: "Numeric code",
-  binary: "Binary",
-  categorical: "Categorical",
-  categorical_code: "Categorical code",
-  ordinal_score: "Ordinal score",
-  count: "Count",
-  continuous_measurement: "Measurement",
-  proportion: "Proportion",
-  percentage: "Percentage",
-  date: "Date",
-  free_text: "Free text",
-  mixed: "Mixed",
-};
-
-/** Five families for colour: identity follows the family, in fixed slot order. */
-export type Family = "identifier" | "categorical" | "numeric" | "temporal" | "text";
+/** Five behaviour families for colour, measured from values; identity follows the family, in fixed slot order. */
+export type Family = "key" | "groups" | "numbers" | "dates" | "text";
 export const FAMILIES: { key: Family; label: string }[] = [
-  { key: "identifier", label: "Identifiers & codes" },
-  { key: "categorical", label: "Categorical" },
-  { key: "numeric", label: "Numeric" },
-  { key: "temporal", label: "Dates" },
-  { key: "text", label: "Text & other" },
+  { key: "key", label: "Row keys" },
+  { key: "groups", label: "Labels that group rows" },
+  { key: "numbers", label: "Numbers" },
+  { key: "dates", label: "Dates" },
+  { key: "text", label: "Other text" },
 ];
-export function family(k: VariableKind | undefined): Family {
-  switch (k) {
-    case "identifier":
-    case "numeric_code":
-      return "identifier";
-    case "binary":
-    case "categorical":
-    case "categorical_code":
-    case "ordinal_score":
-      return "categorical";
-    case "count":
-    case "continuous_measurement":
-    case "proportion":
-    case "percentage":
-      return "numeric";
-    case "date":
-      return "temporal";
-    default:
-      return "text";
-  }
+const QUANT = 0.95;
+export function family(b: ColumnBehaviour | undefined): Family {
+  if (!b) return "text";
+  if (b.index_like) return "key";
+  if (b.dated) return "dates";
+  if (b.quantitative_share >= QUANT) return "numbers";
+  if (b.grouping) return "groups";
+  return "text";
+}
+/** A short description of how a column behaves, e.g. "Numbers, step 0.1". */
+export function behaviourLabel(b: ColumnBehaviour | undefined): string {
+  if (!b) return "–";
+  const f = family(b);
+  if (f === "numbers") return b.resolution !== null ? `Numbers, step ${num(b.resolution)}` : "Numbers";
+  if (f === "dates") return "Dates";
+  if (f === "key") return "Unique per row";
+  if (f === "groups") return "Repeating labels";
+  return b.uniqueness >= 0.95 ? "Text, nearly unique" : "Text";
 }
 
 export const SUPPORT_LEVEL: Record<Support, number> = { insufficient: 0, weak: 1, moderate: 2, strong: 3 };

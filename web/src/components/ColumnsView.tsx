@@ -1,12 +1,12 @@
 import { AnimatePresence, motion } from "motion/react";
 import { useMemo, useState } from "react";
-import type { ColumnProfile, DatasetProfile } from "../types";
-import { KIND_LABEL, SUPPORT_LABEL, SUPPORT_LEVEL, evidenceText, family, int, num, pct } from "../format";
+import type { ColumnProfile, DatasetProfile, Relationship } from "../types";
+import { behaviourLabel, family, int, num, pct } from "../format";
 import { Histogram } from "./charts/Histogram";
 import { BarList } from "./charts/BarList";
 import { QuantileStrip } from "./charts/QuantileStrip";
 import { familyColor } from "./charts/KindsBar";
-import { Question, StatusIcon } from "./Icons";
+import { StatusIcon } from "./Icons";
 
 export function ColumnsView({ p, selected, onSelect, openFinding }: { p: DatasetProfile; selected: number; onSelect: (i: number) => void; openFinding: (id: string) => void }) {
   const [q, setQ] = useState("");
@@ -25,14 +25,14 @@ export function ColumnsView({ p, selected, onSelect, openFinding }: { p: Dataset
           </div>
           <div className="list-group list-group-flush col-scroll" role="listbox" aria-label="Columns">
             {list.map((c) => {
-              const k = c.semantic?.candidates[0]?.kind;
+              const b = p.discovery?.behaviour[c.index];
               const on = c.index === col.index;
               return (
                 <button key={c.index} role="option" aria-selected={on} className={`list-group-item list-group-item-action d-flex align-items-center gap-2 py-2${on ? " active" : ""}`} onClick={() => onSelect(c.index)}>
-                  <i className="swatch" style={{ background: familyColor(family(k)) }} />
+                  <i className="swatch" style={{ background: familyColor(family(b)) }} />
                   <span className="flex-grow-1 min-w-0">
                     <span className="d-block text-truncate fw-medium">{c.name || `(column ${c.index + 1})`}</span>
-                    <small className={on ? "" : "text-body-secondary"}>{k ? KIND_LABEL[k] : "–"}</small>
+                    <small className={on ? "" : "text-body-secondary"}>{behaviourLabel(b)}</small>
                   </span>
                   <span title={`${pct(c.missing_fraction)} missing`} className="d-grid justify-items-end gap-1 text-end">
                     <span className="minibar"><div style={{ width: `${c.missing_fraction * 100}%` }} /></span>
@@ -48,7 +48,7 @@ export function ColumnsView({ p, selected, onSelect, openFinding }: { p: Dataset
         <label className="form-label small fw-semibold" htmlFor="colselect">Column</label>
         <select id="colselect" className="form-select" value={col.index} onChange={(e) => onSelect(Number(e.target.value))}>
           {p.columns.map((c) => (
-            <option key={c.index} value={c.index}>{c.index + 1}. {c.name || `(column ${c.index + 1})`}{c.semantic?.candidates[0] ? ` · ${KIND_LABEL[c.semantic.candidates[0].kind]}` : ""}</option>
+            <option key={c.index} value={c.index}>{c.index + 1}. {c.name || `(column ${c.index + 1})`} · {behaviourLabel(p.discovery?.behaviour[c.index])}</option>
           ))}
         </select>
       </div>
@@ -63,22 +63,14 @@ export function ColumnsView({ p, selected, onSelect, openFinding }: { p: Dataset
   );
 }
 
-function Meter({ level }: { level: number }) {
-  return (
-    <span className="meter" aria-hidden>
-      {[1, 2, 3].map((i) => <i key={i} className={i <= level ? "on" : ""} />)}
-    </span>
-  );
-}
-
 function ColumnDetail({ c, p, openFinding }: { c: ColumnProfile; p: DatasetProfile; openFinding: (id: string) => void }) {
-  const s = c.semantic;
-  const primary = s?.candidates[0];
+  const b = p.discovery?.behaviour[c.index];
+  const fam = family(b);
   const findings = p.findings.filter((f) => f.variables.includes(c.name));
   const n = c.numeric;
   const kindsTotal = c.kinds.integer + c.kinds.float + c.kinds.boolean + c.kinds.date + c.kinds.text;
-  const isCat = primary && ["categorical", "binary", "categorical_code", "ordinal_score", "identifier", "numeric_code", "free_text", "mixed"].includes(primary.kind);
-  const showHistogram = n && n.count > 1 && !(primary && ["identifier", "binary"].includes(primary.kind));
+  const isCat = fam === "groups" || fam === "text" || fam === "key";
+  const showHistogram = n && n.count > 1 && fam === "numbers";
 
   const stats: [string, string][] = [
     ["Rows", int(c.rows)],
@@ -103,8 +95,7 @@ function ColumnDetail({ c, p, openFinding }: { c: ColumnProfile; p: DatasetProfi
         <div className="card-body">
           <div className="d-flex flex-wrap align-items-center gap-2 mb-3">
             <h2 className="h4 fw-bold text-break mb-0 me-1">{c.name || `(column ${c.index + 1})`}</h2>
-            {primary && <span className="badge bg-body-secondary text-body border fw-medium d-inline-flex align-items-center gap-1"><i className="swatch" style={{ background: familyColor(family(primary.kind)) }} />{KIND_LABEL[primary.kind]}</span>}
-            {s?.unit_hint && <span className="badge bg-info-subtle text-info-emphasis border border-info-subtle fw-normal">Unit from name: <b>{s.unit_hint}</b></span>}
+            <span className="badge bg-body-secondary text-body border fw-medium d-inline-flex align-items-center gap-1"><i className="swatch" style={{ background: familyColor(fam) }} />{behaviourLabel(b)}</span>
             <span className="ms-auto small text-body-secondary">Column {c.index + 1} of {p.columns.length}</span>
           </div>
           <div className="row row-cols-2 row-cols-sm-3 row-cols-xl-5 g-2">
@@ -117,29 +108,8 @@ function ColumnDetail({ c, p, openFinding }: { c: ColumnProfile; p: DatasetProfi
 
       <div className="row g-3">
         <div className="col-xl-6">
-          <Card title="Interpretation" note="Ranked by support">
-            <div className="d-grid gap-2">
-              {s?.candidates.map((cand, i) => (
-                <motion.div key={i} className={`border rounded p-3${i === 0 ? " border-primary bg-primary-subtle bg-opacity-25" : ""}`} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.06 }}>
-                  <div className="d-flex flex-wrap align-items-center gap-2">
-                    <b className="flex-grow-1">{KIND_LABEL[cand.kind]}</b>
-                    <Meter level={SUPPORT_LEVEL[cand.support]} />
-                    <small className="text-body-secondary">{SUPPORT_LABEL[cand.support]}</small>
-                  </div>
-                  <dl className="row small mb-0 mt-2">
-                    {cand.evidence.map((e, j) => (
-                      <div key={j} className="col-12 d-flex flex-wrap column-gap-2"><dt className="fw-normal text-body-secondary">{e.label}</dt><dd className="mb-1 font-monospace text-break">{evidenceText(e.value)}</dd></div>
-                    ))}
-                  </dl>
-                </motion.div>
-              ))}
-            </div>
-            {s && s.unresolved.length > 0 && s.unresolved.map((u, i) => (
-              <div className="alert alert-secondary d-flex gap-2 small py-2 mt-2 mb-0" key={i}><Question size={16} /><span>{u}</span></div>
-            ))}
-            {s && s.name_hints.length > 0 && (
-              <p className="small text-body-secondary mt-3 mb-0">Name tokens: {s.name_hints.map((h) => `“${h.token}” → ${h.suggests}`).join(", ")}. Names are weak evidence and never override values.</p>
-            )}
+          <Card title="What the data shows" note="Learned from this dataset">
+            <ColumnFacts c={c} p={p} openFinding={openFinding} />
           </Card>
         </div>
         <div className="col-xl-6">
@@ -205,5 +175,87 @@ function Card({ title, note, children }: { title: string; note?: string; childre
       <div className="card-header bg-body d-flex flex-wrap justify-content-between gap-2"><h3 className="h6 mb-0 fw-semibold">{title}</h3>{note && <small className="text-body-secondary">{note}</small>}</div>
       <div className="card-body">{children}</div>
     </div>
+  );
+}
+
+function Fact({ icon, children, onOpen }: { icon: string; children: React.ReactNode; onOpen?: () => void }) {
+  return (
+    <li className="list-group-item px-0 d-flex gap-2 align-items-start">
+      <i className={`bi ${icon} text-body-secondary pt-1`} />
+      <span className="flex-grow-1 min-w-0">{children}</span>
+      {onOpen && <button type="button" className="btn btn-link btn-sm p-0 evidence-link" onClick={onOpen} aria-label="Open evidence"><i className="bi bi-box-arrow-up-right" /></button>}
+    </li>
+  );
+}
+
+/** The finding that reports a relationship. */
+export function relFinding(p: DatasetProfile, r: Relationship) {
+  return p.findings.find((f) => f.title.includes(r.statement) || f.evidence.some((e) => e.label === "statement" && e.value === r.statement));
+}
+
+function relText(r: Relationship): string {
+  if (r.kind === "copy") return `${r.statement} on every row`;
+  if (r.violations === 0) return `${r.statement} holds on every row`;
+  return `${r.statement}: holds on ${pct(r.holds)} of rows (${pct(r.null_holds)} by chance), ${int(r.violations)} break it`;
+}
+
+/** Measured facts about one column: behaviour, relationships, learned detectors, written forms. */
+function ColumnFacts({ c, p, openFinding }: { c: ColumnProfile; p: DatasetProfile; openFinding: (id: string) => void }) {
+  const d = p.discovery;
+  if (!d) return <p className="text-body-secondary mb-0">No discovery results in this profile.</p>;
+  const b = d.behaviour[c.index];
+  const find = (method: string) => p.findings.find((f) => f.method.id === method && f.variables.includes(c.name));
+  const findFor = (pred: (f: (typeof p.findings)[number]) => boolean) => p.findings.find(pred);
+  const open = (f: { id: string } | undefined) => (f ? () => openFinding(f.id) : undefined);
+  const rels = d.relationships.filter((r) => r.columns.includes(c.name));
+  const spikes = d.spikes.filter((s) => s.column === c.name);
+  const sep = d.separations.find((s) => s.column === c.name);
+  const out = d.outside.find((o) => o.column === c.name);
+  const pats = d.patterns.find((x) => x.column === c.name);
+  const group = d.groups.find((g) => g.columns.includes(c.name));
+  return (
+    <ul className="list-group list-group-flush small">
+      {b && (
+        <Fact icon="bi-rulers">
+          {pct(b.quantitative_share, 0)} of values read as numbers or dates
+          {b.resolution !== null && !b.dated ? <>, recorded in steps of <b className="num">{num(b.resolution)}</b></> : null}; {pct(b.uniqueness, 0)} of values are distinct
+          {b.grouping ? ", so it sorts rows into groups" : b.index_like ? ", one per row" : ""}.
+        </Fact>
+      )}
+      {rels.map((r, i) => (
+        <Fact key={i} icon={r.violations ? "bi-exclamation-diamond" : "bi-link-45deg"} onOpen={open(relFinding(p, r))}>
+          {relText(r)}
+        </Fact>
+      ))}
+      {spikes.map((s) => (
+        <Fact key={s.value_text} icon="bi-pin-angle" onOpen={open(findFor((f) => f.variables.includes(c.name) && (f.method.id === "integrity.placeholder_candidate" || f.method.id === "distribution.value_heaping") && f.evidence.some((e) => e.label === "value" && e.value === s.value)))}>
+          <b className="font-monospace">{s.value_text}</b> occurs {int(s.count)} times where the column's own spread predicts about {num(s.expected, 2)}
+          {s.isolated ? ", far from every other value" : ""}.
+        </Fact>
+      ))}
+      {sep && (
+        <Fact icon="bi-distribute-horizontal" onOpen={open(find("distribution.separated_groups"))}>
+          Two separate groups of values (medians {num(sep.lower_median)} and {num(sep.upper_median)}{sep.ratio ? `, ${num(sep.ratio, 2)}× apart` : ""}); {int(sep.minority_count)} rows in the smaller group.
+        </Fact>
+      )}
+      {out && (
+        <Fact icon="bi-input-cursor-text" onOpen={open(find("structure.outside_values"))}>
+          {int(out.outside)} cells are not numbers or dates: {out.tokens.slice(0, 4).map(([t, n]) => `“${t}” ×${int(n)}`).join(", ")}.
+        </Fact>
+      )}
+      {pats && pats.patterns.length > 0 && (
+        <Fact icon="bi-braces" onOpen={open(find("structure.value_patterns"))}>
+          Written forms: {pats.patterns.slice(0, 4).map((x) => <span key={x.pattern} className="badge bg-body-secondary text-body border fw-normal font-monospace me-1">{x.pattern} · {pct(x.coverage, 0)}</span>)}
+        </Fact>
+      )}
+      {group && (
+        <Fact icon="bi-diagram-3" onOpen={open(p.findings.find((f) => f.method.id === "structure.column_groups"))}>
+          Rises and falls with {group.columns.filter((x) => x !== c.name).slice(0, 6).join(", ")}{group.columns.length > 7 ? ` and ${group.columns.length - 7} more` : ""}.
+        </Fact>
+      )}
+      {Object.keys(p.markers?.learned ?? {}).length > 0 && p.markers.learned.some((m) => m.columns[c.name]) && (
+        <Fact icon="bi-slash-circle">Treated as missing here because the file uses it that way across columns: {p.markers.learned.filter((m) => m.columns[c.name]).map((m) => `“${m.token}”`).join(", ")}.</Fact>
+      )}
+    </ul>
   );
 }

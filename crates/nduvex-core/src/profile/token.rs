@@ -1,17 +1,7 @@
 //! Classification of raw text tokens: missing-value markers, numbers,
 //! booleans, dates. Pure functions, no allocation on the hot path.
 
-/// Tokens conventionally used to mean "no value". Matching is exact and
-/// case-sensitive on the trimmed token, so `"Na"` (sodium) or `"NONE"` as a
-/// category label are not swallowed. Every match is counted per token and
-/// reported, never silently dropped.
-pub const MISSING_TOKENS: &[&str] = &[
-    "", "NA", "N/A", "n/a", "na", "NULL", "null", "None", "NaN", "nan", ".",
-];
-
-pub fn is_missing_token(t: &str) -> bool {
-    MISSING_TOKENS.contains(&t)
-}
+pub use super::markers::Markers;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Token {
@@ -252,7 +242,6 @@ mod tests {
         assert!(has_leading_zero("007"));
         assert!(!has_leading_zero("0.7"));
         assert!(!has_leading_zero("0"));
-        assert!(is_missing_token("NA") && !is_missing_token("Na"));
         assert_eq!(shape("AB-1234"), "A-9");
     }
 }

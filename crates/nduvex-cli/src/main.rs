@@ -58,19 +58,33 @@ fn print_text(p: &nduvex_core::DatasetProfile) {
     println!("fingerprint blake3:{}", p.source.fingerprint);
     println!("profiled in {} ms\n", p.run.elapsed_ms);
     println!(
-        "{:<24} {:>8} {:>9} {:>9}  interpretation",
+        "{:<24} {:>8} {:>9} {:>9}  behaviour",
         "column", "missing", "distinct", "kind"
     );
     for c in &p.columns {
-        let s = c.semantic.as_ref();
-        let interp = s
-            .and_then(|s| s.primary())
-            .map(|c| format!("{:?} ({:?})", c.kind, c.support))
+        let interp = p
+            .discovery
+            .behaviour
+            .get(c.index)
+            .map(|b| {
+                let mut t = Vec::new();
+                if b.dated {
+                    t.push("dates".to_string());
+                } else if b.quantitative_share >= nduvex_core::discover::QUANT_SHARE {
+                    t.push(match b.resolution {
+                        Some(r) => format!("numbers, step {r}"),
+                        None => "numbers".into(),
+                    });
+                }
+                if b.index_like {
+                    t.push("row key".into());
+                } else if b.grouping {
+                    t.push("groups rows".into());
+                }
+                t.join(", ")
+            })
             .unwrap_or_default();
-        let unit = s
-            .and_then(|s| s.unit_hint.clone())
-            .map(|u| format!(" [unit? {u}]"))
-            .unwrap_or_default();
+        let unit = "";
         let kinds = &c.kinds;
         let dom = [
             ("num", kinds.numeric()),

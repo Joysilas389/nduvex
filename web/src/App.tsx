@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { profileFile } from "./engine/client";
 import type { DatasetProfile } from "./types";
 import { Landing } from "./components/Landing";
-import { ProgressView, type ProgressState } from "./components/ProgressView";
+import { ProgressView, overall, type ProgressState } from "./components/ProgressView";
 import { ProfileView } from "./components/ProfileView";
 
 type View =
@@ -33,7 +33,12 @@ export default function App() {
     setView({ kind: "working", p: base });
     cancel.current = profileFile(file, (m) => {
       if (m.type === "progress") {
-        setView({ kind: "working", p: { ...base, stage: m.stage, fraction: m.total ? m.done / m.total : 0, rows: m.rows } });
+        // Discovery streams the file more than once; progress never moves back.
+        setView((v) => {
+          const next: ProgressState = { ...base, stage: m.stage, fraction: m.total ? m.done / m.total : 0, rows: m.rows };
+          if (v.kind === "working" && overall(next) < overall(v.p)) return v;
+          return { kind: "working", p: next };
+        });
       } else if (m.type === "done") {
         setView({ kind: "done", profile: m.profile, ms: m.ms, file });
       } else {

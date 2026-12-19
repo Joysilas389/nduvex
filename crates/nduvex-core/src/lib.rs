@@ -10,14 +10,15 @@
 //! Pipeline so far:
 //! 1. [`ingest`]: lossless ingestion and BLAKE3 fingerprinting.
 //! 2. [`profile`]: single-pass profiling of every column (Engine 1).
-//! 3. [`semantic`]: value-first structural interpretation of each column.
+//! 3. [`discover`]: relationships, learned detectors and value grammars
+//!    fitted to the data itself (Engine 2).
 //! 4. [`findings`]: the shared result schema every engine reports in.
 
+pub mod discover;
 pub mod error;
 pub mod findings;
 pub mod ingest;
 pub mod profile;
-pub mod semantic;
 
 pub use error::{NduError, Result};
 pub use findings::{Category, Finding, Status, Support};

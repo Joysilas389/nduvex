@@ -138,3 +138,14 @@ td.missing { color: var(--bs-secondary-color) !important; font-style: italic; ba
 .sheet-table td.n { text-align: right; font-variant-numeric: tabular-nums; }
 .sheet-table td.miss { background: var(--bs-warning-bg-subtle); }
 .sheet-table td.sel { box-shadow: inset 0 0 0 2px #107c41; }
+
+/* Plain-language reading */
+.reading p { line-height: 1.6; }
+.reading section:last-child { margin-bottom: 0 !important; }
+.evidence-link { font-size: 0.78em; text-decoration: none; }
+
+/* Structure: relationship strength against chance */
+.relation-row:focus-visible { outline: 2px solid var(--bs-primary); outline-offset: 2px; }
+.relation-bars { display: grid; gap: 3px; max-width: 520px; }
+.relation-track { height: 8px; background: var(--surface-2); border-radius: 4px; overflow: hidden; }
+.relation-track > span { display: block; height: 100%; border-radius: 4px; }

@@ -131,6 +131,28 @@ pub fn open(source: &Source, opts: &IngestOptions) -> Result<Ingested> {
     }
 }
 
+/// Open a source again for a further pass, reusing the metadata (and so the
+/// fingerprint) from the first open instead of hashing the bytes again.
+pub fn reopen(source: &Source, opts: &IngestOptions, info: &SourceInfo) -> Result<Ingested> {
+    match detect_format(source)? {
+        FileFormat::Parquet => {
+            open_parquet(source, opts, info.fingerprint.clone(), info.size_bytes)
+        }
+        FileFormat::Delimited => {
+            open_delimited(source, opts, info.fingerprint.clone(), info.size_bytes)
+        }
+    }
+}
+
+/// Open a source for a quick look at its first rows, without hashing it.
+/// The returned metadata has an empty fingerprint.
+pub fn peek(source: &Source, opts: &IngestOptions) -> Result<Ingested> {
+    match detect_format(source)? {
+        FileFormat::Parquet => open_parquet(source, opts, String::new(), 0),
+        FileFormat::Delimited => open_delimited(source, opts, String::new(), 0),
+    }
+}
+
 /// Streaming BLAKE3 over the source bytes.
 pub fn fingerprint(source: &Source) -> Result<(String, u64)> {
     let mut hasher = blake3::Hasher::new();

@@ -6,7 +6,7 @@
 //! there is no network code in the engine.
 //!
 //! Progress is reported through the imported host function
-//! `env.nduvex_progress(stage, done, total, rows)`; stage 0 = profiling,
+//! `env.nduvex_progress(stage, done, total, rows)`; stage 0 = profiling, 2 = discovering,
 //! 1 = analysing.
 
 use std::sync::Arc;
@@ -86,7 +86,11 @@ pub fn profile_bytes(name: String, bytes: Vec<u8>) -> String {
         },
         progress: Some(Arc::new(|p: nduvex_core::profile::Progress| unsafe {
             nduvex_progress(
-                if p.stage == "profiling" { 0 } else { 1 },
+                match p.stage {
+                    "profiling" => 0,
+                    "discovering" => 2,
+                    _ => 1,
+                },
                 p.done as f64,
                 p.total as f64,
                 p.rows as f64,

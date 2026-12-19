@@ -19,7 +19,7 @@ pub const MAX_CORR_COLUMNS: usize = 60;
 
 /// Cell value as a number: numbers as-is, dates as days, booleans as 0/1,
 /// anything else (and missing) as NaN.
-fn cell_f64(arr: &ArrayRef, i: usize) -> f64 {
+pub fn cell_f64(arr: &ArrayRef, i: usize) -> f64 {
     if arr.is_null(i) {
         return f64::NAN;
     }
@@ -44,7 +44,31 @@ fn cell_f64(arr: &ArrayRef, i: usize) -> f64 {
     }
 }
 
-fn cell_text(arr: &ArrayRef, i: usize) -> Option<String> {
+/// Hash of a cell's trimmed text, 0 for null or a missing-value marker.
+/// Equal text gives equal hashes; used for grouping and dependencies.
+pub fn cell_hash(arr: &ArrayRef, i: usize, m: &token::Markers) -> u64 {
+    if arr.is_null(i) {
+        return 0;
+    }
+    let h = |t: &str| text_hash(t, m);
+    match arr.data_type() {
+        DataType::Utf8 => h(arr.as_string::<i32>().value(i).trim()),
+        _ => cell_text(arr, i).map(|t| h(t.trim())).unwrap_or(0),
+    }
+}
+
+/// Hash of already-trimmed text, 0 for a missing-value marker.
+pub fn text_hash(t: &str, m: &token::Markers) -> u64 {
+    use std::hash::{Hash, Hasher};
+    if m.is_missing(t) {
+        return 0;
+    }
+    let mut s = std::hash::DefaultHasher::new();
+    t.hash(&mut s);
+    s.finish() | 1
+}
+
+pub fn cell_text(arr: &ArrayRef, i: usize) -> Option<String> {
     if arr.is_null(i) {
         return None;
     }
@@ -61,16 +85,21 @@ pub struct RowSampler {
     pub rows: Vec<u64>,
     /// values[col][slot]
     pub values: Vec<Vec<f64>>,
+    /// hashes[col][slot]: trimmed-text hash, 0 when missing.
+    pub hashes: Vec<Vec<u64>>,
     pub preview: Vec<Vec<Option<String>>>,
+    markers: token::Markers,
 }
 
 impl RowSampler {
-    pub fn new(cols: usize) -> Self {
+    pub fn new(cols: usize, markers: token::Markers) -> Self {
         Self {
+            markers,
             rng: SplitMix64::new(0x5A4D_504C),
             seen: 0,
             rows: Vec::new(),
             values: vec![Vec::new(); cols],
+            hashes: vec![Vec::new(); cols],
             preview: Vec::new(),
         }
     }
@@ -88,6 +117,9 @@ impl RowSampler {
                 for v in self.values.iter_mut() {
                     v.push(f64::NAN);
                 }
+                for h in self.hashes.iter_mut() {
+                    h.push(0);
+                }
                 Some(self.rows.len() - 1)
             } else {
                 let j = self.rng.below(self.seen) as usize;
@@ -99,13 +131,14 @@ impl RowSampler {
             if let Some(s) = slot {
                 for (c, arr) in cols.iter().enumerate() {
                     self.values[c][s] = cell_f64(arr, i);
+                    self.hashes[c][s] = cell_hash(arr, i, &self.markers);
                 }
             }
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct RowSampleInfo {
     pub rows: usize,
     pub of: u64,
@@ -113,7 +146,7 @@ pub struct RowSampleInfo {
 }
 
 /// Pairwise-complete Pearson and Spearman correlations on the row sample.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Correlations {
     pub columns: Vec<String>,
     /// Row-major, `columns.len()²`; NaN (serialised as null) when undefined.
