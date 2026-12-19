@@ -1,0 +1,132 @@
+# NDUVEX architecture
+
+Status: living document, version 0.1 (Phase 1 delivered). NDUVEX is an open-source product, not a company.
+
+## 1. Repository assessment (Phase 0)
+
+The repository was empty when work started on 2026-12-19: no commits, no code, no configuration. There was no existing functionality to preserve, no technical debt and no legacy architecture to work around. Every structure below is new.
+
+## 2. Guiding decisions
+
+| Decision | Choice | Why |
+|---|---|---|
+| Shape of the system | Modular monolith: one Rust workspace, crates per concern | The spec forbids premature microservices; crates give hard module boundaries without network hops. |
+| Compute core | Rust, pure library (`nduvex-core`) with no runtime services | Speed and memory control, and the same code runs natively and in the browser. |
+| Data representation | Apache Arrow record batches, streamed | Columnar, zero-copy, the lingua franca of Parquet, Polars, DataFusion, pandas and R. |
+| Delimited text | Read losslessly as text; NDUVEX infers types itself | A parser that types `007` as 7 or `NA` as null destroys exactly the evidence understanding needs. |
+| Front end delivery | React + TypeScript on GitHub Pages, engine compiled to WebAssembly | Pages serves static files only; running the real Rust engine in the browser keeps the demo honest (real computation, not mock data) and keeps data on the user's machine. |
+| Result schema | One `Finding` type for every engine | GlassBox, reports and the LLM layer read one format. |
+| Confidence | Qualitative `Support` level plus mandatory evidence, no free-floating percentages | The spec forbids arbitrary confidence numbers. Calibrated probabilities are added as evidence once a method is calibrated on labelled benchmarks. |
+
+## 3. Target architecture
+
+```
+                 ┌──────────────────────── Front end (React + TS, GitHub Pages) ─────────────────────────┐
+                 │ Dataset workspace · Intelligence · Remediation · GlassBox · Readiness · Reports        │
+                 └───────────────┬───────────────────────────────────────────────┬────────────────────────┘
+                                 │ WebAssembly (in-browser)                       │ HTTP (server mode, later)
+                 ┌───────────────▼───────────────────────────────────────────────▼────────────────────────┐
+                 │ nduvex-core (Rust)                                                                       │
+                 │  ingest ─► profile (E1) ─► semantic (E2) ─► relationships (E3) ─► multivariate (E4)     │
+                 │                     │            │                 │                  │                 │
+                 │                     └────────────┴──── Finding / Evidence / Method ───┴─► provenance    │
+                 │  validation (E5) · integrity (E6) · harmonize (E7) · remediation (E8) · readiness (E9)  │
+                 │  learning: unsupervised + supervised detectors (see §8)                                 │
+                 └───────────────┬───────────────────────────────────────────────┬────────────────────────┘
+                                 │                                                │
+                 ┌───────────────▼──────────────┐                  ┌──────────────▼──────────────────────┐
+                 │ Intelligence layer (LLM)     │                  │ Python bridge (optional, PyO3)      │
+                 │ provider-agnostic; typed     │                  │ access to SciPy / scikit-learn for  │
+                 │ analysis plans only          │                  │ specialised methods, never required │
+                 └──────────────────────────────┘                  └─────────────────────────────────────┘
+```
+
+Crates today: `nduvex-core` (engine), `nduvex-cli` (`nduvex profile <file>`) and `nduvex-wasm` (browser build with a small C-style ABI and no generated glue). Planned: `nduvex-server` (only when multi-user or very large datasets need it), `nduvex-py` (Python bindings).
+
+## 4. Internal dataset representation
+
+* **Source**: the original bytes, never modified, identified by a BLAKE3 fingerprint of the exact file.
+* **Raw view**: Arrow batches. Delimited files are all `Utf8`, so every cell is exactly what was written. Parquet keeps its declared types.
+* **Column profile**: per-column statistics from one streaming pass (see §6), plus a `SemanticAssessment`.
+* **Missingness maps**: one bit per cell (`RowBits`), used for exact co-missingness and per-row analysis.
+* **Typed view (Phase 2)**: a derived Arrow view in which each column is cast according to its accepted interpretation. Raw tokens that do not parse stay visible beside it. The typed view is a function of (fingerprint, accepted interpretations), so it is cacheable and reproducible.
+* **Transformations (Phase 4)**: an append-only log of typed operations applied to the typed view; the source is never overwritten (§9).
+
+## 5. Semantic representation
+
+Each column carries a ranked list of `Candidate { kind, support, evidence }` (for example `Identifier`, `NumericCode`, `CategoricalCode`, `OrdinalScore`, `Count`, `ContinuousMeasurement`, `Proportion`, `Date`), plus name hints, a unit hint parsed from the name (`glucose_mg_dL` → mg/dL), and `unresolved` questions. Values decide first; the column name only breaks ties and can raise contradictions. When values cannot separate readings (five integer levels might be a code, a score or a count), both candidates are kept and the doubt is stated. User corrections will be stored as evidence of kind "user assertion", so they are traceable like everything else.
+
+## 6. Computational and performance strategy
+
+* **One pass per source** for profiling: all columns at once, columns processed in parallel per batch (Rayon, feature `parallel`).
+* **Bounded memory per column**: exact distinct counting up to 10,000 values, then a HyperLogLog sketch (about 1.6% error, flagged approximate); exact quantiles up to 16,384 values, then a deterministic reservoir sample (flagged approximate); Welford/Terriberry moments (exact, numerically stable).
+* **Exact where it matters for integrity**: duplicate detection compares every cell; missing counts and per-row maps are exact.
+* **Deterministic**: seeded sampling, stable finding ids (hash of method and subject), so the same input gives byte-identical output.
+* **Adaptive by design**: methods declare `approximate: true` when they sample or sketch, and checks with quadratic cost declare caps (co-missingness compares at most 512 columns, and says so).
+
+Measured on the first benchmark (`benchmarks/run.sh`, 4 vCPU cloud container, 12-column mixed CSV, release build):
+
+| Rows | File | Time | Throughput | Peak memory |
+|---:|---:|---:|---:|---:|
+| 100,000 | 6.9 MB | 0.14 s | 50 MB/s | 44 MB |
+| 1,000,000 | 70 MB | 1.00 s | 70 MB/s | 90 MB |
+| 5,000,000 | 355 MB | 5.4 s | 66 MB/s | 249 MB |
+
+Memory grows with rows mainly through the duplicate index (about 8 bytes per distinct row plus hash-map overhead) and the missingness bitmaps (1 bit per cell). Next optimisations, to be justified by profiling: parallel CSV decoding by byte ranges, an external-memory duplicate index for very large inputs, and skipping per-token parsing for Parquet columns with known types.
+
+## 7. Answers to the critical architectural questions
+
+1. **Representation of heterogeneous data**: Arrow columnar batches; text kept raw, typed view derived (§4).
+2. **Semantic meaning**: ranked candidates with evidence and unresolved questions (§5).
+3. **Mathematical relationships without brute force**: candidate generation is pruned before testing. Unit and dimension compatibility, semantic kind (no arithmetic on identifiers or codes) and cheap screens (exact-identity checks such as `c = a + b`, `c = a × b`, date differences on a sample, rank correlation) shortlist pairs and triples; only shortlisted hypotheses are tested on full data, and each must hold on a stated fraction of rows. Sparse symbolic regression is reserved for columns whose relationship survives screening but matches no simple form.
+4. **Anomaly versus genuine observation**: detection never yields `ConfirmedProblem`. A finding moves from `Unusual` to `Suspicious` only with corroborating evidence (violates an identity, conflicts with a related variable, placeholder pattern), and to `ConfirmedProblem` only with a hard constraint (e.g. discharge before admission) or user confirmation.
+5. **Competing explanations**: every finding lists alternatives; Phase 3 attaches tests that discriminate between them (e.g. "units differ by site" is tested by stratifying on the site column).
+6. **Confidence and uncertainty**: `Support` levels with a required rationale; calibrated probabilities as evidence once benchmarked; `approximate` flags on methods; `Undetermined` status when evidence cannot decide.
+7. **Multiple testing**: relationship and dependency discovery will use Benjamini-Hochberg false discovery rate control over the declared hypothesis family, with the family size recorded in the method parameters, plus a held-out half of rows to confirm discoveries.
+8. **Large datasets**: streaming batches, bounded per-column state, sketches beyond caps; out-of-core spill for the duplicate index (§6).
+9. **Incremental analysis**: results are keyed by (source fingerprint, column, method id, method version, parameters). Changing one column invalidates only results whose inputs include it.
+10. **GlassBox evidence storage**: findings already store method, version, parameters, evidence and affected rows as JSON. Phase 5 adds an append-only run log (JSON Lines locally, SQLite or Postgres in server mode).
+11. **LLM hypotheses to safe plans**: the LLM can only emit a typed `AnalysisPlan` naming registered methods and parameters, validated against a schema. The engine executes it; the LLM never runs code or touches data, and explanations quote stored findings by id.
+12. **Domain independence**: core methods use only structure, statistics and units. Optional domain packs (clinical, genomics, engineering) add vocabularies, plausible ranges and constraints as evidence sources, never as replacements.
+13. **Benchmarking against other tools**: the same datasets are run through established profilers and validators (for example ydata-profiling, Great Expectations, Deequ-style checks) and compared on detection precision and recall against ground truth, run time and memory.
+14. **Exact or approximate**: exact for counts, duplicates, missingness, identities and anything that triggers a recommendation; approximate (and labelled) for quantiles and cardinality beyond caps, and for exploratory multivariate screening on very large data.
+15. **Reproducible and reversible transformations**: transformations are pure functions over the typed view, logged with method version and parameters; the source is immutable, so any version is rebuilt by replaying the log up to a point, and rollback is truncation.
+
+## 8. Learning: unsupervised and supervised methods
+
+Both are planned as first-class detectors that report `Finding`s like every other method.
+
+**Unsupervised (Phase 3)**: Isolation Forest and robust Mahalanobis distance for multivariate anomalies, Local Outlier Factor on samples or approximate nearest neighbours for large data, clustering and PCA for batch effects and sample structure (e.g. the genomics test set's shifted batch and contaminated samples), change-point detection for temporal series. Results stay `Unusual` or `Suspicious` until corroborated.
+
+**Supervised, self-labelled (Phase 3 and 4)**: for each column, a model (gradient-boosted trees) predicts it from the other columns with cross-fitting, so no row is scored by a model that saw it. Large residuals flag values inconsistent with the rest of the row; the same models give evidence-backed imputations with prediction intervals. This needs no hand labels: the data supervises itself.
+
+**Supervised, learned error detectors (later)**: trained on the ground-truth corpus of injected errors (`scripts/generate_testdata.py` and its successors), evaluated on held-out real datasets, with calibration reported. Used only as one evidence source among others.
+
+All models run in Rust where mature implementations exist, with the optional Python bridge for the rest; none is allowed to alter data, only to produce findings and recommendations.
+
+## 9. Data safety and governance
+
+Original files are never modified. Every finding names its method, version and parameters, and every transformation (Phase 4) is logged, versioned and reversible. Detection, investigation, recommendation, approval, execution and validation are separate states. In the browser build, data never leaves the user's machine.
+
+## 10. Front end and product experience
+
+The interface is to be built to the standard of a world-class senior front-end engineer and UX designer: React and TypeScript, a deliberate design system (type scale, spacing, colour tokens that also work in dark mode and for colour-blind users), accessible to WCAG 2.2 AA, keyboard-first, fast on large tables (virtualised grids), and visualisations that show uncertainty honestly. It is published on GitHub Pages and runs the real engine through WebAssembly, so visitors can drop in their own CSV and see actual findings. Workspaces are built only when they are backed by working computation: first the dataset workspace and GlassBox finding inspector, then relationships, remediation and reports.
+
+## 11. Initial release scope and implementation sequence
+
+| Phase | Content | State |
+|---|---|---|
+| 1 | Ingestion (CSV/TSV, Parquet), fingerprinting, profiling, missingness, distributions, structural semantics, findings schema, first integrity checks | Done |
+| 2 | Typed view; relationship discovery (identities, date arithmetic, functional dependencies, conditional missingness such as "pregnancy status missing exactly when sex is male"); unit-scale mixtures (e.g. haemoglobin in g/dL vs g/L) | Next |
+| 3 | Unsupervised and supervised detectors (§8), contextual and temporal anomalies, method comparison | |
+| 4 | Remediation plans, previews, approval, versioned execution, rollback, re-validation | |
+| 5 | WebAssembly bindings and the GitHub Pages application with GlassBox | First version done: profile, findings inspector, missingness map, correlations |
+| 6 | Reports, readiness assessments | |
+| 7 | Optimisation and comparative benchmarks | |
+
+## 12. Key technical risks
+
+* **False confidence from heuristics**: mitigated by evidence-first findings, `Undetermined` status, and scoring against ground truth plus regression checks on real data without ground truth.
+* **Combinatorial relationship search**: mitigated by pruning (§7.3) and FDR control.
+* **Browser memory limits** for WebAssembly (about 4 GB address space): the browser build targets datasets up to a few hundred MB; larger data uses the CLI or a later server.
+* **Semantic inference over-reach**: name hints are weak evidence; tested on real datasets where names mislead (e.g. a `time` column that is survival time, not a timestamp).

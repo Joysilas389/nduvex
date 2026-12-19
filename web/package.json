@@ -1,0 +1,28 @@
+{
+  "name": "nduvex-web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "NDUVEX in the browser: the real engine runs locally via WebAssembly; data never leaves the device.",
+  "license": "Apache-2.0",
+  "scripts": {
+    "wasm": "cd .. && cargo build -p nduvex-wasm --profile wasm --target wasm32-unknown-unknown && mkdir -p web/public && cp target/wasm32-unknown-unknown/wasm/nduvex_wasm.wasm web/public/nduvex.wasm",
+    "samples": "mkdir -p public/samples && cp ../testdata/clinical.csv ../testdata/genomics.csv ../testdata/orders.csv public/samples/",
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -b"
+  },
+  "dependencies": {
+    "motion": "^15.0.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.4"
+  }
+}

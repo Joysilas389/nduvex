@@ -1,0 +1,27 @@
+[package]
+name = "nduvex-core"
+description = "NDUVEX computational core: ingestion, profiling, structural understanding and findings."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+arrow.workspace = true
+parquet.workspace = true
+rayon = { workspace = true, optional = true }
+bytes.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+blake3.workspace = true
+thiserror.workspace = true
+
+[features]
+default = ["parallel", "parquet-zstd"]
+# Multi-threaded column processing. Disable for wasm32 targets without threads.
+parallel = ["dep:rayon"]
+# zstd-compressed Parquet (C dependency; disable for wasm32-unknown-unknown).
+parquet-zstd = ["parquet/zstd"]
+
+[dev-dependencies]

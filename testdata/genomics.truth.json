@@ -1,0 +1,18 @@
+{
+  "batch_shift": {
+    "C": 1.5
+  },
+  "contaminated_samples": [
+    "S037",
+    "S088"
+  ],
+  "duplicate_sample_pairs": [
+    [
+      "S010",
+      "S010"
+    ]
+  ],
+  "missing_cells": 389,
+  "module_size": 30,
+  "n_modules": 10
+}

@@ -1,0 +1,9 @@
+/target
+/testdata/public/
+/web/node_modules/
+/web/dist/
+/web/public/nduvex.wasm
+/web/public/samples/
+*.tsbuildinfo
+*.swp
+.DS_Store
