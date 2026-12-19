@@ -7,8 +7,8 @@
 
 use std::path::PathBuf;
 
+use nduvex_core::discover::RelationKind;
 use nduvex_core::findings::{Category, Status};
-use nduvex_core::semantic::VariableKind;
 use nduvex_core::{profile, DatasetProfile, Finding, ProfileOptions, Source};
 
 fn data(name: &str) -> PathBuf {
@@ -34,15 +34,28 @@ fn by_method<'a>(p: &'a DatasetProfile, method: &str, var: &str) -> Vec<&'a Find
         .collect()
 }
 
-fn kind(p: &DatasetProfile, col: &str) -> VariableKind {
-    p.column(col)
+fn rows(t: &serde_json::Value, key: &str) -> Vec<u64> {
+    let mut v: Vec<u64> = t[key]
+        .as_array()
         .unwrap()
-        .semantic
-        .as_ref()
+        .iter()
+        .map(|v| v.as_u64().unwrap())
+        .collect();
+    v.sort_unstable();
+    v
+}
+
+fn sorted(mut v: Vec<u64>) -> Vec<u64> {
+    v.sort_unstable();
+    v
+}
+
+fn behaviour<'a>(p: &'a DatasetProfile, col: &str) -> &'a nduvex_core::discover::ColumnBehaviour {
+    p.discovery
+        .behaviour
+        .iter()
+        .find(|b| b.column == col)
         .unwrap()
-        .primary()
-        .unwrap()
-        .kind
 }
 
 #[test]
@@ -86,51 +99,89 @@ fn clinical_extreme_but_valid_bp_is_not_called_a_placeholder() {
 }
 
 #[test]
-fn clinical_censored_glucose_is_explained_not_coerced() {
+fn clinical_censored_glucose_is_reported_not_assumed_missing() {
     let p = run("clinical.csv");
     let t = truth("clinical.truth.json");
-    let f = by_method(&p, "profile.type_consistency", "glucose_mg_dL");
+    let f = by_method(&p, "structure.outside_values", "glucose_mg_dL");
     assert_eq!(f.len(), 1);
     assert_eq!(
-        f[0].rows_total as usize,
-        t["glucose_censored_rows"].as_array().unwrap().len()
-    );
-    let expected: Vec<u64> = t["glucose_censored_rows"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|v| v.as_u64().unwrap())
-        .collect();
-    assert_eq!(
-        f[0].rows, expected,
+        sorted(f[0].rows.clone()),
+        rows(&t, "glucose_censored_rows"),
         "affected rows must be exactly the censored rows"
     );
-    assert!(f[0]
-        .alternative_explanations
+    // "<20" breaks the grammar of one column only: not learned as a marker.
+    assert!(!p.markers.is_missing("<20"));
+    assert_eq!(p.column("glucose_mg_dL").unwrap().missing, 0);
+}
+
+#[test]
+fn clinical_discovered_relations_match_ground_truth() {
+    let p = run("clinical.csv");
+    let t = truth("clinical.truth.json");
+    let los = p
+        .discovery
+        .relationships
         .iter()
-        .any(|a| a.contains("censored")));
+        .find(|r| r.kind == RelationKind::Identity && r.columns[0] == "length_of_stay")
+        .expect("length_of_stay identity");
+    assert!(los.statement.contains("discharge_date − visit_date"));
     assert_eq!(
-        p.column("glucose_mg_dL")
-            .unwrap()
-            .semantic
-            .as_ref()
-            .unwrap()
-            .unit_hint
-            .as_deref(),
-        Some("mg/dL")
+        sorted(los.violation_rows.clone()),
+        rows(&t, "los_mismatch_rows")
     );
+    // Unit mixture: the g/L rows of hemoglobin, exactly.
+    let sep = p
+        .discovery
+        .separations
+        .iter()
+        .find(|s| s.column == "hemoglobin")
+        .expect("hemoglobin separation");
+    assert_eq!(sorted(sep.rows.clone()), rows(&t, "hb_g_per_L_rows"));
+    assert!((sep.ratio.unwrap() - 10.0).abs() < 1.5);
+    // Spike rows equal the planted sentinel rows.
+    let spike = p
+        .discovery
+        .spikes
+        .iter()
+        .find(|s| s.column == "weight_kg")
+        .unwrap();
+    assert!(spike.isolated);
+    assert_eq!(sorted(spike.rows.clone()), rows(&t, "weight_sentinel_rows"));
+    // No false separations or heaping elsewhere.
+    assert_eq!(p.discovery.separations.len(), 1);
+    assert_eq!(p.discovery.spikes.len(), 1);
+    // The planted pregnant row with gestational age 0 is among the anomalies.
+    let a = p.discovery.anomalies.as_ref().unwrap();
+    let gz = rows(&t, "gest_zero_rows");
+    assert!(a
+        .top
+        .iter()
+        .filter(|r| r.score > a.threshold)
+        .any(|r| gz.contains(&r.row)));
+    // Every sentence of the reading is grounded in existing findings.
+    for para in &p.reading.paragraphs {
+        for s in &para.sentences {
+            for id in &s.findings {
+                assert!(p.findings.iter().any(|f| &f.id == id), "dangling {id}");
+            }
+        }
+    }
 }
 
 #[test]
 fn clinical_structure_and_labels() {
     let p = run("clinical.csv");
-    assert_eq!(kind(&p, "patient_id"), VariableKind::Identifier);
-    assert_eq!(
-        by_method(&p, "structure.repeated_identifier", "patient_id").len(),
-        1,
-        "repeated visits must be recognised"
-    );
-    assert_eq!(kind(&p, "visit_date"), VariableKind::Date);
+    // Repeated patients: patient_id repeats and fixes age and site exactly.
+    for col in ["age", "site"] {
+        assert!(p
+            .discovery
+            .relationships
+            .iter()
+            .any(|r| r.kind == RelationKind::Determines
+                && r.columns == ["patient_id", col]
+                && r.violations == 0));
+    }
+    assert!(behaviour(&p, "visit_date").dated);
     assert_eq!(
         by_method(&p, "temporal.date_format_mix", "visit_date").len(),
         1
@@ -138,9 +189,13 @@ fn clinical_structure_and_labels() {
     let labels = by_method(&p, "harmonize.label_variants", "sex");
     assert_eq!(labels.len(), 1);
     assert_eq!(labels[0].status, Status::Suspicious);
-    // Mixed missing markers in weight_kg are surfaced.
+    // "NA" and "." occur in one column only, so they are reported as values
+    // outside the column's form, not silently treated as missing.
+    let o = by_method(&p, "structure.outside_values", "weight_kg");
+    assert_eq!(o.len(), 1);
+    assert_eq!(o[0].rows_total, 25);
     let m = &p.column("weight_kg").unwrap().missing_by_token;
-    assert!(m.contains_key("NA") && m.contains_key(".") && m.contains_key("<empty>"));
+    assert!(m.contains_key("<empty>") && !m.contains_key("NA"));
 }
 
 #[test]
@@ -159,14 +214,32 @@ fn orders_duplicates_exact() {
         f[0].rows, expected,
         "precision and recall of exact duplicates must both be 1"
     );
-    // Four fractional levels (0, .05, .1, .2): a proportion or coded levels.
-    // Values alone cannot decide; both must be offered and the doubt stated.
-    let s = p.column("discount").unwrap().semantic.as_ref().unwrap();
-    assert!(s
-        .candidates
+    let total = p
+        .discovery
+        .relationships
         .iter()
-        .any(|c| c.kind == VariableKind::Proportion));
-    assert!(!s.unresolved.is_empty());
+        .find(|r| r.kind == RelationKind::Identity && r.columns[0] == "total")
+        .expect("total identity");
+    assert_eq!(
+        total.statement,
+        "total = quantity × unit_price × (1 − discount)"
+    );
+    assert_eq!(
+        sorted(total.violation_rows.clone()),
+        rows(&t, "total_inconsistent_rows")
+    );
+    // No weaker restatement of the same formula, and no false spikes on the
+    // discount grid or the edges of the quantity range.
+    assert_eq!(
+        p.discovery
+            .relationships
+            .iter()
+            .filter(|r| r.kind == RelationKind::Identity)
+            .count(),
+        1
+    );
+    assert!(p.discovery.spikes.is_empty());
+    assert!(p.discovery.separations.is_empty());
     assert_eq!(
         by_method(&p, "harmonize.label_variants", "category").len(),
         1
@@ -195,13 +268,35 @@ fn genomics_wide_data_is_summarised_and_duplicate_sample_found() {
     assert_eq!(cells, t["missing_cells"].as_u64().unwrap());
     assert_eq!(p.duplicates.duplicate_rows, 1);
     assert!(p.findings.len() < 20, "got {} findings", p.findings.len());
-    assert!(p.columns[2..]
+    // "NA" recurs across numeric columns, so it is learned as a marker.
+    assert!(p.markers.is_missing("NA"));
+    assert!(p.discovery.behaviour[2..]
         .iter()
-        .all(|c| kind_of(c) == VariableKind::ContinuousMeasurement));
-}
-
-fn kind_of(c: &nduvex_core::profile::column::ColumnProfile) -> VariableKind {
-    c.semantic.as_ref().unwrap().primary().unwrap().kind
+        .all(|b| b.quantitative_share >= nduvex_core::discover::QUANT_SHARE && !b.dated));
+    // Ten modules of thirty genes, found after removing the batch shift.
+    let g = &p.discovery.groups;
+    assert_eq!(g.len(), 10);
+    assert!(g.iter().all(|g| g.columns.len() == 30));
+    assert!(p
+        .discovery
+        .relationships
+        .iter()
+        .any(|r| r.kind == RelationKind::ShiftsWith
+            && r.columns[0] == "batch"
+            && r.evidence.iter().any(|e| e.label == "pervasive")));
+    // Contaminated samples are among the rows above the learned threshold.
+    let a = p.discovery.anomalies.as_ref().unwrap();
+    let above: Vec<u64> = a
+        .top
+        .iter()
+        .filter(|r| r.score > a.threshold)
+        .map(|r| r.row)
+        .collect();
+    for s in t["contaminated_samples"].as_array().unwrap() {
+        let id = s.as_str().unwrap();
+        let row = id[1..].parse::<u64>().unwrap();
+        assert!(above.contains(&row), "{id} not flagged; above = {above:?}");
+    }
 }
 
 #[test]
@@ -231,7 +326,7 @@ fn leading_zero_codes_are_not_quantities() {
         &ProfileOptions::default(),
     )
     .unwrap();
-    assert_eq!(kind(&p, "zip"), VariableKind::NumericCode);
+    assert_eq!(by_method(&p, "structure.leading_zeros", "zip").len(), 1);
     assert!(
         p.column("zip")
             .unwrap()
@@ -290,9 +385,9 @@ fn parquet_round_trip_matches_csv_structure() {
     w.close().unwrap();
     let p = profile(&Source::bytes("t.parquet", buf), &ProfileOptions::default()).unwrap();
     assert_eq!(p.rows, 200);
-    assert_eq!(kind(&p, "id"), VariableKind::Identifier);
+    assert!(behaviour(&p, "id").index_like);
     assert_eq!(p.column("x").unwrap().missing, 20);
-    assert_eq!(kind(&p, "g"), VariableKind::Categorical);
+    assert!(behaviour(&p, "g").grouping);
     assert!(p
         .findings
         .iter()

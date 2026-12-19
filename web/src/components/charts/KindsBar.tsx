@@ -3,10 +3,10 @@ import { FAMILIES, type Family } from "../../format";
 import { TipRows, useTooltip } from "./Tooltip";
 
 const COLOR: Record<Family, string> = {
-  identifier: "var(--series-1)",
-  categorical: "var(--series-2)",
-  numeric: "var(--series-3)",
-  temporal: "var(--series-4)",
+  key: "var(--series-1)",
+  groups: "var(--series-2)",
+  numbers: "var(--series-3)",
+  dates: "var(--series-4)",
   text: "var(--series-5)",
 };
 export const familyColor = (f: Family) => COLOR[f];

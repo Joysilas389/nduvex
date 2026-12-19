@@ -9,8 +9,9 @@ import { MissingnessView } from "./MissingnessView";
 import { CorrelationView } from "./CorrelationView";
 import { PreviewView } from "./PreviewView";
 import { SheetView } from "./SheetView";
+import { StructureView } from "./StructureView";
 
-type Tab = "overview" | "data" | "columns" | "findings" | "missing" | "correlations" | "preview";
+type Tab = "overview" | "data" | "structure" | "columns" | "findings" | "missing" | "correlations" | "preview";
 
 export function ProfileView({ p, ms, file, onReset }: { p: DatasetProfile; ms: number; file: File | null; onReset: () => void }) {
   const [tab, setTab] = useState<Tab>("overview");
@@ -22,6 +23,7 @@ export function ProfileView({ p, ms, file, onReset }: { p: DatasetProfile; ms: n
   const tabs: { key: Tab; label: string; icon: string; count?: number }[] = [
     { key: "overview", label: "Overview", icon: "bi-speedometer2" },
     { key: "data", label: "Data", icon: "bi-table" },
+    { key: "structure", label: "Structure", icon: "bi-diagram-3", count: p.discovery?.relationships.length || undefined },
     { key: "columns", label: "Columns", icon: "bi-layout-three-columns", count: p.columns.length },
     { key: "findings", label: "Findings", icon: "bi-flag", count: p.findings.length },
     { key: "missing", label: "Missingness", icon: "bi-grid-3x3" },
@@ -95,6 +97,7 @@ export function ProfileView({ p, ms, file, onReset }: { p: DatasetProfile; ms: n
       <motion.div key={tab} role="tabpanel" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }}>
         {tab === "overview" && <Overview p={p} openFinding={openFinding} openColumn={openColumn} />}
         {tab === "data" && <SheetView p={p} file={file} />}
+        {tab === "structure" && <StructureView p={p} openFinding={openFinding} />}
         {tab === "columns" && <ColumnsView p={p} selected={col} onSelect={setCol} openFinding={openFinding} />}
         {tab === "findings" && <FindingsView p={p} focus={focus} />}
         {tab === "missing" && <MissingnessView p={p} />}

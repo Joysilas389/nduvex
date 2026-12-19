@@ -23,7 +23,7 @@ function engine(wasmUrl: string): Promise<Exports> {
     const imports = {
       env: {
         nduvex_progress(stage: number, done: number, total: number, rows: number) {
-          post({ type: "progress", stage: stage === 0 ? "profiling" : "analysing", done, total, rows, unit: "bytes" });
+          post({ type: "progress", stage: stage === 0 ? "profiling" : stage === 2 ? "discovering" : rows > 0 ? "discovering" : "reading", done: stage === 1 && rows > 0 ? 0 : done, total, rows, unit: "bytes" });
         },
       },
     };

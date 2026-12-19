@@ -11,6 +11,7 @@
 pub mod checks;
 pub mod column;
 pub mod hll;
+pub mod markers;
 pub mod numeric;
 pub mod sample;
 pub mod token;
@@ -88,6 +89,16 @@ pub struct DatasetProfile {
     pub preview: Vec<Vec<Option<String>>>,
     pub missing_matrix: sample::MissingMatrix,
     pub correlations: sample::Correlations,
+    /// Missing-value markers learned from this dataset.
+    #[serde(default)]
+    pub markers: markers::Markers,
+    /// What the data shows about itself: relationships, learned detectors,
+    /// groups and value grammars (Engine 2).
+    #[serde(default)]
+    pub discovery: crate::discover::Discovery,
+    /// The data described in plain language, each sentence tied to findings.
+    #[serde(default)]
+    pub reading: crate::discover::reading::Reading,
     pub run: RunInfo,
     /// Per-column missingness bitmaps, aligned with `columns`.
     #[serde(skip)]
@@ -112,13 +123,25 @@ fn mix(h: u64, x: u64) -> u64 {
 /// Profile a source end to end.
 pub fn profile(source: &Source, opts: &ProfileOptions) -> Result<DatasetProfile> {
     let start = Clock::start();
+    if let Some(cb) = &opts.progress {
+        cb(Progress {
+            stage: "learning",
+            done: 0,
+            total: 1,
+            unit: "steps",
+            rows: 0,
+        });
+    }
+    let markers = markers::learn(source, &opts.ingest, crate::discover::QUANT_SHARE)?;
     let mut ing = ingest::open(source, &opts.ingest)?;
     let mut accs: Vec<ColumnAccumulator> = ing
         .schema
         .fields()
         .iter()
         .enumerate()
-        .map(|(i, f)| ColumnAccumulator::new(i, f.name().clone(), f.data_type().clone()))
+        .map(|(i, f)| {
+            ColumnAccumulator::new(i, f.name().clone(), f.data_type().clone(), markers.clone())
+        })
         .collect();
     let mut cell_hashes: Vec<Vec<u64>> = vec![Vec::new(); accs.len()];
     let mut first_seen: HashMap<u64, u64> = HashMap::new();
@@ -126,7 +149,7 @@ pub fn profile(source: &Source, opts: &ProfileOptions) -> Result<DatasetProfile>
     let mut group_seen: HashMap<u64, ()> = HashMap::new();
     let mut rows = 0u64;
     let mut batches = 0u64;
-    let mut sampler = sample::RowSampler::new(accs.len());
+    let mut sampler = sample::RowSampler::new(accs.len(), markers.clone());
 
     for batch in ing.batches.by_ref() {
         let batch = batch?;
@@ -200,36 +223,10 @@ pub fn profile(source: &Source, opts: &ProfileOptions) -> Result<DatasetProfile>
         .map(|mut a| {
             a.missing.grow_to(rows);
             missing_maps.push(std::mem::take(&mut a.missing));
-            let mut p = a.finish();
-            p.semantic = Some(crate::semantic::assess(&p));
-            p
+            a.finish()
         })
         .collect();
 
-    use crate::semantic::VariableKind as K;
-    let eligible: Vec<usize> = columns
-        .iter()
-        .filter(|c| {
-            let k = c
-                .semantic
-                .as_ref()
-                .and_then(|s| s.primary())
-                .map(|p| p.kind);
-            matches!(
-                k,
-                Some(
-                    K::ContinuousMeasurement
-                        | K::Count
-                        | K::Proportion
-                        | K::Percentage
-                        | K::OrdinalScore
-                )
-            ) && c.numeric.is_some()
-        })
-        .map(|c| c.index)
-        .collect();
-    let names: Vec<String> = columns.iter().map(|c| c.name.clone()).collect();
-    let correlations = sample::correlations(&names, &sampler, &eligible, rows);
     let missing_matrix = sample::missing_matrix(&missing_maps, rows);
 
     let mut profile = DatasetProfile {
@@ -240,7 +237,10 @@ pub fn profile(source: &Source, opts: &ProfileOptions) -> Result<DatasetProfile>
         findings: Vec::new(),
         preview: std::mem::take(&mut sampler.preview),
         missing_matrix,
-        correlations,
+        correlations: Default::default(),
+        markers,
+        discovery: Default::default(),
+        reading: Default::default(),
         run: RunInfo {
             engine: ENGINE.into(),
             engine_version: ENGINE_VERSION.into(),
@@ -250,7 +250,26 @@ pub fn profile(source: &Source, opts: &ProfileOptions) -> Result<DatasetProfile>
         },
         missing_maps,
     };
+    // Correlations between columns that behave as measurements: mostly
+    // numbers, not dates, not a row index. Measured, not looked up.
+    let eligible: Vec<usize> = crate::discover::columns(&profile, &sampler)
+        .into_iter()
+        .filter(|c| c.quant && !c.dated && !c.index_like)
+        .map(|c| c.idx)
+        .collect();
+    let names: Vec<String> = profile.columns.iter().map(|c| c.name.clone()).collect();
+    profile.correlations = sample::correlations(&names, &sampler, &eligible, rows);
     profile.findings = checks::run_all(&profile);
+    let (discovery, more) = crate::discover::discover(
+        source,
+        &opts.ingest,
+        &profile,
+        &sampler,
+        opts.progress.as_ref(),
+    )?;
+    profile.findings.extend(more);
+    profile.discovery = discovery;
+    profile.reading = crate::discover::reading::read(&profile);
     profile.run.elapsed_ms = start.elapsed_ms();
     Ok(profile)
 }

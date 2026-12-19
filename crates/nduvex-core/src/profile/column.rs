@@ -11,7 +11,6 @@ use serde::{Deserialize, Serialize};
 use super::numeric::{NumericAccumulator, NumericSummary, DISTINCT_CAP};
 use super::token::{self, civil_from_days, DateLayout, Token};
 use crate::error::Result;
-use crate::semantic::SemanticAssessment;
 
 const SHAPE_CAP: usize = 256;
 const EXAMPLE_CAP: usize = 8;
@@ -105,6 +104,8 @@ pub struct ColumnAccumulator {
     text_examples: Vec<RowValue>,
     shape_buf: String,
     hll: super::hll::HyperLogLog,
+    /// Missing-value markers learned from this dataset.
+    markers: token::Markers,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -114,8 +115,9 @@ pub struct RowValue {
 }
 
 impl ColumnAccumulator {
-    pub fn new(index: usize, name: String, physical: DataType) -> Self {
+    pub fn new(index: usize, name: String, physical: DataType, markers: token::Markers) -> Self {
         Self {
+            markers,
             index,
             name,
             physical,
@@ -287,7 +289,7 @@ impl ColumnAccumulator {
         if t.len() != raw.len() {
             self.whitespace_padded += 1;
         }
-        if token::is_missing_token(t) {
+        if self.markers.is_missing(t) {
             self.mark_missing(row, if t.is_empty() { EMPTY_LABEL } else { t });
             return;
         }
@@ -445,7 +447,6 @@ impl ColumnAccumulator {
             text_examples: self.text_examples,
             text_rows: self.text_rows,
             label_counts,
-            semantic: None,
         }
     }
 }
@@ -534,5 +535,4 @@ pub struct ColumnProfile {
     /// [`LABEL_CAP`] (used for label-variant checks).
     #[serde(skip)]
     pub label_counts: Vec<(String, u64)>,
-    pub semantic: Option<SemanticAssessment>,
 }

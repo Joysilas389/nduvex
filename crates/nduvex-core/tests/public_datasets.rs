@@ -8,7 +8,6 @@
 use std::path::PathBuf;
 
 use nduvex_core::findings::Status;
-use nduvex_core::semantic::VariableKind;
 use nduvex_core::{profile, DatasetProfile, ProfileOptions, Source};
 
 fn load(name: &str) -> Option<DatasetProfile> {
@@ -69,22 +68,37 @@ fn diamonds_zero_dimensions() {
             Some(zeros)
         );
     }
-    assert!(
-        p.findings
-            .iter()
-            .all(|f| f.variables.iter().all(|v| v != "price")),
-        "price is heavy-tailed but genuine"
-    );
+    // Price is heavy-tailed but genuine: no value of it is called a
+    // placeholder. The data's one documented artefact, the empty price band
+    // between $1,454 and $1,546, is found as a gap.
+    assert!(!p
+        .findings
+        .iter()
+        .any(|f| f.method.id == "integrity.placeholder_candidate"
+            && f.variables.iter().any(|v| v == "price")));
+    let gap = p
+        .discovery
+        .separations
+        .iter()
+        .find(|s| s.column == "price")
+        .expect("price gap");
+    assert!(gap.cut > 1454.0 && gap.cut < 1546.0, "cut at {}", gap.cut);
+}
+
+fn behaviour<'a>(p: &'a DatasetProfile, col: &str) -> &'a nduvex_core::discover::ColumnBehaviour {
+    p.discovery
+        .behaviour
+        .iter()
+        .find(|b| b.column == col)
+        .unwrap()
 }
 
 #[test]
 fn identifiers_and_codes_in_unfamiliar_data() {
     if let Some(p) = load("covid_testing.csv") {
-        let c = p.column("fake_first_name").unwrap();
-        assert_ne!(
-            c.semantic.as_ref().unwrap().primary().unwrap().kind,
-            VariableKind::Identifier,
-            "names are not identifiers"
+        assert!(
+            !behaviour(&p, "fake_first_name").index_like,
+            "names repeat; they do not behave like a row key"
         );
         assert!(
             !p.column("subject_id").unwrap().distinct_is_exact,
@@ -92,36 +106,14 @@ fn identifiers_and_codes_in_unfamiliar_data() {
         );
     }
     if let Some(p) = load("biopsy.csv") {
-        assert_eq!(
-            p.column("ID")
-                .unwrap()
-                .semantic
-                .as_ref()
-                .unwrap()
-                .primary()
-                .unwrap()
-                .kind,
-            VariableKind::Identifier
-        );
-        assert!(p
-            .findings
-            .iter()
-            .any(|f| f.method.id == "structure.repeated_identifier"));
+        // Some biopsy IDs repeat (several samples per patient); the data
+        // shows this as a repeating column, not a row key.
+        let id = p.column("ID").unwrap();
+        assert!(id.distinct < id.present);
+        assert!(!behaviour(&p, "ID").index_like);
     }
     if let Some(p) = load("pbc.csv") {
-        let k = p
-            .column("edema")
-            .unwrap()
-            .semantic
-            .as_ref()
-            .unwrap()
-            .primary()
-            .unwrap()
-            .kind;
-        assert_ne!(
-            k,
-            VariableKind::Proportion,
-            "0/0.5/1 coded levels are not a proportion"
-        );
+        // 0 / 0.5 / 1 coded levels sort rows into groups.
+        assert!(behaviour(&p, "edema").grouping);
     }
 }

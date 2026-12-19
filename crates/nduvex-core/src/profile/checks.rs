@@ -11,7 +11,6 @@ use crate::findings::{Category, Finding, Status, Support};
 use crate::profile::column::{ColumnProfile, EMPTY_LABEL};
 use crate::profile::token::DateLayout;
 use crate::profile::DatasetProfile;
-use crate::semantic::VariableKind;
 
 const V: &str = "0.1.0";
 /// Above this many columns with missing values, low-level missingness is
@@ -37,13 +36,10 @@ pub fn run_all(p: &DatasetProfile) -> Vec<Finding> {
             missingness(p, i, c, &mut out);
         }
         degenerate(c, &mut out);
-        type_consistency(c, &mut out);
         leading_zeros(c, &mut out);
         whitespace(c, &mut out);
         label_variants(c, &mut out);
         date_conventions(c, &mut out);
-        placeholders(c, &mut out);
-        repeated_identifiers(c, &mut out);
     }
     out
 }
@@ -151,7 +147,7 @@ fn missingness(p: &DatasetProfile, i: usize, c: &ColumnProfile, out: &mut Vec<Fi
     let mut f = Finding::new("profile.missingness", V, &c.name, Category::Missingness, Status::Observation, format!("'{}' is missing in {} of {} rows ({:.1}%)", c.name, c.missing, c.rows, c.missing_fraction * 100.0))
         .vars([c.name.as_str()])
         .rows(p.missing_maps[i].iter_ones(), c.missing)
-        .param("missing_markers", crate::profile::token::MISSING_TOKENS)
+        .param("missing_markers", p.markers.describe())
         .evidence("missing by marker", &c.missing_by_token)
         .evidence("missing fraction", c.missing_fraction)
         .support(Support::Strong, "Counted directly.")
@@ -172,8 +168,7 @@ fn missingness(p: &DatasetProfile, i: usize, c: &ColumnProfile, out: &mut Vec<Fi
 /// reported once as a missingness block.
 fn co_missingness(p: &DatasetProfile, out: &mut Vec<Finding>) {
     const MAX_COLS: usize = 512;
-    const MIN_MISSING: u64 = 5;
-    const JACCARD: f64 = 0.8;
+    const MIN_MISSING: u64 = 2;
     let idx: Vec<usize> = (0..p.columns.len())
         .filter(|&i| {
             let c = &p.columns[i];
@@ -192,13 +187,20 @@ fn co_missingness(p: &DatasetProfile, out: &mut Vec<Finding>) {
     }
     let mut min_j: BTreeMap<usize, f64> = BTreeMap::new();
     let mut linked = Vec::new();
+    let pairs = (idx.len() * idx.len().saturating_sub(1) / 2).max(1);
+    let level = crate::discover::ALPHA / pairs as f64;
     for a in 0..idx.len() {
         for b in a + 1..idx.len() {
             let (ca, cb) = (idx[a], idx[b]);
             let inter = p.missing_maps[ca].intersection_count(&p.missing_maps[cb]);
             let union = p.columns[ca].missing + p.columns[cb].missing - inter;
             let j = inter as f64 / union.max(1) as f64;
-            if j >= JACCARD {
+            // Together on most of the rows where either is missing, and far
+            // more often than two independent columns would be.
+            let p0 = p.columns[cb].missing as f64 / p.rows.max(1) as f64;
+            let together = j > 0.5
+                && crate::discover::stats::binom_sf(inter, p.columns[ca].missing, p0) <= level;
+            if together {
                 linked.push((a, b, j));
                 let (ra, rb) = (root(&mut parent, a), root(&mut parent, b));
                 if ra != rb {
@@ -226,14 +228,16 @@ fn co_missingness(p: &DatasetProfile, out: &mut Vec<Finding>) {
             shared.and_assign(&p.missing_maps[c]);
         }
         let shared_n = shared.count();
-        let mj = min_j.get(&r).copied().unwrap_or(JACCARD);
+        let mj = min_j.get(&r).copied().unwrap_or(1.0);
         out.push(
             Finding::new("profile.co_missingness", V, &names.join("\u{1f}"), Category::Missingness, Status::Observation, format!("{} columns are missing together on {shared_n} rows: {}", names.len(), names.join(", ")))
                 .vars(names.iter().copied())
                 .rows(shared.iter_ones(), shared_n)
                 .param("min_missing", MIN_MISSING)
-                .param("jaccard_threshold", JACCARD)
-                .param("grouping", "connected components of column pairs with Jaccard >= threshold")
+                .param("pair_rule", "missing together on most rows where either is missing (Jaccard above one half)")
+                .param("test", "binomial: shared missing rows against independent columns")
+                .param("alpha_family_wise", crate::discover::ALPHA)
+                .param("grouping", "connected components of linked column pairs")
                 .evidence("rows missing in every column of the block", shared_n)
                 .evidence("missing per column", cols.iter().map(|&c| (&p.columns[c].name, p.columns[c].missing)).collect::<Vec<_>>())
                 .evidence("lowest linking Jaccard", mj)
@@ -241,7 +245,7 @@ fn co_missingness(p: &DatasetProfile, out: &mut Vec<Finding>) {
                 .alt("Skip logic or a protocol: these variables were only collected for some participants or conditions.")
                 .alt("The variables come from a separate source, instrument or follow-up that was unavailable for these rows.")
                 .alt("Coincidence, if each column is mostly missing.")
-                .limit(if idx.len() == MAX_COLS { "Only the first 512 columns with missing values were compared." } else { "Columns with fewer than 5 missing values are not grouped." })
+                .limit(if idx.len() == MAX_COLS { "Only the first 512 columns with missing values were compared." } else { "Columns with a single missing value are not grouped." })
                 .next("Treat this block as one structural pattern: compare the rows with and without it before imputing or excluding."),
         );
     }
@@ -285,63 +289,22 @@ fn degenerate(c: &ColumnProfile, out: &mut Vec<Finding>) {
     }
 }
 
-fn type_consistency(c: &ColumnProfile, out: &mut Vec<Finding>) {
-    let k = &c.kinds;
-    let total = k.total();
-    if total == 0 || k.text == 0 {
-        return;
-    }
-    let (kind, n) = if k.numeric() >= k.date {
-        ("numeric", k.numeric())
-    } else {
-        ("date", k.date)
-    };
-    let share = n as f64 / total as f64;
-    if share < 0.8 {
-        return;
-    }
-    let censored = c.text_examples.iter().any(|e| {
-        let v = e.value.trim_start();
-        (v.starts_with('<') || v.starts_with('>') || v.starts_with('≤') || v.starts_with('≥'))
-            && v.chars().any(|ch| ch.is_ascii_digit())
-    });
-    let unit_suffix = c.text_examples.iter().any(|e| {
-        let v = e.value.as_bytes();
-        !v.is_empty() && v[0].is_ascii_digit() && v.iter().any(|b| b.is_ascii_alphabetic())
-    });
-    let mut f = Finding::new("profile.type_consistency", V, &c.name, Category::TypeConsistency, Status::Suspicious, format!("'{}' is {:.1}% {kind} but {} values are not", c.name, share * 100.0, k.text))
-        .vars([c.name.as_str()])
-        .rows(c.text_rows.iter().copied(), k.text)
-        .evidence("value kinds", k)
-        .evidence("non-conforming examples", &c.text_examples)
-        .support(Support::Strong, "Every value was parsed; the non-conforming values are listed.")
-        .limit("Only the first few distinct non-conforming values are kept as examples.")
-        .next("Decide what the non-conforming values mean before converting the column; do not coerce them to missing.");
-    if censored {
-        f = f.alt("Values like '<5' or '>100' are usually censored measurements (below/above a detection limit), which carry real information.");
-    }
-    if unit_suffix {
-        f = f.alt("Values with letters after digits may carry units inline (e.g. '72kg'), possibly in more than one unit.");
-    }
-    f = f.alt("Free-text annotations or data-entry errors in a numeric field.");
-    out.push(f);
-}
-
 fn leading_zeros(c: &ColumnProfile, out: &mut Vec<Finding>) {
     if c.leading_zero_numerals == 0 {
         return;
     }
     let all = c.kinds.integer;
     out.push(
-        Finding::new("semantic.leading_zeros", V, &c.name, Category::SemanticType, Status::Observation, format!("'{}' has {} numerals with leading zeros: likely a code, not a quantity", c.name, c.leading_zero_numerals))
+        Finding::new("structure.leading_zeros", V, &c.name, Category::Structure, Status::Observation, format!("'{}' has {} numerals written with leading zeros", c.name, c.leading_zero_numerals))
             .vars([c.name.as_str()])
             .evidence("numerals with leading zeros", c.leading_zero_numerals)
             .evidence("integer numerals", all)
             .evidence("top shapes", &c.shapes)
-            .support(Support::Moderate, "Quantities are rarely written with leading zeros; identifiers and codes often are.")
+            .support(Support::Strong, "Counted directly from the written values.")
+            .alt("A code or identifier whose written form matters.")
             .alt("A fixed-width export that zero-pads numbers.")
             .limit("Converting this column to a number would destroy the leading zeros; NDUVEX keeps the raw text.")
-            .next("Treat as text unless the user confirms it is a quantity."),
+            .next("Keep the written form unless the person confirms the column is a quantity."),
     );
 }
 
@@ -448,122 +411,4 @@ fn date_conventions(c: &ColumnProfile, out: &mut Vec<Finding>) {
             .next("Normalise to ISO after the day/month convention is settled."),
         );
     }
-}
-
-fn is_nines(v: f64) -> bool {
-    let a = v.abs();
-    a >= 9.0 && a.fract() == 0.0 && {
-        let s = format!("{}", a as u64);
-        s.bytes().all(|b| b == b'9')
-    }
-}
-
-/// Possible placeholder values: an extreme value that repeats and sits far
-/// from the rest of the distribution (e.g. -999, 9999, or 0 among values
-/// around 30). Robust scale (IQR) is computed on the remaining values.
-fn placeholders(c: &ColumnProfile, out: &mut Vec<Finding>) {
-    let Some(n) = &c.numeric else { return };
-    if !n.distinct_is_exact || n.sorted_values.len() < 4 || n.count < 20 {
-        return;
-    }
-    let sv = &n.sorted_values;
-    for (pos, neighbour_pos) in [(0usize, 1usize), (sv.len() - 1, sv.len() - 2)] {
-        let (v, cnt) = sv[pos];
-        let neighbour = sv[neighbour_pos].0;
-        let min_count = if v == 0.0 {
-            2
-        } else {
-            3u64.max(n.count / 1000)
-        };
-        if cnt < min_count {
-            continue;
-        }
-        // Robust spread of the other values.
-        let mut rest: Vec<f64> = Vec::new();
-        for (i, (x, k)) in sv.iter().enumerate() {
-            if i != pos {
-                rest.extend(std::iter::repeat_n(*x, (*k).min(10_000) as usize));
-            }
-        }
-        if rest.len() < 20 {
-            continue;
-        }
-        let q1 = crate::profile::numeric::quantile_sorted(&rest, 0.25);
-        let q3 = crate::profile::numeric::quantile_sorted(&rest, 0.75);
-        let median = crate::profile::numeric::quantile_sorted(&rest, 0.5);
-        let iqr = q3 - q1;
-        let gap = (v - neighbour).abs();
-        let far = iqr > 0.0 && gap > 3.0 * iqr;
-        // Zero below an otherwise strictly positive variable whose smallest
-        // other value is still a sizeable fraction of its median (e.g. a
-        // physical length of 0 among lengths of 3 to 10).
-        let isolated_zero = v == 0.0
-            && pos == 0
-            && neighbour > 0.0
-            && median > 0.0
-            && neighbour >= 0.25 * median
-            && (cnt as f64) < 0.05 * n.count as f64;
-        if !far && !isolated_zero {
-            continue;
-        }
-        let nines = is_nines(v);
-        let support = if nines || v == 0.0 || v == -1.0 {
-            Support::Moderate
-        } else {
-            Support::Weak
-        };
-        let mut f = Finding::new("integrity.placeholder_candidate", V, &format!("{}\u{1f}{v}", c.name), Category::PlaceholderValue, Status::Suspicious, format!("Value {v} in '{}' repeats {cnt} times and sits apart from the other values", c.name))
-            .vars([c.name.as_str()])
-            .param("min_repeats", min_count)
-            .param("gap_rule", "gap to nearest other value > 3 × IQR of the other values; or a rare zero whose nearest positive value is >= 0.25 × median")
-            .evidence("median of other values", median)
-            .evidence("rule matched", if far { "isolated by gap" } else { "isolated zero" })
-            .evidence("value", v)
-            .evidence("occurrences", cnt)
-            .evidence("nearest other value", neighbour)
-            .evidence("gap", gap)
-            .evidence("IQR of other values", iqr)
-            .evidence("all-nines pattern", nines)
-            .support(support, if nines { "Repeated, isolated and in the all-nines form commonly used as a missing-value code." } else { "Repeated and isolated from the rest of the distribution; the same pattern also fits genuine values." })
-            .alt("A genuine value at the edge of the range (e.g. zero at the start of an episode, a true maximum).")
-            .alt("A detection or measurement limit (censoring), which carries real information.")
-            .alt("A subgroup measured in different units.")
-            .limit("Row indices are not yet collected for this check.")
-            .next("Check this value against related variables before treating it as missing.");
-        if v == 0.0 {
-            f = f.alt("Zero may mean 'not recorded' in some systems, or a real zero.");
-        }
-        out.push(f);
-    }
-}
-
-/// Identifier-named columns with repeats point to repeated measures
-/// (longitudinal structure) or to duplicate entities.
-fn repeated_identifiers(c: &ColumnProfile, out: &mut Vec<Finding>) {
-    let Some(s) = &c.semantic else { return };
-    let named_id = s.name_hints.iter().any(|h| h.suggests == "identifier");
-    if !named_id || !c.distinct_is_exact || c.distinct >= c.present || c.present == 0 {
-        return;
-    }
-    let primary = s.primary().map(|p| p.kind);
-    if matches!(
-        primary,
-        Some(VariableKind::Binary | VariableKind::Constant | VariableKind::Date)
-    ) {
-        return;
-    }
-    let repeats = c.present - c.distinct;
-    let max_per = c.top_values.first().map(|t| t.1).unwrap_or(0);
-    out.push(
-        Finding::new("structure.repeated_identifier", V, &c.name, Category::Structure, Status::Observation, format!("'{}' looks like an identifier but {} values repeat (up to {} rows per value)", c.name, repeats, max_per))
-            .vars([c.name.as_str()])
-            .evidence("present", c.present)
-            .evidence("distinct", c.distinct)
-            .evidence("most repeated", &c.top_values[..c.top_values.len().min(5)])
-            .support(Support::Moderate, "The name suggests an identifier and the repeats are counted exactly; the reason for the repeats is not yet established.")
-            .alt("Repeated measurements of the same entity (longitudinal or multi-visit data).")
-            .alt("Duplicate registration of one entity.")
-            .alt("The column identifies a group (site, family, batch), not an individual.")
-            .next("Look for a time or visit column that orders the repeats; if present, treat the data as repeated measures."),
-    );
 }

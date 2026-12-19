@@ -2,22 +2,22 @@ import { motion, useReducedMotion, useSpring, useTransform } from "motion/react"
 import { useEffect } from "react";
 import { bytes, int } from "../format";
 
-export interface ProgressState { stage: "loading" | "reading" | "profiling" | "analysing"; fraction: number; rows: number; fileName: string; size: number; startedAt: number }
+export interface ProgressState { stage: "loading" | "reading" | "profiling" | "discovering"; fraction: number; rows: number; fileName: string; size: number; startedAt: number }
 
 const STAGES: { key: ProgressState["stage"]; label: string }[] = [
   { key: "loading", label: "Starting engine" },
   { key: "reading", label: "Reading file" },
   { key: "profiling", label: "Profiling" },
-  { key: "analysing", label: "Investigating" },
+  { key: "discovering", label: "Discovering" },
 ];
 
-/** Overall progress: reading 0–30%, profiling 30–95%, investigating 95–100%. */
+/** Overall progress: reading 0–25%, profiling 25–65%, discovering 65–98%. */
 export function overall(p: ProgressState): number {
   switch (p.stage) {
     case "loading": return 0.02;
-    case "reading": return 0.02 + 0.28 * p.fraction;
-    case "profiling": return 0.3 + 0.65 * p.fraction;
-    default: return 0.97;
+    case "reading": return 0.02 + 0.23 * p.fraction;
+    case "profiling": return 0.25 + 0.4 * p.fraction;
+    default: return 0.65 + 0.33 * p.fraction;
   }
 }
 
