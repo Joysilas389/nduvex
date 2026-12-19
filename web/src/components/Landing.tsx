@@ -36,7 +36,7 @@ export function Landing({ onFile }: { onFile: (f: File) => void }) {
           <span className="badge bg-primary-subtle text-primary-emphasis rounded-pill px-3 py-2 mb-3"><i className="bi bi-lightning-charge-fill me-1" />Data profiling in your browser</span>
           <h1 className="display-5 fw-bold lh-sm mb-3">Understand your data <span className="text-primary">before</span> you clean it.</h1>
           <p className="lead text-body-secondary mb-4">
-            NDUVEX investigates an unfamiliar dataset: what each column most likely measures, where values are missing, which records look wrong and which are only unusual, and what it cannot settle without you.
+            NDUVEX investigates an unfamiliar dataset: how its columns relate, where values are missing and why, which records break the patterns the data itself follows, and what it cannot settle without you.
           </p>
           <ul className="list-group list-group-flush border-top border-bottom">
             {["Understand before cleaning", "Investigate before correcting", "Prove before transforming"].map((t, i) => (
