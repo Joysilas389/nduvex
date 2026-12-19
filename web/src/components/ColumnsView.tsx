@@ -38,6 +38,14 @@ export function ColumnsView({ p, selected, onSelect, openFinding }: { p: Dataset
           })}
         </div>
       </div>
+      <div className="col-select">
+        <label className="label-m" htmlFor="colselect">Column</label>
+        <select id="colselect" value={col.index} onChange={(e) => onSelect(Number(e.target.value))}>
+          {p.columns.map((c) => (
+            <option key={c.index} value={c.index}>{c.index + 1}. {c.name || `(column ${c.index + 1})`}{c.semantic?.candidates[0] ? ` · ${KIND_LABEL[c.semantic.candidates[0].kind]}` : ""}</option>
+          ))}
+        </select>
+      </div>
       <AnimatePresence mode="wait">
         <motion.div key={col.index} className="col-detail" initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -8 }} transition={{ duration: 0.22 }}>
           <ColumnDetail c={col} p={p} openFinding={openFinding} />
@@ -186,7 +194,7 @@ function ColumnDetail({ c, p, openFinding }: { c: ColumnProfile; p: DatasetProfi
           <div className="card-head"><h3>Findings involving this column</h3></div>
           <div className="understanding-list">
             {findings.map((f) => (
-              <button key={f.id} className="understanding-item" style={{ background: "none", border: 0, padding: 0, textAlign: "left", cursor: "pointer" }} onClick={() => openFinding(f.id)}>
+              <button key={f.id} className="understanding-item" onClick={() => openFinding(f.id)}>
                 <StatusIcon status={f.status} size={16} /><span>{f.title}</span>
               </button>
             ))}

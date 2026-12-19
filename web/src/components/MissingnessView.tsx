@@ -38,6 +38,7 @@ export function MissingnessView({ p }: { p: DatasetProfile }) {
             color={seqColor}
             showYLabels={false}
             yAxisTitle="Rows (first at top)"
+            minCell={6}
             cellH={Math.max(3, Math.min(8, 420 / mm.buckets))}
             tip={(x, y) => <TipRows title={cols[x].name} rows={[["Rows", bucketLabel(y).slice(5)], ["Missing", pct(mm.fractions[cols[x].index][y])], ["Column overall", pct(cols[x].missing_fraction)]]} />}
           />

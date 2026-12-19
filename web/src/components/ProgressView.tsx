@@ -27,7 +27,7 @@ export function ProgressView({ p }: { p: ProgressState }) {
   const spring = useSpring(0, { stiffness: 90, damping: 20 });
   useEffect(() => { spring.set(target); }, [target, spring]);
   const pctText = useTransform(spring, (v) => `${Math.round(v * 100)}`);
-  const R = 74;
+  const R = 52;
   const C = 2 * Math.PI * R;
   const dash = useTransform(spring, (v) => C * (1 - v));
   const barW = useTransform(spring, (v) => `${v * 100}%`);
@@ -36,32 +36,36 @@ export function ProgressView({ p }: { p: ProgressState }) {
 
   return (
     <div className="progress-wrap">
-      <motion.div className="card progress-card" initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }}>
-        <div className="ring-wrap" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(target * 100)} aria-label="Analysis progress">
-          <svg width={168} height={168}>
-            <circle cx={84} cy={84} r={R} fill="none" stroke="var(--surface-3)" strokeWidth={10} />
-            <motion.circle cx={84} cy={84} r={R} fill="none" stroke="var(--accent)" strokeWidth={10} strokeLinecap="round" strokeDasharray={C} style={{ strokeDashoffset: dash }} />
-            {!reduce && (
-              <motion.circle cx={84} cy={84} r={R} fill="none" stroke="var(--accent)" strokeOpacity={0.25} strokeWidth={10} strokeDasharray={`12 ${C}`}
-                animate={{ strokeDashoffset: [0, -C] }} transition={{ repeat: Infinity, duration: 2.2, ease: "linear" }} />
-            )}
-          </svg>
-          <div className="ring-label">
-            <b><motion.span>{pctText}</motion.span>%</b>
-            <small>{STAGES[idx]?.label}</small>
+      <motion.div className="progress-card" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>
+        <div className="progress-top">
+          <div className="ring-wrap" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(target * 100)} aria-label="Analysis progress">
+            <svg width={132} height={132}>
+              <circle cx={66} cy={66} r={R} fill="none" stroke="var(--surface-3)" strokeWidth={8} />
+              {!reduce && (
+                <motion.circle cx={66} cy={66} r={R + 9} fill="none" stroke="var(--border-strong)" strokeWidth={1} strokeDasharray="2 6"
+                  animate={{ rotate: 360 }} style={{ originX: "66px", originY: "66px" }} transition={{ repeat: Infinity, duration: 14, ease: "linear" }} />
+              )}
+              <motion.circle cx={66} cy={66} r={R} fill="none" stroke="var(--ink)" strokeWidth={8} strokeDasharray={C} style={{ strokeDashoffset: dash }} />
+            </svg>
+            <div className="ring-label">
+              <b><motion.span>{pctText}</motion.span><small>%</small></b>
+            </div>
+          </div>
+          <div className="progress-file">
+            <span className="label-m">{STAGES[idx]?.label ?? "Working"}</span>
+            <h2>{p.fileName}</h2>
+            <p>{bytes(p.size)} · read and analysed on this device</p>
           </div>
         </div>
-        <h2 style={{ wordBreak: "break-all" }}>{p.fileName}</h2>
-        <p className="muted" style={{ marginTop: 4 }}>{bytes(p.size)} · analysed on this device</p>
         <div className="bar"><motion.div style={{ width: barW }} /></div>
         <div className="stages">
           {STAGES.map((s, i) => (
-            <span key={s.key} className={i < idx ? "done" : i === idx ? "on" : ""}>{i < idx ? "✓ " : ""}{s.label}</span>
+            <span key={s.key} className={i < idx ? "done" : i === idx ? "on" : ""}>{i < idx ? "✓ " : `${i + 1} · `}{s.label}</span>
           ))}
         </div>
         <div className="progress-meta">
-          <span><b className="num">{int(p.rows)}</b> rows processed</span>
-          <span><b className="num">{secs.toFixed(1)}</b> s</span>
+          <div><span className="label-m">Rows processed</span><b>{int(p.rows)}</b></div>
+          <div><span className="label-m">Elapsed</span><b>{secs.toFixed(1)} s</b></div>
         </div>
       </motion.div>
     </div>
