@@ -8,32 +8,33 @@ import { FindingsView } from "./FindingsView";
 import { MissingnessView } from "./MissingnessView";
 import { CorrelationView } from "./CorrelationView";
 import { PreviewView } from "./PreviewView";
-import { Back, Download } from "./Icons";
+import { SheetView } from "./SheetView";
 
-type Tab = "overview" | "columns" | "findings" | "missing" | "correlations" | "preview";
+type Tab = "overview" | "data" | "columns" | "findings" | "missing" | "correlations" | "preview";
 
-export function ProfileView({ p, ms, onReset }: { p: DatasetProfile; ms: number; onReset: () => void }) {
+export function ProfileView({ p, ms, file, onReset }: { p: DatasetProfile; ms: number; file: File | null; onReset: () => void }) {
   const [tab, setTab] = useState<Tab>("overview");
   const [col, setCol] = useState(0);
   const [focus, setFocus] = useState<string | null>(null);
   const missingCells = p.columns.reduce((a, c) => a + c.missing, 0);
   const cells = p.rows * p.columns.length;
   const suspicious = p.findings.filter((f) => f.status === "suspicious" || f.status === "confirmed_problem").length;
-  const tabs: { key: Tab; label: string; count?: number }[] = [
-    { key: "overview", label: "Overview" },
-    { key: "columns", label: "Columns", count: p.columns.length },
-    { key: "findings", label: "Findings", count: p.findings.length },
-    { key: "missing", label: "Missingness" },
-    { key: "correlations", label: "Correlations", count: p.correlations.columns.length || undefined },
-    { key: "preview", label: "Data preview" },
+  const tabs: { key: Tab; label: string; icon: string; count?: number }[] = [
+    { key: "overview", label: "Overview", icon: "bi-speedometer2" },
+    { key: "data", label: "Data", icon: "bi-table" },
+    { key: "columns", label: "Columns", icon: "bi-layout-three-columns", count: p.columns.length },
+    { key: "findings", label: "Findings", icon: "bi-flag", count: p.findings.length },
+    { key: "missing", label: "Missingness", icon: "bi-grid-3x3" },
+    { key: "correlations", label: "Correlations", icon: "bi-bezier2", count: p.correlations.columns.length || undefined },
+    { key: "preview", label: "Raw preview", icon: "bi-file-earmark-text" },
   ];
-  const tiles: [string, string, string][] = [
-    ["Rows", int(p.rows), `read in ${int(p.run.batches)} ${p.run.batches === 1 ? "batch" : "batches"}`],
-    ["Columns", int(p.columns.length), `${p.columns.filter((c) => c.numeric).length} numeric`],
-    ["Missing cells", pct(missingCells / Math.max(1, cells)), `${int(missingCells)} of ${int(cells)}`],
-    ["Duplicate rows", int(p.duplicates.duplicate_rows), p.duplicates.groups ? `${int(p.duplicates.groups)} repeated contents` : "exact comparison"],
-    ["Findings", int(p.findings.length), `${suspicious} need investigation`],
-    ["Analysed in", ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`, "on this device"],
+  const tiles: [string, string, string, string][] = [
+    ["Rows", int(p.rows), `read in ${int(p.run.batches)} ${p.run.batches === 1 ? "batch" : "batches"}`, "bi-list-ol"],
+    ["Columns", int(p.columns.length), `${p.columns.filter((c) => c.numeric).length} numeric`, "bi-layout-three-columns"],
+    ["Missing cells", pct(missingCells / Math.max(1, cells)), `${int(missingCells)} of ${int(cells)}`, "bi-question-square"],
+    ["Duplicate rows", int(p.duplicates.duplicate_rows), p.duplicates.groups ? `${int(p.duplicates.groups)} repeated contents` : "exact comparison", "bi-files"],
+    ["Findings", int(p.findings.length), `${suspicious} need investigation`, "bi-flag"],
+    ["Analysed in", ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`, "on this device", "bi-stopwatch"],
   ];
   const download = () => {
     const blob = new Blob([JSON.stringify(p, null, 2)], { type: "application/json" });
@@ -45,45 +46,55 @@ export function ProfileView({ p, ms, onReset }: { p: DatasetProfile; ms: number;
   };
   const openFinding = (id: string) => { setFocus(id); setTab("findings"); };
   const openColumn = (i: number) => { setCol(i); setTab("columns"); };
+  const meta = [
+    p.source.format === "parquet" ? "Parquet" : `Delimited, “${p.source.delimiter === "\t" ? "tab" : p.source.delimiter}”`,
+    bytes(p.source.size_bytes),
+    `blake3 ${p.source.fingerprint.slice(0, 12)}…`,
+    `${p.run.engine} ${p.run.engine_version}`,
+  ];
 
   return (
     <div>
-      <div className="profile-head">
-        <button className="icon-btn" onClick={onReset} aria-label="Analyse another file"><Back size={18} /></button>
-        <div style={{ minWidth: 0 }}>
-          <h1>{p.source.name}</h1>
-          <div className="meta-line">
-            <span>{p.source.format === "parquet" ? "Parquet" : `Delimited “${p.source.delimiter === "\t" ? "tab" : p.source.delimiter}”`}</span>
-            <span>{bytes(p.source.size_bytes)}</span>
-            <span title="BLAKE3 fingerprint of the exact file bytes">blake3 {p.source.fingerprint.slice(0, 12)}…</span>
-            <span>{p.run.engine} {p.run.engine_version}</span>
-            <span>processed locally</span>
+      <div className="d-flex flex-wrap align-items-start gap-3 mb-4">
+        <button className="btn btn-outline-secondary" onClick={onReset} aria-label="Analyse another file"><i className="bi bi-arrow-left" /></button>
+        <div className="flex-grow-1 min-w-0" style={{ flexBasis: 220 }}>
+          <h1 className="h3 fw-bold text-break mb-2">{p.source.name}</h1>
+          <div className="d-flex flex-wrap gap-1">
+            {meta.map((m) => <span key={m} className="badge bg-body-secondary text-body-secondary border fw-normal">{m}</span>)}
+            <span className="badge bg-success-subtle text-success-emphasis border border-success-subtle fw-normal"><i className="bi bi-lock-fill me-1" />processed locally</span>
           </div>
         </div>
-        <button className="btn" onClick={download}><Download size={16} /> Export JSON</button>
+        <button className="btn btn-primary" onClick={download}><i className="bi bi-download me-2" />Export profile</button>
       </div>
 
-      <div className="tiles">
-        {tiles.map(([label, value, sub], i) => (
-          <motion.div key={label} className="tile" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.04, duration: 0.3 }}>
-            <div className="label">{label}</div>
-            <div className="value num">{value}</div>
-            <div className="sub">{sub}</div>
+      <div className="row row-cols-2 row-cols-md-3 row-cols-xl-6 g-3 mb-4">
+        {tiles.map(([label, value, sub, icon], i) => (
+          <motion.div key={label} className="col" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.04, duration: 0.3 }}>
+            <div className="card h-100 shadow-sm">
+              <div className="card-body py-3">
+                <div className="d-flex justify-content-between text-body-secondary small"><span>{label}</span><i className={`bi ${icon}`} /></div>
+                <div className="fs-4 fw-bold num text-break">{value}</div>
+                <div className="small text-body-tertiary">{sub}</div>
+              </div>
+            </div>
           </motion.div>
         ))}
       </div>
 
-      <div className="tabs" role="tablist">
+      <ul className="nav nav-tabs tabs-scroll mb-4" role="tablist">
         {tabs.map((t) => (
-          <button key={t.key} role="tab" className="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)}>
-            {t.label}{t.count !== undefined && <span className="count num">{t.count}</span>}
-            {tab === t.key && <motion.span layoutId="tab-underline" className="tab-underline" transition={{ type: "spring", stiffness: 500, damping: 40 }} />}
-          </button>
+          <li className="nav-item" key={t.key} role="presentation">
+            <button role="tab" className={`nav-link${tab === t.key ? " active fw-semibold" : ""}`} aria-selected={tab === t.key} onClick={() => setTab(t.key)}>
+              <i className={`bi ${t.icon} me-1`} />{t.label}
+              {t.count !== undefined && <span className="badge rounded-pill bg-secondary-subtle text-secondary-emphasis ms-2">{t.count}</span>}
+            </button>
+          </li>
         ))}
-      </div>
+      </ul>
 
       <motion.div key={tab} role="tabpanel" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }}>
         {tab === "overview" && <Overview p={p} openFinding={openFinding} openColumn={openColumn} />}
+        {tab === "data" && <SheetView p={p} file={file} />}
         {tab === "columns" && <ColumnsView p={p} selected={col} onSelect={setCol} openFinding={openFinding} />}
         {tab === "findings" && <FindingsView p={p} focus={focus} />}
         {tab === "missing" && <MissingnessView p={p} />}

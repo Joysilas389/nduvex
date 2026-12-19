@@ -27,7 +27,7 @@ export function ProgressView({ p }: { p: ProgressState }) {
   const spring = useSpring(0, { stiffness: 90, damping: 20 });
   useEffect(() => { spring.set(target); }, [target, spring]);
   const pctText = useTransform(spring, (v) => `${Math.round(v * 100)}`);
-  const R = 52;
+  const R = 64;
   const C = 2 * Math.PI * R;
   const dash = useTransform(spring, (v) => C * (1 - v));
   const barW = useTransform(spring, (v) => `${v * 100}%`);
@@ -35,39 +35,41 @@ export function ProgressView({ p }: { p: ProgressState }) {
   const secs = (performance.now() - p.startedAt) / 1000;
 
   return (
-    <div className="progress-wrap">
-      <motion.div className="progress-card" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>
-        <div className="progress-top">
-          <div className="ring-wrap" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(target * 100)} aria-label="Analysis progress">
-            <svg width={132} height={132}>
-              <circle cx={66} cy={66} r={R} fill="none" stroke="var(--surface-3)" strokeWidth={8} />
-              {!reduce && (
-                <motion.circle cx={66} cy={66} r={R + 9} fill="none" stroke="var(--border-strong)" strokeWidth={1} strokeDasharray="2 6"
-                  animate={{ rotate: 360 }} style={{ originX: "66px", originY: "66px" }} transition={{ repeat: Infinity, duration: 14, ease: "linear" }} />
-              )}
-              <motion.circle cx={66} cy={66} r={R} fill="none" stroke="var(--ink)" strokeWidth={8} strokeDasharray={C} style={{ strokeDashoffset: dash }} />
-            </svg>
-            <div className="ring-label">
-              <b><motion.span>{pctText}</motion.span><small>%</small></b>
+    <div className="row justify-content-center py-lg-5">
+      <div className="col-md-9 col-lg-7 col-xl-6">
+        <motion.div className="card shadow-sm" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>
+          <div className="card-body p-4 text-center">
+            <div className="ring-wrap mx-auto mb-3" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(target * 100)} aria-label="Analysis progress">
+              <svg width={150} height={150}>
+                <circle cx={75} cy={75} r={R} fill="none" stroke="var(--bs-secondary-bg)" strokeWidth={10} />
+                <motion.circle cx={75} cy={75} r={R} fill="none" stroke="var(--bs-primary)" strokeWidth={10} strokeLinecap="round" strokeDasharray={C} style={{ strokeDashoffset: dash }} />
+              </svg>
+              <div className="ring-label">
+                <span className="fs-2 fw-bold num"><motion.span>{pctText}</motion.span>%</span>
+                <small className="text-body-secondary">{STAGES[idx]?.label}</small>
+              </div>
+            </div>
+            <h2 className="h5 text-break mb-1">{p.fileName}</h2>
+            <p className="text-body-secondary small mb-3">{bytes(p.size)} · analysed on this device</p>
+            <div className="progress mb-3" style={{ height: 10 }}>
+              <motion.div className={`progress-bar${reduce ? "" : " progress-bar-striped progress-bar-animated"}`} style={{ width: barW }} />
+            </div>
+            <div className="row row-cols-2 row-cols-sm-4 g-2 small">
+              {STAGES.map((s, i) => (
+                <div className="col" key={s.key}>
+                  <div className={`rounded border px-2 py-1 h-100 ${i < idx ? "bg-success-subtle text-success-emphasis border-success-subtle" : i === idx ? "bg-primary-subtle text-primary-emphasis border-primary-subtle fw-semibold" : "text-body-tertiary"}`}>
+                    {i < idx ? <i className="bi bi-check-lg me-1" /> : i === idx ? <span className="spinner-grow spinner-grow-sm me-1" style={{ width: 8, height: 8 }} /> : null}{s.label}
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
-          <div className="progress-file">
-            <span className="label-m">{STAGES[idx]?.label ?? "Working"}</span>
-            <h2>{p.fileName}</h2>
-            <p>{bytes(p.size)} · read and analysed on this device</p>
+          <div className="card-footer d-flex justify-content-around small text-body-secondary">
+            <span><b className="text-body num">{int(p.rows)}</b> rows processed</span>
+            <span><b className="text-body num">{secs.toFixed(1)}</b> s elapsed</span>
           </div>
-        </div>
-        <div className="bar"><motion.div style={{ width: barW }} /></div>
-        <div className="stages">
-          {STAGES.map((s, i) => (
-            <span key={s.key} className={i < idx ? "done" : i === idx ? "on" : ""}>{i < idx ? "✓ " : `${i + 1} · `}{s.label}</span>
-          ))}
-        </div>
-        <div className="progress-meta">
-          <div><span className="label-m">Rows processed</span><b>{int(p.rows)}</b></div>
-          <div><span className="label-m">Elapsed</span><b>{secs.toFixed(1)} s</b></div>
-        </div>
-      </motion.div>
+        </motion.div>
+      </div>
     </div>
   );
 }

@@ -22,7 +22,7 @@ export function useTooltip() {
   }, []);
   const hide = useCallback(() => setTip(null), []);
   const node = tip ? (
-    <div className="tooltip" style={{ left: tip.x, top: tip.y }} role="status">
+    <div className="nd-tip" style={{ left: tip.x, top: tip.y }} role="status">
       {tip.content}
     </div>
   ) : null;
