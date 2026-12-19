@@ -11,12 +11,12 @@ export function MissingnessView({ p }: { p: DatasetProfile }) {
   const blocks = p.findings.filter((f) => f.method.id === "profile.co_missingness");
   const bucketLabel = (b: number) => `Rows ${int(b * mm.bucket_rows + 1)}–${int(Math.min(p.rows, (b + 1) * mm.bucket_rows))}`;
   return (
-    <div className="grid">
-      <div className="card card-pad">
-        <div className="card-head">
-          <div>
-            <h2>Where values are missing</h2>
-            <p className="note" style={{ marginTop: 4 }}>Each column is a strip; rows run top to bottom in file order, grouped into {mm.buckets} bands of {int(mm.bucket_rows)} rows. Darker means more missing.</p>
+    <div className="d-grid gap-3">
+      <div className="card shadow-sm"><div className="card-body">
+        <div className="d-flex flex-wrap justify-content-between gap-3 mb-3">
+          <div className="min-w-0" style={{ flex: "1 1 280px" }}>
+            <h2 className="h6 fw-semibold">Where values are missing</h2>
+            <p className="small text-body-secondary mb-0">Each column is a strip; rows run top to bottom in file order, grouped into {mm.buckets} bands of {int(mm.bucket_rows)} rows. Darker means more missing.</p>
           </div>
           <div className="gradient-key" aria-label="Colour key: share of rows missing, 0% to 100%">
             <span>0%</span>
@@ -25,11 +25,12 @@ export function MissingnessView({ p }: { p: DatasetProfile }) {
           </div>
         </div>
         {p.columns.length > 40 && (
-          <label className="note" style={{ display: "inline-flex", gap: 6, alignItems: "center", marginBottom: 10 }}>
-            <input type="checkbox" checked={onlyMissing} onChange={(e) => setOnlyMissing(e.target.checked)} /> Only columns with missing values ({p.columns.filter((c) => c.missing > 0).length})
-          </label>
+          <div className="form-check form-switch mb-2 small">
+            <input className="form-check-input" id="onlymissing" type="checkbox" role="switch" checked={onlyMissing} onChange={(e) => setOnlyMissing(e.target.checked)} />
+            <label className="form-check-label" htmlFor="onlymissing">Only columns with missing values ({p.columns.filter((c) => c.missing > 0).length})</label>
+          </div>
         )}
-        {cols.length === 0 ? <p className="muted">No missing values anywhere.</p> : (
+        {cols.length === 0 ? <p className="text-body-secondary mb-0">No missing values anywhere.</p> : (
           <Heatmap
             label="Missingness by column and row band"
             xLabels={cols.map((c) => c.name)}
@@ -43,15 +44,15 @@ export function MissingnessView({ p }: { p: DatasetProfile }) {
             tip={(x, y) => <TipRows title={cols[x].name} rows={[["Rows", bucketLabel(y).slice(5)], ["Missing", pct(mm.fractions[cols[x].index][y])], ["Column overall", pct(cols[x].missing_fraction)]]} />}
           />
         )}
-      </div>
+      </div></div>
       {blocks.length > 0 && (
-        <div className="card card-pad">
-          <div className="card-head"><h2>Columns that go missing together</h2></div>
-          <div className="understanding-list">
+        <div className="card shadow-sm">
+          <div className="card-header bg-body"><h2 className="h6 mb-0 fw-semibold">Columns that go missing together</h2></div>
+          <ul className="list-group list-group-flush">
             {blocks.map((b) => (
-              <div key={b.id}><b>{b.title}</b><p className="note" style={{ marginTop: 2 }}>{b.alternative_explanations[0]}</p></div>
+              <li className="list-group-item" key={b.id}><b className="fw-semibold">{b.title}</b><p className="small text-body-secondary mb-0">{b.alternative_explanations[0]}</p></li>
             ))}
-          </div>
+          </ul>
         </div>
       )}
     </div>

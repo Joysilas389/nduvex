@@ -37,7 +37,7 @@ export function Histogram({ hist, isDate, markers, height = 220, label }: Props)
 
   return (
     <div>
-      <div className="card-head" style={{ marginBottom: 6 }}>
+      <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
         <div className="legend" aria-hidden={asTable}>
           <span className="legend-item"><i className="swatch" style={{ background: "var(--series-1)" }} />Values per bin</span>
           {markers && (
@@ -47,24 +47,24 @@ export function Histogram({ hist, isDate, markers, height = 220, label }: Props)
             </>
           )}
         </div>
-        <button className="btn small table-toggle" onClick={() => setAsTable(!asTable)} aria-pressed={asTable}>
-          {asTable ? "Chart" : "Table"}
+        <button className="btn btn-outline-secondary btn-sm" onClick={() => setAsTable(!asTable)} aria-pressed={asTable}>
+          {asTable ? <><i className="bi bi-bar-chart" /> Chart</> : <><i className="bi bi-table" /> Table</>}
         </button>
       </div>
       {!hist.exact && <p className="note" style={{ marginBottom: 6 }}>Approximate: scaled from a uniform sample of the values.</p>}
       {(hist.below > 0 || hist.above > 0) && (
-        <div className="chips" style={{ marginBottom: 8 }}>
-          {hist.below > 0 && <span className="chip">◂ {int(hist.below)} values below {fmt(hist.edges[0])} not drawn (far outside the bulk)</span>}
-          {hist.above > 0 && <span className="chip">{int(hist.above)} values above {fmt(hist.edges[hist.edges.length - 1])} not drawn ▸</span>}
+        <div className="d-flex flex-wrap gap-2 mb-2">
+          {hist.below > 0 && <span className="badge bg-body-secondary text-body-secondary border fw-normal text-wrap text-start">◂ {int(hist.below)} values below {fmt(hist.edges[0])} not drawn (far outside the bulk)</span>}
+          {hist.above > 0 && <span className="badge bg-body-secondary text-body-secondary border fw-normal text-wrap text-start">{int(hist.above)} values above {fmt(hist.edges[hist.edges.length - 1])} not drawn ▸</span>}
         </div>
       )}
       {asTable ? (
-        <div className="table-wrap" style={{ maxHeight: 260 }}>
-          <table className="data">
+        <div className="table-responsive table-scroll border rounded" style={{ maxHeight: 260 }}>
+          <table className="table table-sm table-hover mb-0 small">
             <thead><tr><th>From</th><th>To</th><th>Count</th><th>Share</th></tr></thead>
             <tbody>
               {hist.counts.map((c, i) => (
-                <tr key={i}><td className="n">{fmt(hist.edges[i])}</td><td className="n">{fmt(hist.edges[i + 1])}</td><td className="n">{int(c)}</td><td className="n">{pct(c / total)}</td></tr>
+                <tr key={i}><td className="text-end num">{fmt(hist.edges[i])}</td><td className="text-end num">{fmt(hist.edges[i + 1])}</td><td className="text-end num">{int(c)}</td><td className="text-end num">{pct(c / total)}</td></tr>
               ))}
             </tbody>
           </table>
