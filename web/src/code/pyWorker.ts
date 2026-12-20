@@ -1,7 +1,8 @@
 /// <reference lib="webworker" />
 // Runs Python (Pyodide) off the main thread. Variables persist between cells, like a notebook.
 import { loadPyodide, type PyodideInterface } from "pyodide";
-import type { CellResult, Table } from "./types";
+import type { CellResult, Report, Table } from "./types";
+import ndStats from "./nd_stats.py?raw";
 
 type In =
   | { type: "run"; id: number; base: string; code: string; data?: { key: string; bytes: ArrayBuffer } }
@@ -17,6 +18,9 @@ _nd_tables = []
 def display(*objs):
     """Show a table (pandas DataFrame or Series) under the cell."""
     _nd_tables.extend(objs)
+
+def _nd_is_report(x):
+    return getattr(x, "_nd_report", False) is True
 
 def _nd_is_table(x):
     m = type(x).__module__ or ""
@@ -53,7 +57,8 @@ async function boot(base: string): Promise<PyodideInterface> {
   const p = await loadPyodide({ indexURL: base, env: { MPLBACKEND: "Agg", HOME: "/home/pyodide" } });
   p.setStdout({ batched: (s) => out.push(s + "\n") });
   p.setStderr({ batched: (s) => out.push(s + "\n") });
-  await p.runPythonAsync(SETUP);
+  p.FS.writeFile("/home/pyodide/nd_stats.py", ndStats);
+  await p.runPythonAsync(SETUP + "\nsys.path.insert(0, '/home/pyodide')\n");
   return p;
 }
 
@@ -64,7 +69,8 @@ async function run(base: string, code: string, data?: { key: string; bytes: Arra
   const t0 = performance.now();
   try {
     // Load only the packages this cell imports, plus pandas for the dataset.
-    await p.loadPackagesFromImports(code + "\nimport pandas", { messageCallback: () => {}, errorCallback: (m) => out.push(m + "\n") });
+    const hint = /\bnd_stats\b/.test(code) ? "\nimport scipy, statsmodels, matplotlib, patsy" : "";
+    await p.loadPackagesFromImports(code + "\nimport pandas" + hint, { messageCallback: () => {}, errorCallback: (m) => out.push(m + "\n") });
     if (data && data.key !== loadedKey) {
       p.FS.writeFile("/home/pyodide/data.csv", new Uint8Array(data.bytes));
       await p.runPythonAsync(`import pandas as pd\ndf = pd.read_csv("/home/pyodide/data.csv")`);
@@ -75,7 +81,7 @@ async function run(base: string, code: string, data?: { key: string; bytes: Arra
     const g = p.globals;
     if (value !== undefined && value !== null) {
       g.set("_nd_value", value);
-      if (p.runPython("_nd_is_table(_nd_value)")) p.runPython("_nd_tables.append(_nd_value)");
+      if (p.runPython("_nd_is_table(_nd_value) or _nd_is_report(_nd_value)")) p.runPython("_nd_tables.append(_nd_value)");
       else out.push(String(p.runPython("repr(_nd_value)")) + "\n");
       if (typeof value === "object" && "destroy" in (value as object)) (value as { destroy: () => void }).destroy();
     }
@@ -87,10 +93,11 @@ async function run(base: string, code: string, data?: { key: string; bytes: Arra
       const j = JSON.parse(p.runPython(`json.dumps(_nd_preview([t for t in _nd_tables if _nd_is_table(t)][${i}]))`) as string) as Omit<Table, "ref">;
       res.push({ ...j, ref: i });
     }
+    const reports = JSON.parse(p.runPython("json.dumps([t.to_json() for t in _nd_tables if _nd_is_report(t)])") as string) as Report[];
     const imgs = (p.runPython("_nd_figures()") as { toJs: () => string[]; destroy: () => void });
     const images = imgs.toJs();
     imgs.destroy();
-    return { ok: true, text: out.join(""), tables: res, images, ms: performance.now() - t0 };
+    return { ok: true, text: out.join(""), tables: res, images, reports, ms: performance.now() - t0 };
   } catch (e) {
     try { p.runPython("_nd_figures(False)"); } catch { /* matplotlib not loaded */ }
     return { ok: false, text: out.join(""), error: tidyTraceback(e instanceof Error ? e.message : String(e)), tables: [], images: [], ms: performance.now() - t0 };

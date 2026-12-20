@@ -14,10 +14,13 @@ import { PairedTool } from "./PairedTool";
 import { SurvivalTool } from "./SurvivalTool";
 import { EpiTool } from "./EpiTool";
 import { AnalysisPlanner, type Plan } from "./AnalysisPlanner";
+import { ProceduresTool } from "./ProceduresTool";
+import { PROCEDURES } from "./procedures";
 
-type Tool = "compare" | "paired" | "regress" | "survival" | "epi" | "charts" | "sample";
+type Tool = "procedures" | "compare" | "paired" | "regress" | "survival" | "epi" | "charts" | "sample";
 
 const TOOLS: { key: Tool; label: string; note: string; icon: string }[] = [
+  { key: "procedures", label: "All procedures", note: `${PROCEDURES.length} SPSS and Stata methods`, icon: "bi-grid-3x3-gap" },
   { key: "compare", label: "Compare groups", note: "Table 1 with tests and effect sizes", icon: "bi-layout-split" },
   { key: "paired", label: "Paired", note: "Before and after, two raters", icon: "bi-arrow-left-right" },
   { key: "regress", label: "Regression", note: "Linear and logistic, robust errors", icon: "bi-graph-up" },
@@ -56,10 +59,10 @@ export function AnalyseStudio({ p, file, onFile }: { p: DatasetProfile | null; f
         <p className="small text-body-secondary mt-3 mb-0"><i className="bi bi-lock-fill me-1" />Every calculation runs in the NDUVEX engine on this device.</p>
       </div>
       <div className="col-lg-9 min-w-0">
-        {p && PROXY && tool !== "sample" && tool !== "charts" && <AnalysisPlanner p={p} onApply={apply} />}
+        {p && PROXY && tool !== "sample" && tool !== "charts" && tool !== "procedures" && <AnalysisPlanner p={p} onApply={apply} />}
         <AnimatePresence mode="wait">
           <motion.div key={pkey} ref={out} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.2 }}>
-            {tool === "sample" ? <SampleSizeTool /> : !p ? <NeedData tool={TOOLS.find((t) => t.key === tool)!.label} onFile={onFile} /> : tool === "compare" ? <CompareGroups p={p} file={file} preset={preset} /> : tool === "regress" ? <RegressionTool p={p} file={file} preset={preset} /> : tool === "paired" ? <PairedTool p={p} file={file} preset={preset} /> : tool === "survival" ? <SurvivalTool p={p} file={file} preset={preset} /> : tool === "epi" ? <EpiTool p={p} file={file} preset={preset} /> : tool === "charts" ? <ChartStudio p={p} file={file} /> : null}
+            {tool === "sample" ? <SampleSizeTool /> : !p ? <NeedData tool={TOOLS.find((t) => t.key === tool)!.label} onFile={onFile} /> : tool === "compare" ? <CompareGroups p={p} file={file} preset={preset} /> : tool === "regress" ? <RegressionTool p={p} file={file} preset={preset} /> : tool === "paired" ? <PairedTool p={p} file={file} preset={preset} /> : tool === "survival" ? <SurvivalTool p={p} file={file} preset={preset} /> : tool === "epi" ? <EpiTool p={p} file={file} preset={preset} /> : tool === "charts" ? <ChartStudio p={p} file={file} /> : tool === "procedures" ? <ProceduresTool p={p} file={file} /> : null}
           </motion.div>
         </AnimatePresence>
         {p && tool !== "charts" && tool !== "sample" && (
