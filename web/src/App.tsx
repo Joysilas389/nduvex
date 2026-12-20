@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { profileFile } from "./engine/client";
+import { excelToCsv, isExcel, isOldExcel } from "./engine/xlsx";
 import type { DatasetProfile } from "./types";
 import { Landing } from "./components/Landing";
 import { LogoMark, Wordmark } from "./components/Logo";
@@ -31,8 +32,26 @@ export default function App() {
   const [theme, toggle] = useTheme();
   const cancel = useRef<(() => void) | null>(null);
 
-  const run = (file: File) => {
+  const run = (input: File) => {
     cancel.current?.();
+    cancel.current = null;
+    if (isOldExcel(input)) {
+      setView({ kind: "error", message: "Old Excel files (.xls) cannot be read here. Open the file in Excel or LibreOffice and save it as .xlsx or CSV, then try again.", file: input.name });
+      return;
+    }
+    // Unpack an Excel workbook to CSV first; a newer file chosen meanwhile wins.
+    let live = true;
+    cancel.current = () => { live = false; };
+    const fail = (e: unknown) => { if (live) setView({ kind: "error", message: e instanceof Error ? e.message : "This Excel file could not be read.", file: input.name }); };
+    isExcel(input).then((xl) => {
+      if (!live) return;
+      if (!xl) { profile(input); return; }
+      setView({ kind: "working", p: { stage: "loading", fraction: 0, rows: 0, fileName: input.name, size: input.size, startedAt: performance.now() } });
+      excelToCsv(input).then((x) => { if (live) profile(x.file); }, fail);
+    }, fail);
+  };
+
+  const profile = (file: File) => {
     const startedAt = performance.now();
     const base: ProgressState = { stage: "loading", fraction: 0, rows: 0, fileName: file.name, size: file.size, startedAt };
     setView({ kind: "working", p: base });

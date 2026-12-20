@@ -65,9 +65,9 @@ export function Landing({ onFile }: { onFile: (f: File) => void }) {
                 <p className="text-body-secondary small mb-3">It is analysed on this device. Nothing is uploaded.</p>
                 <span className="btn btn-primary btn-lg px-4"><i className="bi bi-folder2-open me-2" />Choose file</span>
                 <div className="d-flex flex-wrap justify-content-center gap-1 mt-3">
-                  {["CSV", "TSV", "TXT", "Parquet"].map((f) => <span key={f} className="badge bg-body-secondary text-body-secondary border fw-normal">{f}</span>)}
+                  {["Excel", "CSV", "TSV", "TXT", "Parquet"].map((f) => <span key={f} className="badge bg-body-secondary text-body-secondary border fw-normal">{f}</span>)}
                 </div>
-                <input ref={input} type="file" hidden accept=".csv,.tsv,.txt,.parquet,text/csv" onChange={(e) => { const f = e.target.files?.[0]; if (f) onFile(f); e.target.value = ""; }} />
+                <input ref={input} type="file" hidden accept=".csv,.tsv,.txt,.parquet,.xlsx,.xlsm,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={(e) => { const f = e.target.files?.[0]; if (f) onFile(f); e.target.value = ""; }} />
               </div>
             </div>
             <div className="card-header border-top bg-body-tertiary small fw-semibold text-body-secondary">Or try a sample dataset with known problems</div>
