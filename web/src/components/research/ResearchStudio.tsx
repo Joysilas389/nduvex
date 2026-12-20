@@ -7,7 +7,7 @@ import { Library } from "./Library";
 type Tool = "paper" | "library" | "poster";
 const TOOLS: { key: Tool; name: string; icon: string; title: string; lede: string }[] = [
   { key: "paper", name: "Manuscript", icon: "bi-file-earmark-text", title: "Manuscript", lede: "Pick your study type, then write each section from guided starter sentences, with the reporting checklist beside you. Export to Word or PDF. Nothing leaves this device." },
-  { key: "library", name: "Library", icon: "bi-journal-bookmark", title: "Paper library", lede: "Find papers in Europe PMC and OpenAlex, keep the ones you have read, cite them in Vancouver, AMA, APA or Harvard, and draft a synthesis that cites only your papers. Your library stays in this browser." },
+  { key: "library", name: "Library", icon: "bi-journal-bookmark", title: "Paper library", lede: "A reference manager in the browser. Find papers in Europe PMC and OpenAlex or add your own PDFs, keep them in folders with tags, notes and a reading status, read and quote from them, and cite them in Vancouver, AMA, APA or Harvard. Papers, notes and files stay on this device." },
   { key: "poster", name: "Poster", icon: "bi-easel", title: "Conference poster", lede: "Pick a layout and style, fill in your sections and figures, then print to a PDF at A0. Nothing leaves this device." },
 ];
 let last: Tool = "paper"; // remembered while the app is open

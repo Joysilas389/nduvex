@@ -1,12 +1,20 @@
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AiAssist } from "../../ai/AiAssist";
 import { PROXY } from "../../ai/client";
 import { appendToManuscript } from "./ManuscriptWriter";
-import { SOURCES, STYLES, addPapers, forAi, formatRef, fromRis, keysIn, loadLibrary, lookup, saveLibrary, search, toRis, type Paper, type Source, type Style } from "./library";
+import {
+  SOURCES, STATUSES, STYLES, addPapers, backup, editPaper, forAi, formatRef, fromBibtex, fromRis, keysIn, loadFolders, loadLibrary, lookup, newId, restore,
+  saveFolders, saveLibrary, search, toBibtex, toRis, type Folder, type Paper, type Source, type Style,
+} from "./library";
+import { MAX_FILE, allText, deleteFile, isPdf, persist, putFile, readPdf, sizeText, usage } from "./files";
+import { PaperEditor } from "./PaperEditor";
+import { PdfViewer } from "./PdfViewer";
 
-// The library: find papers, keep the ones you have read, cite them, and ask for help writing
-// a synthesis that cites only those papers. Searches go to the index; everything else stays here.
+// The library, a reference manager in the browser: find papers or add your own files, keep them in
+// folders with tags, notes and a reading status, read PDFs and quote from them, cite them while
+// writing, and draft from them with AI citing only these papers. Searches go to the index; the
+// papers, notes and files stay on this device.
 
 const STYLE_KEY = "nduvex-cite-style";
 const TASKS = [
@@ -16,6 +24,8 @@ const TASKS = [
   { key: "gaps", name: "Gaps and study ideas", ask: "List the gaps these papers leave, then suggest three to five research questions a researcher in a low-resource setting could answer, each with a suitable study design (for example cross-sectional, cohort, diagnostic accuracy, trial, qualitative, systematic or scoping review) and why that design fits." },
 ] as const;
 type TaskKey = (typeof TASKS)[number]["key"];
+type View = "all" | "starred" | "unread" | "reading" | "read" | "files" | "check" | `f:${string}` | `t:${string}`;
+type Sort = "added" | "year" | "author" | "title" | "cited";
 
 function download(text: string, name: string, type: string) {
   const a = document.createElement("a");
@@ -28,9 +38,11 @@ function download(text: string, name: string, type: string) {
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 const who = (p: Paper) => (p.authors.length ? `${p.authors[0].family}${p.authors.length > 2 ? " et al." : p.authors.length === 2 ? ` and ${p.authors[1].family}` : ""}` : p.group ?? "");
+const blank = (): Paper => ({ id: newId("m"), key: "", title: "", authors: [], year: "", journal: "", journalAbbr: "", volume: "", issue: "", pages: "", doi: "", pmid: "", url: "", abstract: "", source: "Manual", kind: "article" });
 
 export function Library() {
   const [list, setList] = useState<Paper[]>(loadLibrary);
+  const [folders, setFolders] = useState<Folder[]>(loadFolders);
   const [style, setStyle] = useState<Style>(() => (STYLES.some((s) => s.key === localStorage.getItem(STYLE_KEY)) ? (localStorage.getItem(STYLE_KEY) as Style) : "vancouver"));
   const [source, setSource] = useState<Source>("epmc");
   const [q, setQ] = useState("");
@@ -43,19 +55,54 @@ export function Library() {
   const [hits, setHits] = useState<{ papers: Paper[]; total: number } | null>(null);
   const [id, setId] = useState("");
   const [filter, setFilter] = useState("");
+  const [inside, setInside] = useState(true);
+  const [text, setText] = useState<Map<string, string> | null>(null);
+  const [view, setView] = useState<View>("all");
+  const [sort, setSort] = useState<Sort>("added");
   const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [open, setOpen] = useState<string | null>(null);
+  const [adding, setAdding] = useState<Paper | null>(null);
+  const [reading, setReading] = useState<Paper | null>(null);
   const [task, setTask] = useState<TaskKey>("synth");
   const [flash, setFlash] = useState("");
+  const [work, setWork] = useState("");
+  const [space, setSpace] = useState<{ used: number; quota: number } | null>(null);
+  const [newFolder, setNewFolder] = useState<string | null>(null);
   const stop = useRef<AbortController | null>(null);
+  const latest = useRef(list);
+  latest.current = list;
   useEffect(() => () => stop.current?.abort(), []);
-  useEffect(() => { saveLibrary(list); }, [list]);
+  useEffect(() => { if (!saveLibrary(list)) setErr("This browser's storage is full, so the latest change was not saved. Export a backup, then remove papers you no longer need."); }, [list]);
+  useEffect(() => { saveFolders(folders); }, [folders]);
   useEffect(() => { try { localStorage.setItem(STYLE_KEY, style); } catch { /* blocked */ } }, [style]);
-  const note = (m: string) => { setFlash(m); setTimeout(() => setFlash(""), 2200); };
+  useEffect(() => { usage().then(setSpace); }, [list]);
+  const note = (m: string) => { setFlash(m); setTimeout(() => setFlash(""), 2600); };
+  const update = useCallback((pid: string, patch: Partial<Paper>) => setList((l) => l.map((p) => (p.id === pid ? { ...p, ...patch } : p))), []);
+
+  // Text inside the stored files, read once when a filter is typed.
+  useEffect(() => { if (inside && filter.trim().length > 2 && !text) allText().then(setText).catch(() => setText(new Map())); }, [inside, filter, text]);
 
   const kept = useMemo(() => new Set(list.flatMap((p) => [p.doi, p.pmid, p.title.toLowerCase()].filter(Boolean))), [list]);
   const isKept = (p: Paper) => (p.doi && kept.has(p.doi)) || (p.pmid && kept.has(p.pmid)) || kept.has(p.title.toLowerCase());
-  const shown = list.filter((p) => !filter.trim() || `${p.key} ${p.title} ${p.authors.map((a) => a.family).join(" ")} ${p.journal} ${p.year}`.toLowerCase().includes(filter.trim().toLowerCase()));
+  const tags = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const p of list) for (const t of p.tags ?? []) m.set(t, (m.get(t) ?? 0) + 1);
+    return [...m].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }, [list]);
+  const inView = (p: Paper, v: View) => v === "all" ? true : v === "starred" ? !!p.starred : v === "files" ? !!p.file : v === "check" ? !!p.unchecked
+    : v === "unread" || v === "reading" || v === "read" ? (p.status ?? "unread") === v : v.startsWith("f:") ? (p.folders ?? []).includes(v.slice(2)) : (p.tags ?? []).includes(v.slice(2));
+  const f = filter.trim().toLowerCase();
+  const shown = useMemo(() => {
+    const out = list.filter((p) => inView(p, view) && (!f || `${p.key} ${p.title} ${p.authors.map((a) => a.family).join(" ")} ${p.group ?? ""} ${p.journal} ${p.year} ${(p.tags ?? []).join(" ")} ${p.notes ?? ""} ${p.abstract}`.toLowerCase().includes(f) || (inside && !!text?.get(p.id)?.includes(f))));
+    const first = (p: Paper) => (p.authors[0]?.family ?? p.group ?? p.title).toLowerCase();
+    if (sort === "year") out.sort((a, b) => (b.year || "0").localeCompare(a.year || "0"));
+    else if (sort === "author") out.sort((a, b) => first(a).localeCompare(first(b)));
+    else if (sort === "title") out.sort((a, b) => a.title.localeCompare(b.title));
+    else if (sort === "cited") out.sort((a, b) => (b.citedBy ?? -1) - (a.citedBy ?? -1));
+    return out;
+  }, [list, view, f, inside, text, sort]); // eslint-disable-line react-hooks/exhaustive-deps
   const chosen = list.filter((p) => picked.has(p.id));
+  const count = (v: View) => list.filter((p) => inView(p, v)).length;
 
   const run = async () => {
     if (!q.trim()) return;
@@ -66,26 +113,112 @@ export function Library() {
     catch (e) { if (!ac.signal.aborted) setErr(e instanceof Error && e.name !== "TypeError" ? e.message : "Could not reach the index. Check your connection and try again."); }
     finally { if (stop.current === ac) setBusy(false); }
   };
-  const keep = (ps: Paper[]) => {
-    const r = addPapers(list, ps);
+  /** Add papers to the library, into the folder being viewed, and say how many were new. */
+  const keep = (ps: Paper[], quiet = false) => {
+    const into = view.startsWith("f:") ? view.slice(2) : "";
+    const r = addPapers(latest.current, into ? ps.map((p) => ({ ...p, folders: [...new Set([...(p.folders ?? []), into])] })) : ps);
+    latest.current = r.list;
     setList(r.list);
-    note(r.added ? `${r.added} paper${r.added > 1 ? "s" : ""} saved to your library` : "Already in your library");
+    if (!quiet) note(r.added ? `${r.added} paper${r.added > 1 ? "s" : ""} saved to your library` : "Already in your library");
+    return r;
   };
   const byId = async () => {
     setBusy(true); setErr("");
     try { keep([await lookup(id)]); setId(""); } catch (e) { setErr(e instanceof Error && e.name !== "TypeError" ? e.message : "Could not reach the index."); } finally { setBusy(false); }
   };
-  const importRis = (f: File | undefined) => {
-    if (!f) return;
-    if (f.size > 20_000_000) { setErr("That file is over 20 MB."); return; }
-    f.text().then((t) => { const ps = fromRis(t); if (!ps.length) setErr("No references found. Export a RIS file from Mendeley, Zotero or EndNote and try again."); else keep(ps); });
+  const importFile = (file: File | undefined) => {
+    if (!file) return;
+    if (file.size > 30_000_000) { setErr("That file is over 30 MB."); return; }
+    file.text().then((t) => {
+      const back = restore(t);
+      if (back) {
+        const known = new Set(folders.map((x) => x.id));
+        setFolders((fs) => [...fs, ...back.folders.filter((x) => !known.has(x.id))]);
+        const r = keep(back.papers, true);
+        note(`Backup opened: ${r.added} paper${r.added === 1 ? "" : "s"} added, ${back.papers.length - r.added} already here`);
+        return;
+      }
+      const ps = /@\w+\s*\{/.test(t) ? fromBibtex(t) : fromRis(t);
+      if (!ps.length) setErr("No references found. Use a RIS or BibTeX file from Mendeley, Zotero, EndNote or Google Scholar, or an NDUVEX library backup.");
+      else keep(ps);
+    });
   };
-  const remove = (ids: Set<string>) => { setList((l) => l.filter((p) => !ids.has(p.id))); setPicked(new Set()); };
+
+  /** Read each file: a PDF's DOI fills the details from the index; otherwise the file's own title is used. */
+  const addFiles = async (files: File[]) => {
+    setErr("");
+    let n = 0;
+    const errs: string[] = [];
+    if (files.length) persist();
+    for (const file of files) {
+      n++;
+      setWork(`Reading ${n} of ${files.length}: ${file.name}`);
+      if (file.size > MAX_FILE) { errs.push(`${file.name} is over ${sizeText(MAX_FILE)}.`); continue; }
+      try {
+        const pdf = isPdf(file);
+        const facts = pdf ? await readPdf(await file.arrayBuffer()).catch(() => null) : null;
+        let p: Paper | null = null;
+        if (facts?.doi) { setWork(`Looking up ${facts.doi}`); p = await lookup(facts.doi).catch(() => null); }
+        if (!p) {
+          const title = facts?.title || file.name.replace(/\.[a-z0-9]+$/i, "").replace(/[_-]+/g, " ");
+          const authors = (facts?.authors ?? "").split(/;|,\s*(?=[A-Z][a-z]+\s)|\band\b/).map((x) => x.trim()).filter((x) => x && x.length < 60).map((x) => { const parts = x.split(/\s+/); return { family: parts.pop()!, given: parts.join(" ") }; });
+          p = { ...blank(), title, authors, year: facts?.year ?? "", doi: facts?.doi ?? "", source: "PDF", unchecked: true };
+        }
+        p = { ...p, id: newId("f"), status: "unread" };
+        const r = keep([p], true);
+        const pid = r.ids[0];
+        await putFile({ id: pid, blob: file, name: file.name, type: file.type || (pdf ? "application/pdf" : ""), size: file.size, text: facts?.text, pages: facts?.pages, at: new Date().toISOString() });
+        update(pid, { file: { name: file.name, size: file.size, type: file.type, pages: facts?.pages } });
+      } catch (e) { errs.push(`${file.name}: ${e instanceof Error ? e.message : "could not be stored"}`); }
+    }
+    setWork("");
+    setText(null);
+    if (errs.length) setErr(errs.join(" "));
+    note(`${files.length - errs.length} file${files.length - errs.length === 1 ? "" : "s"} added. Check the details of any marked "check details".`);
+  };
+  const attach = async (pid: string, file: File) => {
+    if (file.size > MAX_FILE) { setErr(`That file is over ${sizeText(MAX_FILE)}.`); return; }
+    setWork(`Reading ${file.name}`);
+    try {
+      persist();
+      const facts = isPdf(file) ? await readPdf(await file.arrayBuffer()).catch(() => null) : null;
+      await putFile({ id: pid, blob: file, name: file.name, type: file.type, size: file.size, text: facts?.text, pages: facts?.pages, at: new Date().toISOString() });
+      update(pid, { file: { name: file.name, size: file.size, type: file.type, pages: facts?.pages } });
+      setText(null);
+      note("File attached");
+    } catch (e) { setErr(e instanceof Error ? e.message : "The file could not be stored."); } finally { setWork(""); }
+  };
+  const remove = (ids: Set<string>) => {
+    for (const p of list) if (ids.has(p.id) && p.file) deleteFile(p.id).catch(() => undefined);
+    setList((l) => l.filter((p) => !ids.has(p.id)));
+    setPicked(new Set());
+  };
   const toggle = (pid: string) => setPicked((s) => { const n = new Set(s); if (n.has(pid)) n.delete(pid); else n.add(pid); return n; });
-  const copy = async (text: string, m: string) => { try { await navigator.clipboard.writeText(text); note(m); } catch { note("Copy was blocked by the browser"); } };
+  const copy = async (t: string, m: string) => { try { await navigator.clipboard.writeText(t); note(m); } catch { note("Copy was blocked by the browser"); } };
+  const exportAs = (kind: string) => {
+    const set = chosen.length ? chosen : shown;
+    if (kind === "ris") download(toRis(set), "nduvex-library.ris", "application/x-research-info-systems");
+    else if (kind === "bib") download(toBibtex(set), "nduvex-library.bib", "application/x-bibtex");
+    else if (kind === "backup") download(backup(list, folders), `nduvex-library-backup-${new Date().toISOString().slice(0, 10)}.json`, "application/json");
+    else if (kind === "copy") copy(set.map((p, i) => (STYLES.find((s) => s.key === style)!.numbered ? `${i + 1}. ` : "") + formatRef(p, style)).join("\n"), "Reference list copied");
+  };
+  const addFolder = (name: string) => {
+    const n = name.trim().slice(0, 80);
+    if (!n) return;
+    const fo = { id: newId("d"), name: n };
+    setFolders((fs) => [...fs, fo]);
+    setView(`f:${fo.id}`);
+    setNewFolder(null);
+  };
+  const viewName = (v: View) => v === "all" ? "All papers" : v === "starred" ? "Starred" : v === "files" ? "With files" : v === "check" ? "Check details"
+    : v === "unread" ? "To read" : v === "reading" ? "Reading" : v === "read" ? "Read" : v.startsWith("f:") ? folders.find((x) => x.id === v.slice(2))?.name ?? "Folder" : `#${v.slice(2)}`;
 
   const t = TASKS.find((x) => x.key === task)!;
   const sentKeys = new Set(chosen.map((p) => p.key));
+  const VIEWS: { v: View; icon: string }[] = [
+    { v: "all", icon: "bi-collection" }, { v: "starred", icon: "bi-star" }, { v: "unread", icon: "bi-circle" }, { v: "reading", icon: "bi-circle-half" },
+    { v: "read", icon: "bi-check-circle" }, { v: "files", icon: "bi-file-earmark-pdf" }, ...(count("check") ? [{ v: "check" as View, icon: "bi-exclamation-circle" }] : []),
+  ];
 
   return (
     <div>
@@ -95,7 +228,7 @@ export function Library() {
           <form className="row g-2 align-items-end" onSubmit={(e) => { e.preventDefault(); run(); }}>
             <div className="col-12 col-md-6">
               <label className="form-label small mb-1" htmlFor="lib-q">Search words</label>
-              <input id="lib-q" className="form-control" value={q} onChange={(e) => setQ(e.target.value)} placeholder='e.g. sickle cell newborn screening point-of-care Africa' />
+              <input id="lib-q" className="form-control" value={q} onChange={(e) => setQ(e.target.value)} placeholder="e.g. newborn screening point-of-care test accuracy Africa" />
             </div>
             <div className="col-6 col-md-3">
               <label className="form-label small mb-1" htmlFor="lib-src">Index</label>
@@ -120,7 +253,6 @@ export function Library() {
             </div>
           </form>
           <p className="small text-body-secondary mt-2 mb-0">{SOURCES.find((s) => s.key === source)?.note} Only your search words are sent to the index.</p>
-          {err && <div className="alert alert-warning small py-2 mt-2 mb-0" role="alert">{err}</div>}
 
           <AnimatePresence>
             {hits && (
@@ -144,7 +276,7 @@ export function Library() {
                         </div>
                         <div className="d-flex flex-column gap-1">
                           {isKept(p) ? <span className="badge text-bg-light border"><i className="bi bi-check2 me-1" />Saved</span>
-                            : <button type="button" className="btn btn-outline-primary btn-sm" onClick={() => keep([p])}><i className="bi bi-bookmark-plus me-1" />Save</button>}
+                            : <button type="button" className="btn btn-outline-primary btn-sm" onClick={() => keep([{ ...p, status: "unread" }])}><i className="bi bi-bookmark-plus me-1" />Save</button>}
                           {p.url && <a className="btn btn-link btn-sm p-0" href={p.url} target="_blank" rel="noopener noreferrer">Open<i className="bi bi-box-arrow-up-right ms-1" /></a>}
                         </div>
                       </div>
@@ -156,69 +288,191 @@ export function Library() {
           </AnimatePresence>
 
           <hr />
+          <h2 className="h6 fw-bold mb-2"><i className="bi bi-plus-circle me-1" />Add your own</h2>
           <div className="row g-2 align-items-end">
-            <div className="col-12 col-md-6">
-              <label className="form-label small mb-1" htmlFor="lib-id">Add one paper by DOI or PubMed ID</label>
+            <div className="col-12 col-lg-5">
+              <label className="form-label small mb-1" htmlFor="lib-id">By DOI or PubMed ID</label>
               <div className="input-group">
                 <input id="lib-id" className="form-control" value={id} onChange={(e) => setId(e.target.value)} placeholder="10.1371/journal.pone.0000000 or 31234567" onKeyDown={(e) => { if (e.key === "Enter" && id.trim()) byId(); }} />
                 <button type="button" className="btn btn-outline-primary" disabled={busy || !id.trim()} onClick={byId}>Add</button>
               </div>
             </div>
-            <div className="col-12 col-md-6 d-flex flex-wrap gap-2 justify-content-md-end">
-              <label className="btn btn-outline-secondary btn-sm mb-0"><i className="bi bi-upload me-1" />Import RIS
-                <input type="file" hidden accept=".ris,application/x-research-info-systems,text/plain" onChange={(e) => { importRis(e.target.files?.[0]); e.target.value = ""; }} />
+            <div className="col-12 col-lg-7 d-flex flex-wrap gap-2 justify-content-lg-end">
+              <label className="btn btn-primary btn-sm mb-0" title="PDFs are read on this device; a DOI inside fills in the details"><i className="bi bi-file-earmark-pdf me-1" />Add PDFs or files
+                <input type="file" hidden multiple accept=".pdf,application/pdf,.doc,.docx,.png,.jpg,.jpeg,.txt" onChange={(e) => { const fs = [...(e.target.files ?? [])]; e.target.value = ""; if (fs.length) addFiles(fs); }} />
               </label>
-              <span className="small text-body-secondary align-self-center">From Mendeley, Zotero or EndNote</span>
+              <button type="button" className="btn btn-outline-primary btn-sm" onClick={() => setAdding(blank())}><i className="bi bi-pencil-square me-1" />Enter by hand</button>
+              <label className="btn btn-outline-secondary btn-sm mb-0"><i className="bi bi-upload me-1" />Import RIS, BibTeX or backup
+                <input type="file" hidden accept=".ris,.bib,.bibtex,.json,.txt,application/x-research-info-systems,application/x-bibtex,application/json,text/plain" onChange={(e) => { importFile(e.target.files?.[0]); e.target.value = ""; }} />
+              </label>
             </div>
           </div>
+          <p className="small text-body-secondary mt-2 mb-0">Books, reports, guidelines, theses and web pages can be entered by hand. Mendeley, Zotero and EndNote export RIS; LaTeX and Google Scholar use BibTeX.</p>
+          {work && <div className="small mt-2" role="status"><span className="spinner-border spinner-border-sm me-2" aria-hidden="true" />{work}</div>}
+          {err && <div className="alert alert-warning small py-2 mt-2 mb-0 d-flex" role="alert"><span className="flex-grow-1">{err}</span><button type="button" className="btn-close btn-sm" aria-label="Dismiss" onClick={() => setErr("")} /></div>}
+          <AnimatePresence>
+            {adding && (
+              <motion.div className="mt-3 lib-edit" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }}>
+                <PaperEditor paper={adding} folders={folders} isNew onCancel={() => setAdding(null)} onSave={(p) => { keep([p]); setAdding(null); }} />
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       </div>
 
       <div className="card shadow-sm mb-3">
         <div className="card-body">
           <div className="d-flex flex-wrap gap-2 align-items-center mb-2">
-            <h2 className="h6 fw-bold mb-0"><i className="bi bi-journal-bookmark me-1" />My library <span className="text-body-secondary fw-normal">· {list.length} paper{list.length === 1 ? "" : "s"}</span></h2>
+            <h2 className="h6 fw-bold mb-0"><i className="bi bi-journal-bookmark me-1" />My library <span className="text-body-secondary fw-normal">· {list.length} item{list.length === 1 ? "" : "s"}{space && space.used > 2e6 ? ` · ${sizeText(space.used)} stored` : ""}</span></h2>
             <div className="ms-auto d-flex flex-wrap gap-2 align-items-center">
               <label className="visually-hidden" htmlFor="lib-style">Citation style</label>
               <select id="lib-style" className="form-select form-select-sm w-auto" value={style} onChange={(e) => setStyle(e.target.value as Style)}>
                 {STYLES.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
               </select>
-              <button type="button" className="btn btn-outline-secondary btn-sm" disabled={!list.length} onClick={() => copy((chosen.length ? chosen : list).map((p, i) => (STYLES.find((s) => s.key === style)!.numbered ? `${i + 1}. ` : "") + formatRef(p, style)).join("\n"), "Reference list copied")}><i className="bi bi-clipboard me-1" />Copy references</button>
-              <button type="button" className="btn btn-outline-secondary btn-sm" disabled={!list.length} onClick={() => download(toRis(chosen.length ? chosen : list), "nduvex-library.ris", "application/x-research-info-systems")}><i className="bi bi-download me-1" />Export RIS</button>
+              <label className="visually-hidden" htmlFor="lib-export">Export</label>
+              <select id="lib-export" className="form-select form-select-sm w-auto" value="" disabled={!list.length} onChange={(e) => { exportAs(e.target.value); e.target.value = ""; }}>
+                <option value="">{chosen.length ? `Export ${chosen.length} selected…` : "Export…"}</option>
+                <option value="copy">Copy reference list</option>
+                <option value="ris">RIS (Mendeley, Zotero, EndNote)</option>
+                <option value="bib">BibTeX (LaTeX)</option>
+                <option value="backup">Library backup (all papers, notes, folders)</option>
+              </select>
             </div>
           </div>
           <AnimatePresence>{flash && <motion.div className="small text-success mb-2" role="status" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}><i className="bi bi-check2 me-1" />{flash}</motion.div>}</AnimatePresence>
           {list.length === 0 ? (
-            <p className="small text-body-secondary mb-0">Nothing saved yet. Search above and save the papers you have read, or import a RIS file. In the manuscript, press Cite to add them as [@key]; the reference list is built when you export.</p>
+            <p className="small text-body-secondary mb-0">Nothing saved yet. Search above and save the papers you have read, add your own PDFs, or import from Mendeley or Zotero. While writing, press Cite to add them as [@key]; the reference list is built for you.</p>
           ) : (
-            <>
-              <div className="d-flex flex-wrap gap-2 align-items-center mb-2">
-                <label className="visually-hidden" htmlFor="lib-filter">Filter your library</label>
-                <input id="lib-filter" className="form-control form-control-sm" style={{ maxWidth: 280 }} placeholder="Filter by author, title, year" value={filter} onChange={(e) => setFilter(e.target.value)} />
-                <button type="button" className="btn btn-link btn-sm" onClick={() => setPicked(new Set(shown.map((p) => p.id)))}>Select all shown</button>
-                {picked.size > 0 && <>
-                  <button type="button" className="btn btn-link btn-sm" onClick={() => setPicked(new Set())}>Clear selection</button>
-                  <button type="button" className="btn btn-outline-danger btn-sm ms-auto" onClick={() => { if (confirm(`Remove ${picked.size} paper${picked.size > 1 ? "s" : ""} from your library?`)) remove(picked); }}><i className="bi bi-trash me-1" />Remove {picked.size}</button>
-                </>}
-              </div>
-              <div className="list-group lib-list">
-                {shown.map((p) => (
-                  <div key={p.id} className={`list-group-item${picked.has(p.id) ? " active-soft" : ""}`}>
-                    <div className="d-flex gap-2 align-items-start">
-                      <input className="form-check-input mt-1" type="checkbox" checked={picked.has(p.id)} onChange={() => toggle(p.id)} aria-label={`Select ${p.title}`} />
-                      <div className="flex-grow-1 small">
-                        <div>{formatRef(p, style)}</div>
-                        <div className="d-flex flex-wrap gap-2 mt-1 align-items-center">
-                          <button type="button" className="badge text-bg-light border lib-key" title="Copy the citation key to paste into your text" onClick={() => copy(`[@${p.key}]`, `[@${p.key}] copied`)}>[@{p.key}]</button>
-                          {!p.abstract && <span className="text-warning-emphasis"><i className="bi bi-info-circle me-1" />no abstract</span>}
-                          {p.url && <a href={p.url} target="_blank" rel="noopener noreferrer">Open<i className="bi bi-box-arrow-up-right ms-1" /></a>}
-                        </div>
-                      </div>
+            <div className="row g-3">
+              <div className="col-lg-3">
+                <div className="d-lg-none mb-2">
+                  <label className="visually-hidden" htmlFor="lib-view">Show</label>
+                  <select id="lib-view" className="form-select form-select-sm" value={view} onChange={(e) => setView(e.target.value as View)}>
+                    {VIEWS.map((x) => <option key={x.v} value={x.v}>{viewName(x.v)} ({count(x.v)})</option>)}
+                    {folders.length > 0 && <optgroup label="Folders">{folders.map((fo) => <option key={fo.id} value={`f:${fo.id}`}>{fo.name} ({count(`f:${fo.id}`)})</option>)}</optgroup>}
+                    {tags.length > 0 && <optgroup label="Tags">{tags.map(([tg, n]) => <option key={tg} value={`t:${tg}`}>#{tg} ({n})</option>)}</optgroup>}
+                  </select>
+                </div>
+                <nav className="lib-nav d-none d-lg-block" aria-label="Library views">
+                  {VIEWS.map((x) => (
+                    <button key={x.v} type="button" className={`lib-nav-item${view === x.v ? " active" : ""}`} aria-current={view === x.v} onClick={() => setView(x.v)}>
+                      <i className={`bi ${x.icon}`} /><span className="flex-grow-1">{viewName(x.v)}</span><span className="small opacity-75">{count(x.v)}</span>
+                    </button>
+                  ))}
+                  <div className="lib-nav-head">Folders</div>
+                  {folders.map((fo) => (
+                    <div key={fo.id} className="d-flex align-items-center">
+                      <button type="button" className={`lib-nav-item flex-grow-1${view === `f:${fo.id}` ? " active" : ""}`} aria-current={view === `f:${fo.id}`} onClick={() => setView(`f:${fo.id}`)}
+                        onDragOver={(e) => e.preventDefault()} onDrop={(e) => { const pid = e.dataTransfer.getData("text/x-paper"); if (pid) { const p = list.find((x) => x.id === pid); if (p) { update(pid, { folders: [...new Set([...(p.folders ?? []), fo.id])] }); note(`Added to ${fo.name}`); } } }}>
+                        <i className={`bi ${view === `f:${fo.id}` ? "bi-folder2-open" : "bi-folder"}`} /><span className="flex-grow-1 text-truncate">{fo.name}</span><span className="small opacity-75">{count(`f:${fo.id}`)}</span>
+                      </button>
+                      {view === `f:${fo.id}` && <>
+                        <button type="button" className="btn btn-link btn-sm px-1" title="Rename folder" aria-label={`Rename ${fo.name}`} onClick={() => { const n = prompt("Folder name", fo.name)?.trim(); if (n) setFolders((fs) => fs.map((x) => (x.id === fo.id ? { ...x, name: n.slice(0, 80) } : x))); }}><i className="bi bi-pencil" /></button>
+                        <button type="button" className="btn btn-link btn-sm px-1 text-danger" title="Delete folder (papers stay in the library)" aria-label={`Delete ${fo.name}`} onClick={() => { if (confirm(`Delete the folder "${fo.name}"? Its papers stay in your library.`)) { setFolders((fs) => fs.filter((x) => x.id !== fo.id)); setList((l) => l.map((p) => (p.folders?.includes(fo.id) ? { ...p, folders: p.folders.filter((x) => x !== fo.id) } : p))); setView("all"); } }}><i className="bi bi-trash" /></button>
+                      </>}
                     </div>
-                  </div>
-                ))}
+                  ))}
+                  {newFolder === null ? <button type="button" className="lib-nav-item text-primary" onClick={() => setNewFolder("")}><i className="bi bi-folder-plus" /><span>New folder</span></button> : (
+                    <form className="d-flex gap-1 my-1" onSubmit={(e) => { e.preventDefault(); addFolder(newFolder); }}>
+                      <input className="form-control form-control-sm" autoFocus aria-label="New folder name" placeholder="e.g. Literature review" value={newFolder} onChange={(e) => setNewFolder(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") setNewFolder(null); }} />
+                      <button type="submit" className="btn btn-primary btn-sm" disabled={!newFolder.trim()}>Add</button>
+                    </form>
+                  )}
+                  {tags.length > 0 && <>
+                    <div className="lib-nav-head">Tags</div>
+                    <div className="d-flex flex-wrap gap-1 px-1">
+                      {tags.slice(0, 40).map(([tg, n]) => <button key={tg} type="button" className={`badge rounded-pill border ${view === `t:${tg}` ? "text-bg-primary" : "text-bg-light"}`} onClick={() => setView(view === `t:${tg}` ? "all" : `t:${tg}`)}>#{tg} <span className="opacity-75">{n}</span></button>)}
+                    </div>
+                  </>}
+                </nav>
+                <div className="d-lg-none">
+                  {newFolder === null ? <button type="button" className="btn btn-link btn-sm p-0" onClick={() => setNewFolder("")}><i className="bi bi-folder-plus me-1" />New folder</button> : (
+                    <form className="d-flex gap-1" onSubmit={(e) => { e.preventDefault(); addFolder(newFolder); }}>
+                      <input className="form-control form-control-sm" autoFocus aria-label="New folder name" value={newFolder} onChange={(e) => setNewFolder(e.target.value)} />
+                      <button type="submit" className="btn btn-primary btn-sm" disabled={!newFolder.trim()}>Add</button>
+                    </form>
+                  )}
+                </div>
               </div>
-            </>
+
+              <div className="col-lg-9">
+                <div className="d-flex flex-wrap gap-2 align-items-center mb-2">
+                  <span className="fw-semibold small">{viewName(view)}</span>
+                  <label className="visually-hidden" htmlFor="lib-filter">Search your library</label>
+                  <input id="lib-filter" className="form-control form-control-sm" style={{ maxWidth: 260 }} placeholder="Search titles, notes and inside PDFs" value={filter} onChange={(e) => setFilter(e.target.value)} />
+                  <div className="form-check form-switch mb-0 small" title="Also search the text of stored PDFs">
+                    <input id="lib-inside" className="form-check-input" type="checkbox" checked={inside} onChange={(e) => setInside(e.target.checked)} />
+                    <label className="form-check-label" htmlFor="lib-inside">Inside files</label>
+                  </div>
+                  <label className="visually-hidden" htmlFor="lib-sort">Sort</label>
+                  <select id="lib-sort" className="form-select form-select-sm w-auto ms-auto" value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
+                    <option value="added">Newest added</option><option value="year">Year, newest</option><option value="author">First author</option><option value="title">Title</option><option value="cited">Most cited</option>
+                  </select>
+                </div>
+                <div className="d-flex flex-wrap gap-2 align-items-center mb-2 small">
+                  <button type="button" className="btn btn-link btn-sm p-0" onClick={() => setPicked(new Set(shown.map((p) => p.id)))}>Select all {shown.length}</button>
+                  <AnimatePresence>
+                    {picked.size > 0 && (
+                      <motion.div className="d-flex flex-wrap gap-2 align-items-center flex-grow-1 lib-bulk" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
+                        <span className="badge text-bg-primary">{picked.size} selected</span>
+                        <button type="button" className="btn btn-link btn-sm p-0" onClick={() => setPicked(new Set())}>Clear</button>
+                        {folders.length > 0 && (
+                          <select className="form-select form-select-sm w-auto" aria-label="Add selected to a folder" value="" onChange={(e) => { const fid = e.target.value; if (fid) { setList((l) => l.map((p) => (picked.has(p.id) ? { ...p, folders: [...new Set([...(p.folders ?? []), fid])] } : p))); note(`Added to ${folders.find((x) => x.id === fid)?.name}`); } }}>
+                            <option value="">Add to folder…</option>{folders.map((fo) => <option key={fo.id} value={fo.id}>{fo.name}</option>)}
+                          </select>
+                        )}
+                        {view.startsWith("f:") && <button type="button" className="btn btn-outline-secondary btn-sm" onClick={() => { const fid = view.slice(2); setList((l) => l.map((p) => (picked.has(p.id) ? { ...p, folders: (p.folders ?? []).filter((x) => x !== fid) } : p))); setPicked(new Set()); }}>Take out of folder</button>}
+                        <select className="form-select form-select-sm w-auto" aria-label="Set reading status of selected" value="" onChange={(e) => { const s = e.target.value as Paper["status"]; if (s) setList((l) => l.map((p) => (picked.has(p.id) ? { ...p, status: s } : p))); }}>
+                          <option value="">Mark as…</option>{STATUSES.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
+                        </select>
+                        <button type="button" className="btn btn-outline-secondary btn-sm" onClick={() => { const tg = prompt("Tag to add to the selected papers")?.trim(); if (tg) setList((l) => l.map((p) => (picked.has(p.id) ? { ...p, tags: [...new Set([...(p.tags ?? []), tg.slice(0, 40)])] } : p))); }}><i className="bi bi-tag me-1" />Tag</button>
+                        <button type="button" className="btn btn-outline-danger btn-sm ms-auto" onClick={() => { if (confirm(`Remove ${picked.size} item${picked.size > 1 ? "s" : ""} and their files from your library?`)) remove(picked); }}><i className="bi bi-trash me-1" />Remove</button>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+                {shown.length === 0 && <p className="small text-body-secondary">Nothing here{f ? " matches your search" : ""}.</p>}
+                <div className="lib-list">
+                  {shown.slice(0, 400).map((p) => {
+                    const st = STATUSES.find((s) => s.key === (p.status ?? "unread"))!;
+                    const isOpen = open === p.id;
+                    return (
+                      <div key={p.id} className={`lib-item${picked.has(p.id) ? " active-soft" : ""}${isOpen ? " open" : ""}`} draggable={!isOpen} onDragStart={(e) => e.dataTransfer.setData("text/x-paper", p.id)}>
+                        <div className="d-flex gap-2 align-items-start">
+                          <input className="form-check-input mt-1 flex-shrink-0" type="checkbox" checked={picked.has(p.id)} onChange={() => toggle(p.id)} aria-label={`Select ${p.title}`} />
+                          <button type="button" className={`btn btn-link p-0 lib-star${p.starred ? " on" : ""}`} aria-pressed={!!p.starred} aria-label={p.starred ? "Unstar" : "Star"} onClick={() => update(p.id, { starred: !p.starred || undefined })}><i className={`bi ${p.starred ? "bi-star-fill" : "bi-star"}`} /></button>
+                          <div className="flex-grow-1 small min-w-0">
+                            <button type="button" className="lib-title" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : p.id)}>{p.title}</button>
+                            <div className="text-body-secondary">{who(p) || "[no author]"} · {p.journalAbbr || p.journal || p.publisher || ""} {p.year}{p.citedBy ? ` · cited by ${p.citedBy}` : ""}</div>
+                            <div className="d-flex flex-wrap gap-1 mt-1 align-items-center">
+                              <button type="button" className="badge text-bg-light border lib-key" title="Copy the citation key to paste into your text" onClick={() => copy(`[@${p.key}]`, `[@${p.key}] copied`)}>[@{p.key}]</button>
+                              <button type="button" className={`badge border lib-status ${p.status === "read" ? "text-bg-success" : p.status === "reading" ? "text-bg-info" : "text-bg-light"}`} title="Change reading status" onClick={() => update(p.id, { status: p.status === "read" ? "unread" : p.status === "reading" ? "read" : "reading" })}><i className={`bi ${st.icon} me-1`} />{st.name}</button>
+                              {p.file && <button type="button" className="badge text-bg-danger border-0" onClick={() => setReading(p)} title={isPdf(p.file) ? "Read the PDF" : "Open the file"}><i className="bi bi-file-earmark-pdf me-1" />{isPdf(p.file) ? "PDF" : "File"}</button>}
+                              {p.unchecked && <span className="badge text-bg-warning"><i className="bi bi-exclamation-circle me-1" />check details</span>}
+                              {p.notes && <span className="badge text-bg-light border" title={p.notes.slice(0, 300)}><i className="bi bi-journal-text me-1" />notes</span>}
+                              {(p.tags ?? []).map((tg) => <button key={tg} type="button" className="badge rounded-pill text-bg-light border" onClick={() => setView(`t:${tg}`)}>#{tg}</button>)}
+                              {(p.folders ?? []).map((fid) => folders.find((x) => x.id === fid)).filter(Boolean).map((fo) => <span key={fo!.id} className="badge text-bg-light border"><i className="bi bi-folder me-1" />{fo!.name}</span>)}
+                              {p.url && <a className="ms-1" href={p.url} target="_blank" rel="noopener noreferrer">Open<i className="bi bi-box-arrow-up-right ms-1" /></a>}
+                            </div>
+                          </div>
+                        </div>
+                        <AnimatePresence initial={false}>
+                          {isOpen && (
+                            <motion.div className="lib-edit mt-2" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }}>
+                              <div className="small mb-2 p-2 rounded bg-body-tertiary"><span className="fw-semibold">{STYLES.find((s) => s.key === style)!.name}:</span> {formatRef(p, style)}
+                                <button type="button" className="btn btn-link btn-sm py-0" onClick={() => copy(formatRef(p, style), "Reference copied")}><i className="bi bi-clipboard" /> Copy</button></div>
+                              <PaperEditor paper={p} folders={folders} onCancel={() => setOpen(null)} onSave={(np) => { setList((l) => editPaper(l, np)); setOpen(null); note("Saved"); }}
+                                onAttach={(file) => attach(p.id, file)} onDetach={() => { deleteFile(p.id).catch(() => undefined); update(p.id, { file: undefined }); }} onRead={() => setReading(p)} />
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+                      </div>
+                    );
+                  })}
+                  {shown.length > 400 && <p className="small text-body-secondary mt-2">Showing the first 400. Search or pick a folder to narrow the list.</p>}
+                </div>
+              </div>
+            </div>
           )}
         </div>
       </div>
@@ -226,7 +480,7 @@ export function Library() {
       {PROXY && <div className="card shadow-sm">
         <div className="card-body">
           <h2 className="h6 fw-bold mb-1"><i className="bi bi-stars me-1" />Write from your papers</h2>
-          <p className="small text-body-secondary mb-2">Select the papers you have read (2 to 25), choose what you need, and NDUVEX AI drafts it from their abstracts, citing only those papers as [@key]. Read each paper before you rely on what the draft says about it.</p>
+          <p className="small text-body-secondary mb-2">Select the papers you have read (2 to 25), choose what you need, and NDUVEX AI drafts it from their abstracts and your notes, citing only those papers as [@key]. Read each paper before you rely on what the draft says about it.</p>
           <div className="d-flex flex-wrap gap-2 mb-2" role="radiogroup" aria-label="What to write">
             {TASKS.map((x) => (
               <button key={x.key} type="button" role="radio" aria-checked={task === x.key} className={`btn btn-sm ${task === x.key ? "btn-primary" : "btn-outline-secondary"}`} onClick={() => setTask(x.key)}>{x.name}</button>
@@ -236,10 +490,10 @@ export function Library() {
             <p className="small mb-0"><i className="bi bi-hand-index me-1" />{chosen.length > 25 ? `You selected ${chosen.length}. Pick 25 or fewer.` : `Select at least two papers in My library (${chosen.length} selected).`}</p>
           ) : (
             <AiAssist key={`${task}-${chosen.map((p) => p.key).join(",")}`} studio="Research" label={`${t.name} from ${chosen.length} papers`} task={`library ${t.key}`}
-              system={`${t.ask}\n\nCite with the [@key] given before each paper, placed in the sentence that uses it, for example [@mensah2021] or [@mensah2021; @osei2019]. Cite only those keys and only for what that paper's abstract states. Do not cite or name any other study. If a point needs evidence these papers do not give, write [citation needed]. Summarise in fresh words; do not copy sentences from the abstracts.`}
+              system={`${t.ask}\n\nCite with the [@key] given before each paper, placed in the sentence that uses it, for example [@mensah2021] or [@mensah2021; @osei2019]. Cite only those keys and only for what that paper's abstract or the researcher's notes state. Do not cite or name any other study. If a point needs evidence these papers do not give, write [citation needed]. Summarise in fresh words; do not copy sentences from the abstracts.`}
               build={() => `Papers (${chosen.length}):\n\n${chosen.map((p) => forAi(p)).join("\n\n")}`}
-              check={(text) => {
-                const used = keysIn(text);
+              check={(txt) => {
+                const used = keysIn(txt);
                 const out: string[] = [];
                 const bad = [...new Set(used.filter((k) => !sentKeys.has(k)))];
                 if (bad.length) out.push(`Cites ${bad.map((k) => `@${k}`).join(", ")}, which was not among your papers. Delete those citations before you use this.`);
@@ -252,6 +506,10 @@ export function Library() {
           )}
         </div>
       </div>}
+
+      <AnimatePresence>
+        {reading && <PdfViewer key={reading.id} paper={reading} onClose={() => setReading(null)} onNotes={(n) => update(reading.id, { notes: n || undefined })} />}
+      </AnimatePresence>
     </div>
   );
 }
