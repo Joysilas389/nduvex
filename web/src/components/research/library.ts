@@ -18,11 +18,33 @@ export type Paper = {
   pmid: string;
   url: string;
   abstract: string;
-  source: "Europe PMC" | "OpenAlex" | "RIS" | "Manual";
+  source: "Europe PMC" | "OpenAlex" | "RIS" | "BibTeX" | "PDF" | "Manual";
   openAccess?: boolean;
   citedBy?: number;
   addedAt?: string;
+  // What the researcher keeps about it, as in a reference manager.
+  kind?: Kind;
+  publisher?: string;
+  tags?: string[];
+  folders?: string[];
+  status?: Status;
+  starred?: boolean;
+  notes?: string;
+  file?: FileInfo;
+  /** Details not yet checked: a PDF added without a DOI that could be looked up. */
+  unchecked?: boolean;
 };
+export type Kind = "article" | "book" | "chapter" | "report" | "thesis" | "web" | "other";
+export const KINDS: { key: Kind; name: string }[] = [
+  { key: "article", name: "Journal article" }, { key: "book", name: "Book" }, { key: "chapter", name: "Book chapter" },
+  { key: "report", name: "Report or guideline" }, { key: "thesis", name: "Thesis" }, { key: "web", name: "Web page" }, { key: "other", name: "Other" },
+];
+export type Status = "unread" | "reading" | "read";
+export const STATUSES: { key: Status; name: string; icon: string }[] = [
+  { key: "unread", name: "To read", icon: "bi-circle" }, { key: "reading", name: "Reading", icon: "bi-circle-half" }, { key: "read", name: "Read", icon: "bi-check-circle-fill" },
+];
+export type FileInfo = { name: string; size: number; type: string; pages?: number };
+export type Folder = { id: string; name: string };
 export type Style = "vancouver" | "ama" | "apa" | "harvard";
 export const STYLES: { key: Style; name: string; numbered: boolean }[] = [
   { key: "vancouver", name: "Vancouver (ICMJE)", numbered: true },
@@ -42,8 +64,20 @@ function cleanPaper(v: unknown): Paper | null {
   const title = tidy(str(o.title, 1000));
   if (!title) return null;
   const authors = Array.isArray(o.authors) ? o.authors.slice(0, 200).map((a) => ({ family: tidy(str((a as Author)?.family, 120)), given: tidy(str((a as Author)?.given, 120)) })).filter((a) => a.family) : [];
-  const src = ["Europe PMC", "OpenAlex", "RIS", "Manual"].includes(o.source as string) ? (o.source as Paper["source"]) : "Manual";
+  const src = ["Europe PMC", "OpenAlex", "RIS", "BibTeX", "PDF", "Manual"].includes(o.source as string) ? (o.source as Paper["source"]) : "Manual";
+  const list = (v: unknown, n: number, len: number) => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === "string").map((x) => tidy(x).slice(0, len)).filter(Boolean))].slice(0, n) : []);
+  const f = o.file as FileInfo | undefined;
+  const file = f && typeof f === "object" && typeof f.name === "string" && typeof f.size === "number"
+    ? { name: f.name.slice(0, 200), size: f.size, type: str(f.type, 100), pages: typeof f.pages === "number" ? f.pages : undefined } : undefined;
+  const extra: Partial<Paper> = {
+    kind: KINDS.some((k) => k.key === o.kind) ? (o.kind as Kind) : undefined, publisher: tidy(str(o.publisher, 300)) || undefined,
+    tags: list(o.tags, 30, 40), folders: list(o.folders, 50, 40), status: STATUSES.some((s) => s.key === o.status) ? (o.status as Status) : undefined,
+    starred: o.starred === true || undefined, notes: typeof o.notes === "string" && o.notes.trim() ? o.notes.slice(0, 50_000) : undefined, file,
+    unchecked: o.unchecked === true || undefined,
+  };
+  for (const k of Object.keys(extra) as (keyof Paper)[]) if (extra[k] === undefined || (Array.isArray(extra[k]) && !(extra[k] as unknown[]).length)) delete extra[k];
   return {
+    ...extra,
     id: str(o.id, 200) || `p${Math.random().toString(36).slice(2, 10)}`, key: /^[a-z0-9]+$/.test(str(o.key, 40)) ? str(o.key, 40) : "", title, authors,
     group: tidy(str(o.group, 300)) || undefined, year: str(o.year, 8).replace(/\D/g, "").slice(0, 4), journal: tidy(str(o.journal, 300)), journalAbbr: tidy(str(o.journalAbbr, 200)),
     volume: tidy(str(o.volume, 30)), issue: tidy(str(o.issue, 30)), pages: tidy(str(o.pages, 40)), doi: cleanDoi(str(o.doi, 300)), pmid: str(o.pmid, 20).replace(/\D/g, ""),
@@ -59,8 +93,39 @@ export function loadLibrary(): Paper[] {
     return Array.isArray(all) ? (all.map(cleanPaper).filter(Boolean) as Paper[]) : [];
   } catch { return []; }
 }
-export function saveLibrary(list: Paper[]) {
-  try { localStorage.setItem(STORE, JSON.stringify(list.slice(0, 3000))); } catch { /* storage full or blocked */ }
+export function saveLibrary(list: Paper[]): boolean {
+  try { localStorage.setItem(STORE, JSON.stringify(list.slice(0, 5000))); return true; } catch { return false; /* storage full or blocked */ }
+}
+
+const FOLDERS = "nduvex-library-folders";
+export function loadFolders(): Folder[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(FOLDERS) ?? "[]");
+    return Array.isArray(v) ? v.filter((f) => f && typeof f.id === "string" && typeof f.name === "string").map((f) => ({ id: f.id.slice(0, 40), name: tidy(f.name).slice(0, 80) })).filter((f) => f.name).slice(0, 200) : [];
+  } catch { return []; }
+}
+export const saveFolders = (f: Folder[]) => { try { localStorage.setItem(FOLDERS, JSON.stringify(f)); } catch { /* blocked */ } };
+export const newId = (p: string) => `${p}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+
+/** A whole-library backup (papers, notes, folders), for moving to another device. Files are not included. */
+export function backup(list: Paper[], folders: Folder[]): string {
+  return JSON.stringify({ nduvex: "library", version: 2, at: new Date().toISOString(), folders, papers: list }, null, 1);
+}
+export function restore(text: string): { papers: Paper[]; folders: Folder[] } | null {
+  try {
+    const j = JSON.parse(text) as { nduvex?: string; papers?: unknown[]; folders?: Folder[] };
+    if (j.nduvex !== "library" || !Array.isArray(j.papers)) return null;
+    const folders = Array.isArray(j.folders) ? j.folders.filter((f) => f && typeof f.id === "string" && typeof f.name === "string").map((f) => ({ id: f.id.slice(0, 40), name: tidy(f.name).slice(0, 80) })) : [];
+    return { papers: j.papers.slice(0, 5000).map(cleanPaper).filter(Boolean) as Paper[], folders };
+  } catch { return null; }
+}
+/** Tidy a paper edited by hand, keeping its key unless it clashes. */
+export function editPaper(list: Paper[], p: Paper): Paper[] {
+  const c = cleanPaper(p);
+  if (!c) return list;
+  const taken = new Set(list.filter((q) => q.id !== p.id).map((q) => q.key));
+  if (!c.key || taken.has(c.key)) c.key = makeKey(c, taken);
+  return list.map((q) => (q.id === p.id ? c : q));
 }
 
 /** A short key to cite by, such as mensah2021, with a letter added when two would clash. */
@@ -72,19 +137,22 @@ export function makeKey(p: Paper, taken: Set<string>): string {
   return base + Math.random().toString(36).slice(2, 5);
 }
 /** Add papers, skipping ones already kept (same DOI, PMID or title). */
-export function addPapers(list: Paper[], add: Paper[]): { list: Paper[]; added: number } {
+export function addPapers(list: Paper[], add: Paper[]): { list: Paper[]; added: number; ids: string[] } {
   const out = [...list];
   const taken = new Set(out.map((p) => p.key));
   let added = 0;
+  const ids: string[] = [];
   for (const p of add) {
     const t = p.title.toLowerCase();
-    if (out.some((q) => (p.doi && q.doi === p.doi) || (p.pmid && q.pmid === p.pmid) || q.title.toLowerCase() === t)) continue;
-    const key = makeKey(p, taken);
+    const same = out.find((q) => (p.doi && q.doi === p.doi) || (p.pmid && q.pmid === p.pmid) || q.title.toLowerCase() === t);
+    if (same) { ids.push(same.id); continue; }
+    const key = p.key && p.source === "BibTeX" && !taken.has(p.key) ? p.key : makeKey(p, taken);
     taken.add(key);
     out.unshift({ ...p, key, addedAt: new Date().toISOString() });
+    ids.push(p.id);
     added++;
   }
-  return { list: out, added };
+  return { list: out, added, ids };
 }
 
 // ---------- Search ----------
@@ -214,7 +282,36 @@ const apaName = (a: Author) => `${a.family}, ${initials(a.given, true)}`.replace
 const harvName = (a: Author) => `${a.family}, ${initials(a.given, true).replace(/ /g, "")}`.replace(/,\s*$/, "");
 function names(p: Paper): Author[] { return p.authors.length ? p.authors : p.group ? [{ family: p.group, given: "" }] : []; }
 
+/** Books, chapters, reports, theses and web pages: no journal, a publisher instead. */
+function otherRef(p: Paper, style: Style): string {
+  const a = names(p);
+  const k = p.kind ?? "report";
+  const link = p.doi ? `https://doi.org/${p.doi}` : p.url;
+  const pub = p.publisher || (k === "chapter" ? "" : p.journal);
+  const inBook = k === "chapter" && p.journal ? p.journal : "";
+  if (style === "vancouver" || style === "ama") {
+    const keep = style === "vancouver" ? 6 : 3;
+    const list = a.length > 6 ? `${a.slice(0, keep).map(vancName).join(", ")}, et al` : a.map(vancName).join(", ");
+    const tag = k === "thesis" ? " [dissertation]" : k === "web" ? " [Internet]" : "";
+    const parts = [list ? end(list) : "", end(p.title.replace(/\.$/, "") + tag), inBook ? `In: ${end(inBook)}` : "", `${pub ? `${pub}; ` : ""}${p.year || "[year]"}.`, k === "chapter" && p.pages ? `p. ${dash(p.pages)}.` : "",
+      p.doi ? `doi:${p.doi}` : link ? `Available from: ${link}` : ""];
+    return parts.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+  }
+  if (style === "apa") {
+    const n = a.map(apaName);
+    const list = n.length > 1 ? `${n.slice(0, -1).join(", ")}, & ${n[n.length - 1]}` : n[0] ?? "";
+    const tag = k === "thesis" ? " [Thesis]" : "";
+    const parts = [list, `(${p.year || "n.d."}).`, inBook ? `${end(p.title)} In ${inBook}${p.pages ? ` (pp. ${dash(p.pages)})` : ""}.` : end(p.title.replace(/\.$/, "") + tag), pub && !list.startsWith(pub) ? end(pub) : "", link];
+    return parts.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+  }
+  const n = a.map(harvName);
+  const list = n.length > 3 ? `${n[0]} et al.` : n.length > 1 ? `${n.slice(0, -1).join(", ")} and ${n[n.length - 1]}` : n[0] ?? "";
+  const parts = [list, `(${p.year || "no date"})`, inBook ? `'${p.title.replace(/\.$/, "")}', in ${inBook}.${p.pages ? ` pp. ${dash(p.pages)}.` : ""}` : `${end(p.title.replace(/\.$/, "") + (k === "thesis" ? ". Thesis" : ""))}`, pub ? end(pub) : "", link ? `Available at: ${link}.` : ""];
+  return parts.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+}
+
 export function formatRef(p: Paper, style: Style): string {
+  if ((p.kind && p.kind !== "article" && p.kind !== "other") || (!p.journal && p.publisher)) return otherRef(p, style);
   const a = names(p);
   const jAbbr = p.journalAbbr || p.journal;
   const vi = `${p.volume}${p.issue ? `(${p.issue})` : ""}`;
@@ -323,5 +420,104 @@ export function fromRis(text: string): Paper[] {
 /** Plain text of a paper for an AI request: citation key, reference and abstract (cut to keep requests small). */
 export function forAi(p: Paper, max = 1400): string {
   const abs = p.abstract ? (p.abstract.length > max ? `${p.abstract.slice(0, max)}…` : p.abstract) : "[no abstract available: cite only for what the title states]";
-  return `[@${p.key}] ${formatRef(p, "vancouver")}\nAbstract: ${abs}`;
+  const notes = p.notes?.trim() ? `\nThe researcher's own reading notes: ${p.notes.trim().slice(0, 1200)}` : "";
+  return `[@${p.key}] ${formatRef(p, "vancouver")}\nAbstract: ${abs}${notes}`;
+}
+
+// ---------- BibTeX (LaTeX, Zotero, JabRef, Google Scholar) ----------
+
+const ACCENT: Record<string, string> = { "'": "\u0301", "`": "\u0300", "^": "\u0302", '"': "\u0308", "~": "\u0303", "=": "\u0304", ".": "\u0307", c: "\u0327", v: "\u030C", u: "\u0306", H: "\u030B" };
+/** LaTeX to plain text: accents, escaped characters and braces. */
+export function unLatex(s: string): string {
+  return s
+    .replace(/\\([`'^"~=.])\s*\{?\s*\\?([A-Za-z])\}?/g, (_, a: string, c: string) => (c + ACCENT[a]).normalize("NFC"))
+    .replace(/\\([cvuH])\s*\{\s*([A-Za-z])\s*\}/g, (_, a: string, c: string) => (c + ACCENT[a]).normalize("NFC"))
+    .replace(/\\(ss|ae|AE|oe|OE|o|O|l|L|i|aa|AA)\b\s*/g, (_, x: string) => ({ ss: "ß", ae: "æ", AE: "Æ", oe: "œ", OE: "Œ", o: "ø", O: "Ø", l: "ł", L: "Ł", i: "ı", aa: "å", AA: "Å" })[x] ?? x)
+    .replace(/\\textendash\s*|--/g, "–").replace(/\\&/g, "&").replace(/\\%/g, "%").replace(/\\_/g, "_").replace(/\\\$/g, "$").replace(/\\#/g, "#")
+    .replace(/\\[a-zA-Z]+\s*\{([^{}]*)\}/g, "$1").replace(/[{}]/g, "").replace(/~/g, " ").replace(/\s+/g, " ").trim();
+}
+/** Read the field = value pairs of one entry body, values in braces (nested), quotes or bare. */
+function bibFields(body: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  let i = 0;
+  const n = body.length;
+  while (i < n) {
+    const m = /\s*,?\s*([A-Za-z][\w-]*)\s*=\s*/y;
+    m.lastIndex = i;
+    const f = m.exec(body);
+    if (!f) break;
+    i = m.lastIndex;
+    let val = "";
+    // A value can join parts with #: "a" # {b}.
+    for (;;) {
+      while (body[i] === " " || body[i] === "\n" || body[i] === "\r" || body[i] === "\t") i++;
+      if (body[i] === "{") {
+        let depth = 0, j = i;
+        for (; j < n; j++) { if (body[j] === "{") depth++; else if (body[j] === "}" && --depth === 0) break; }
+        val += body.slice(i + 1, j); i = j + 1;
+      } else if (body[i] === '"') {
+        let j = i + 1, depth = 0;
+        for (; j < n; j++) { if (body[j] === "{") depth++; else if (body[j] === "}") depth--; else if (body[j] === '"' && depth === 0 && body[j - 1] !== "\\") break; }
+        val += body.slice(i + 1, j); i = j + 1;
+      } else {
+        const b = /[^,#\s}]+/y; b.lastIndex = i; const x = b.exec(body); if (x) { val += x[0]; i = b.lastIndex; }
+      }
+      while (body[i] === " " || body[i] === "\n" || body[i] === "\r") i++;
+      if (body[i] === "#") { i++; continue; }
+      break;
+    }
+    out[f[1].toLowerCase()] = val;
+    while (i < n && body[i] !== ",") i++;
+  }
+  return out;
+}
+const BIB_KIND: Record<string, Kind> = { article: "article", book: "book", inbook: "chapter", incollection: "chapter", techreport: "report", report: "report", phdthesis: "thesis", mastersthesis: "thesis", thesis: "thesis", online: "web", misc: "other", inproceedings: "chapter", conference: "chapter", unpublished: "other", manual: "report" };
+export function fromBibtex(text: string): Paper[] {
+  const out: Paper[] = [];
+  const re = /@(\w+)\s*[{(]/g;
+  for (let m = re.exec(text); m && out.length < 2000; m = re.exec(text)) {
+    const type = m[1].toLowerCase();
+    let depth = 1, j = re.lastIndex;
+    for (; j < text.length && depth; j++) { if (text[j] === "{" || text[j] === "(") depth++; else if (text[j] === "}" || text[j] === ")") depth--; }
+    const inner = text.slice(re.lastIndex, j - 1);
+    re.lastIndex = j;
+    if (type === "comment" || type === "string" || type === "preamble") continue;
+    const comma = inner.indexOf(",");
+    const f = bibFields(comma < 0 ? "" : inner.slice(comma + 1));
+    const g = (k: string) => unLatex(f[k] ?? "");
+    const kind = BIB_KIND[type] ?? "other";
+    const authors = (f.author ?? f.editor ?? "").split(/\s+and\s+/i).map((x) => x.trim()).filter(Boolean);
+    const people: Author[] = [], groups: string[] = [];
+    for (const a of authors) {
+      if (/^\{.*\}$/.test(a)) { groups.push(unLatex(a)); continue; }
+      const t = unLatex(a);
+      if (t.includes(",")) { const [fam, giv] = t.split(/,\s*/); people.push({ family: fam, given: giv ?? "" }); }
+      else { const parts = t.split(" "); people.push(parts.length < 2 ? { family: t, given: "" } : { family: parts.pop()!, given: parts.join(" ") }); }
+    }
+    const key = (inner.slice(0, comma < 0 ? undefined : comma).trim().toLowerCase().replace(/[^a-z0-9]/g, "")).slice(0, 40);
+    const p = cleanPaper({
+      id: newId("bib"), key, title: g("title"), authors: people, group: groups[0], year: (g("year") || g("date")).match(/\d{4}/)?.[0] ?? "",
+      journal: g("journal") || g("journaltitle") || g("booktitle") || "", journalAbbr: g("shortjournal"), volume: g("volume"), issue: g("number") || g("issue"),
+      pages: g("pages").replace(/–/g, "-"), doi: g("doi"), pmid: g("pmid"), url: g("url"), abstract: g("abstract"), source: "BibTeX",
+      kind, publisher: g("publisher") || g("institution") || g("school") || g("organization") || undefined,
+      tags: g("keywords") ? g("keywords").split(/[;,]/).map((x) => x.trim()).filter(Boolean) : undefined, notes: g("note") || g("annote") || undefined,
+    });
+    if (p) out.push(p);
+  }
+  return out;
+}
+const bibEsc = (s: string) => s.replace(/([&%$#_])/g, "\\$1").replace(/[{}]/g, "");
+export function toBibtex(list: Paper[]): string {
+  const TYPE: Record<Kind, string> = { article: "article", book: "book", chapter: "incollection", report: "techreport", thesis: "phdthesis", web: "online", other: "misc" };
+  return list.map((p) => {
+    const k = p.kind ?? (p.journal ? "article" : "misc" as Kind);
+    const people = [...p.authors.map((a) => bibEsc(a.given ? `${a.family}, ${a.given}` : a.family)), ...(p.group ? [`{${bibEsc(p.group)}}`] : [])];
+    const fields: [string, string][] = [
+      ["author", people.join(" and ")], ["title", `{${bibEsc(p.title)}}`],
+      [k === "chapter" ? "booktitle" : "journal", p.journal ? bibEsc(p.journal) : ""], ["year", p.year], ["volume", p.volume], ["number", p.issue],
+      ["pages", p.pages.replace(/[–-]/, "--")], ["publisher", p.publisher ? bibEsc(p.publisher) : ""], ["doi", p.doi], ["pmid", p.pmid], ["url", p.url],
+      ["keywords", (p.tags ?? []).map(bibEsc).join(", ")], ["abstract", p.abstract ? bibEsc(p.abstract) : ""],
+    ];
+    return `@${TYPE[k as Kind] ?? "misc"}{${p.key},\n${fields.filter(([, v]) => v).map(([n, v]) => `  ${n} = {${v}}`).join(",\n")}\n}`;
+  }).join("\n\n") + "\n";
 }

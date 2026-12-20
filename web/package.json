@@ -19,6 +19,7 @@
     "bootstrap": "^5.3.9",
     "bootstrap-icons": "^1.13.2",
     "motion": "^15.0.3",
+    "pdfjs-dist": "^6.5.438",
     "pyodide": "314.0.8",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
