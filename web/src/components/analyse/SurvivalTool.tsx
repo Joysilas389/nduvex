@@ -5,6 +5,7 @@ import { int, num } from "../../format";
 import { groupColor } from "./CompareGroups";
 import { DraftText, FigureExport, TestLine, YesChips, fx, pText } from "./bits";
 import { useTask } from "./useTask";
+import { presetLevels, presetName, type Preset } from "./preset";
 import { analysisVars, missingTokens, type AVar } from "./vars";
 
 const find = (vs: AVar[], re: RegExp) => vs.find((v) => re.test(v.name));
@@ -102,19 +103,19 @@ function KMPlot({ r, svgRef, bands }: { r: Survival; svgRef: React.RefObject<SVG
   );
 }
 
-export function SurvivalTool({ p, file }: { p: DatasetProfile; file: File | null }) {
+export function SurvivalTool({ p, file, preset }: { p: DatasetProfile; file: File | null; preset?: Preset }) {
   const vars = useMemo(() => analysisVars(p), [p]);
   const numbers = vars.filter((v) => v.kind === "number");
   const dates = vars.filter((v) => v.kind === "date");
   const events = vars.filter((v) => v.distinct >= 2 && v.distinct <= 10);
   const groups = vars.filter((v) => v.distinct >= 2 && v.distinct <= 8);
-  const [useDates, setUseDates] = useState(() => numbers.length === 0 && dates.length >= 2);
-  const [time, setTime] = useState(() => (find(numbers, /time|day|follow|surv|duration|stay|month|week|year/i) ?? numbers[0])?.name ?? "");
-  const [start, setStart] = useState(() => dates[0]?.name ?? "");
-  const [end, setEnd] = useState(() => (dates[1] ?? dates[0])?.name ?? "");
-  const [event, setEvent] = useState(() => (find(events, /status|event|death|died|dead|outcome|censor|relapse/i) ?? events[0])?.name ?? "");
-  const [group, setGroup] = useState(() => find(groups, /^(trt|treat|arm|group|allocation)/i)?.name ?? "");
-  const [chosen, setChosen] = useState<string[]>([]);
+  const [useDates, setUseDates] = useState(() => (presetName(preset?.start, dates) && presetName(preset?.end, dates) ? true : presetName(preset?.time, numbers) ? false : null) ?? (numbers.length === 0 && dates.length >= 2));
+  const [time, setTime] = useState(() => presetName(preset?.time, numbers) ?? (find(numbers, /time|day|follow|surv|duration|stay|month|week|year/i) ?? numbers[0])?.name ?? "");
+  const [start, setStart] = useState(() => presetName(preset?.start, dates) ?? dates[0]?.name ?? "");
+  const [end, setEnd] = useState(() => presetName(preset?.end, dates) ?? (dates[1] ?? dates[0])?.name ?? "");
+  const [event, setEvent] = useState(() => presetName(preset?.event, events) ?? (find(events, /status|event|death|died|dead|outcome|censor|relapse/i) ?? events[0])?.name ?? "");
+  const [group, setGroup] = useState(() => presetName(preset?.group, groups) ?? find(groups, /^(trt|treat|arm|group|allocation)/i)?.name ?? "");
+  const [chosen, setChosen] = useState<string[]>(() => presetLevels(preset?.event_values));
   const [bands, setBands] = useState(true);
   const svg = useRef<SVGSVGElement>(null);
 

@@ -4,6 +4,7 @@ import type { DatasetProfile, Epi, EpiMeasure } from "../../types";
 import { int } from "../../format";
 import { DraftText, FigureExport, TestLine, YesChips, fx, pText, pct } from "./bits";
 import { useTask } from "./useTask";
+import { presetLevels, presetName, type Preset } from "./preset";
 import { analysisVars, missingTokens, type AVar } from "./vars";
 
 const show = (m: EpiMeasure, d = 2) => (m.percent ? pct(m.value) : fx(m.value, d));
@@ -93,14 +94,14 @@ function sentences(r: Epi): string[] {
   return out;
 }
 
-export function EpiTool({ p, file }: { p: DatasetProfile; file: File | null }) {
+export function EpiTool({ p, file, preset }: { p: DatasetProfile; file: File | null; preset?: Preset }) {
   const vars = useMemo(() => analysisVars(p).filter((v) => v.kind !== "date" && v.distinct >= 2 && v.distinct <= 20), [p]);
-  const [mode, setMode] = useState<"association" | "diagnostic">("association");
-  const [exposure, setExposure] = useState(() => (find(vars, /expos|smok|vacc|trt|treat|sex|gender/i) ?? vars[0])?.name ?? "");
-  const [outcome, setOutcome] = useState(() => (find(vars.filter((v) => v.name !== exposure), /result|outcome|case|disease|status|death|died|infect/i) ?? vars.find((v) => v.name !== exposure))?.name ?? "");
-  const [strata, setStrata] = useState("");
-  const [exposed, setExposed] = useState<string[]>([]);
-  const [cases, setCases] = useState<string[]>([]);
+  const [mode, setMode] = useState<"association" | "diagnostic">(preset?.mode === "diagnostic" ? "diagnostic" : "association");
+  const [exposure, setExposure] = useState(() => presetName(preset?.exposure, vars) ?? (find(vars, /expos|smok|vacc|trt|treat|sex|gender/i) ?? vars[0])?.name ?? "");
+  const [outcome, setOutcome] = useState(() => presetName(preset?.outcome, vars) ?? (find(vars.filter((v) => v.name !== exposure), /result|outcome|case|disease|status|death|died|infect/i) ?? vars.find((v) => v.name !== exposure))?.name ?? "");
+  const [strata, setStrata] = useState(() => presetName(preset?.strata, vars) ?? "");
+  const [exposed, setExposed] = useState<string[]>(() => presetLevels(preset?.exposed));
+  const [cases, setCases] = useState<string[]>(() => presetLevels(preset?.cases));
   const svg = useRef<SVGSVGElement>(null);
   const spec = { mode, exposure, exposed, outcome, cases, strata: mode === "association" && strata && strata !== exposure && strata !== outcome ? strata : null, missing_tokens: missingTokens(p) };
   const { res, busy, error } = useTask<Epi>(file, "epi", spec, JSON.stringify(spec), !!exposure && !!outcome && exposure !== outcome);
