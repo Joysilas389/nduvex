@@ -16,12 +16,11 @@ import { EpiTool } from "./EpiTool";
 import { AnalysisPlanner, type Plan } from "./AnalysisPlanner";
 import { ProceduresTool } from "./ProceduresTool";
 import { ChartBuilder } from "./builder/ChartBuilder";
-import { PROCEDURES } from "./procedures";
 
 type Tool = "procedures" | "builder" | "compare" | "paired" | "regress" | "survival" | "epi" | "charts" | "sample";
 
 const TOOLS: { key: Tool; label: string; note: string; icon: string }[] = [
-  { key: "procedures", label: "All procedures", note: `${PROCEDURES.length} SPSS and Stata methods`, icon: "bi-grid-3x3-gap" },
+  { key: "procedures", label: "Statistical tests", note: "Tests, models, survival and more", icon: "bi-grid-3x3-gap" },
   { key: "compare", label: "Compare groups", note: "Table 1 with tests and effect sizes", icon: "bi-layout-split" },
   { key: "paired", label: "Paired", note: "Before and after, two raters", icon: "bi-arrow-left-right" },
   { key: "regress", label: "Regression", note: "Linear and logistic, robust errors", icon: "bi-graph-up" },

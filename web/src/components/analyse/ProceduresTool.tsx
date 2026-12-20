@@ -54,11 +54,11 @@ export function ProceduresTool({ p, file }: { p: DatasetProfile; file: File | nu
         <div className="card-body">
           <div className="d-flex flex-wrap gap-2 align-items-center mb-2">
             <h2 className="h5 mb-0 me-auto">Statistics procedures</h2>
-            <span className="small text-body-secondary">{PROCEDURES.length} procedures · SPSS and Stata equivalents shown</span>
+            <span className="small text-body-secondary">{PROCEDURES.length} tests and models</span>
           </div>
           <div className="row g-3">
             <div className="col-md-5">
-              <input type="search" className="form-control form-control-sm mb-2" placeholder="Search: t-test, kappa, Cox, ologit, CROSSTABS…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search procedures" />
+              <input type="search" className="form-control form-control-sm mb-2" placeholder="Search: t-test, chi-square, kappa, Cox…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search procedures" />
               <div className="proc-menu border rounded">
                 {GROUPS.map((g) => {
                   const items = shown.filter((x) => x.group === g);
@@ -82,7 +82,7 @@ export function ProceduresTool({ p, file }: { p: DatasetProfile; file: File | nu
               <AnimatePresence mode="wait">
                 <motion.div key={proc.id} initial={{ opacity: 0, x: 8 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>
                   <h3 className="h6 fw-semibold mb-1">{proc.name}</h3>
-                  <p className="small text-body-secondary mb-3">{proc.note}. <span className="text-nowrap">Stata: <code>{proc.stata}</code></span> · <span className="text-nowrap">SPSS: <code>{proc.spss}</code></span></p>
+                  <p className="small text-body-secondary mb-3">{proc.note}.</p>
                   {proc.fields.map((f) => <FieldInput key={f.key} f={f} p={p} vals={vals} setVals={setVals} options={optionsFor(f, vars.map((v) => v.name), labels, p)} />)}
                   <div className="d-flex flex-wrap gap-2 align-items-center mt-3">
                     <button className="btn btn-primary" onClick={run} disabled={busy || !!missing.length}>
