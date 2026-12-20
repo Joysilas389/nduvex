@@ -41,6 +41,10 @@ Also tested: undeterminable day/month order is reported as `Undetermined`, zero-
 
 This review also exposed mistakes, which were fixed and are now regression tests: first names were taken for identifiers, coded levels `0 / 0.5 / 1` were read as a proportion, large-cardinality columns lost their identifier reading, and co-missing columns were reported as dozens of pairs instead of one block.
 
-## 3. Performance
+## 3. Analytics studio against reference software
+
+`tests/analytics.rs` and the unit tests in `src/analyse` compare every test with SciPy on the same numbers: Welch's t (statistic, degrees of freedom and p), Mann–Whitney U, Kruskal–Wallis (age by site in `clinical.csv`: H = 16.2554, p = 0.000295), chi-square (sex by site: χ² = 9.3465, df = 8), Fisher's exact test and D'Agostino's skewness test. Sample sizes match the textbook formulas (385 for a prevalence of 50% ± 5%; 388 per group for 50% vs 40% at 80% power).
+
+## 4. Performance
 
 See the benchmark table in [ARCHITECTURE.md](ARCHITECTURE.md#6-computational-and-performance-strategy). Reproduce with `benchmarks/run.sh`.
