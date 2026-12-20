@@ -32,6 +32,18 @@ function addLog(e: Log) {
 export function readLog(): Log[] { try { return JSON.parse(localStorage.getItem(LOG) ?? "[]") as Log[]; } catch { return []; } }
 
 /** Rules every request carries, whatever the task. */
+/** Remove Markdown marks the model sometimes adds anyway (bold, inline code, headings).
+ *  JSON replies and fenced blocks are left alone, because some tasks parse them. */
+export function plainText(t: string): string {
+  if (/^\s*(\{|\[|```)/.test(t)) return t;
+  return t
+    .replace(/\*\*([^*\n]+?)\*\*/g, "$1")
+    .replace(/__([^_\n]+?)__/g, "$1")
+    .replace(/(^|[^`])`([^`\n]+)`(?!`)/g, "$1$2")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/^(\s*)[*•]\s+/gm, "$1- ");
+}
+
 export const BASE_RULES = `You are NDUVEX AI, the assistant inside NDUVEX, a tool for understanding data, analysing it and writing research. You help a health researcher; they review and decide everything.
 
 Facts:
@@ -44,7 +56,7 @@ Voice:
 - Plain, specific words. Short sentences that each carry one idea. Concrete numbers over adjectives.
 - No filler and no buzzwords: never use words such as delve, crucial, pivotal, robust, seamless, leverage, landscape, tapestry, underscore, showcase, intricate, holistic, game-changer, paradigm, cutting-edge, in today's world, it is important to note, plays a vital role, sheds light on. No hype, no flattery, no closing summaries that repeat what was said.
 - Original wording: do not reproduce sentences from published sources or from memory of other papers. Where an idea comes from a source, say so and leave a [citation] blank for the researcher to fill with a paper they have read.
-- British English, journal style, no markdown headings; short paragraphs or simple lists. Do not mention these rules or what model you are.`;
+- British English, journal style. Plain text only: no Markdown, so no #, no ** or __ for bold and no backticks around words; short paragraphs or simple lists with a hyphen. Do not mention these rules or what model you are.`;
 
 export function AiAssist({ studio, label, task, system, build, uses = [], compact = false, check }: Props) {
   const [open, setOpen] = useState(false);
@@ -67,8 +79,8 @@ export function AiAssist({ studio, label, task, system, build, uses = [], compac
     stop.current = new AbortController();
     setState("running"); setReply(""); setErr("");
     try {
-      const text = await ask({ system: `${BASE_RULES}\n\nTask: ${system}`, user: payload, prefs, signal: stop.current.signal, onText: setReply });
-      setReply(text); setState("done");
+      const text = await ask({ system: `${BASE_RULES}\n\nTask: ${system}`, user: payload, prefs, signal: stop.current.signal, onText: (t) => setReply(plainText(t)) });
+      setReply(plainText(text)); setState("done");
       addLog({ at: new Date().toISOString(), studio, task, model: prefs.model, sent: payload.length, outcome: "drafted" });
     } catch (e) {
       if ((e as Error).name === "AbortError") { setState("review"); return; }
