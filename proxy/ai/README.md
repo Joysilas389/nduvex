@@ -16,7 +16,7 @@ npx wrangler secret put DEEPSEEK_API_KEY # paste the key when asked; it is encry
 npx wrangler deploy                      # prints the address, e.g. https://nduvex-ai.<name>.workers.dev
 ```
 
-Then, in GitHub: **Settings › Secrets and variables › Actions › Variables › New repository
+The app uses https://nduvex-ai.joysilas389.workers.dev by default (set in `.github/workflows/pages.yml`). To use another address, in GitHub: **Settings › Secrets and variables › Actions › Variables › New repository
 variable**, name `AI_PROXY_URL`, value the address printed by `wrangler deploy`. Run the
 "Deploy web app to GitHub Pages" workflow again (or merge any change) and the app uses
 the proxy. The address is not secret; the key is.
