@@ -1,7 +1,7 @@
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { LIMITS, TEMPLATES, type Section, type Template } from "./manuscriptTemplates";
+import { FAMILIES, LIMITS, TEMPLATES, type Section, type Template } from "./manuscriptTemplates";
 import { docx, type Block } from "./docx";
 import { AiAssist } from "../../ai/AiAssist";
 import { STYLES, keysIn, loadLibrary, resolveCitations, type Style } from "./library";
@@ -29,7 +29,7 @@ function clean(v: unknown): Draft {
 export function appendToManuscript(text: string, section?: string) {
   const d = load();
   const t = TEMPLATES.find((x) => x.key === d.tpl) ?? TEMPLATES[0];
-  const sec = t.sections.find((s) => s.key === section) ?? t.sections.find((s) => s.group === "Results" && s.key !== "flow") ?? t.sections.find((s) => s.group === "Results") ?? t.sections[0];
+  const sec = t.sections.find((s) => s.key === section) ?? t.sections.find((s) => s.group === "Results" && s.key !== "flow") ?? t.sections.find((s) => s.group === "Results") ?? t.sections.find((s) => s.key === "introduction") ?? t.sections[0];
   const prev = (d.text[sec.key] ?? "").trimEnd();
   const next: Draft = { ...d, at: sec.key, text: { ...d.text, [sec.key]: (prev ? `${prev}\n` : "") + text.trim() } };
   try { localStorage.setItem(STORE, JSON.stringify(next)); } catch { /* storage full or blocked */ }
@@ -43,7 +43,7 @@ const CITE = /^\[(\d+([,–-]\s*\d+)*|@[a-z0-9]+(\s*[;,]\s*@[a-z0-9]+)*)\]$/;
 const words = (s: string) => (s.match(/\S+/g) ?? []).length;
 const blanks = (s: string) => (s.match(/\[[^\]\n]*\]/g) ?? []).filter((b) => !CITE.test(b)).length;
 const longOnes = (s: string) => s.split(/(?<=[.!?])\s+/).filter((x) => words(x) > 35).length;
-const MAIN = new Set(["introduction", "design", "participants", "tests", "variables", "analysis", "flow", "accuracy", "main", "discussion", "conclusion"]);
+const NOT_MAIN = new Set(["title", "abstract", "declarations", "references"]);
 
 /** Headings and paragraphs for every export. */
 function toBlocks(t: Template, raw: Record<string, string>, style: Style): Block[] {
@@ -109,7 +109,7 @@ export function ManuscriptWriter() {
   const note = (m: string) => { setFlash(m); setTimeout(() => setFlash(""), 1800); };
 
   const stats = useMemo(() => {
-    const main = t.sections.filter((s) => MAIN.has(s.key)).reduce((a, s) => a + words(d.text[s.key] ?? ""), 0);
+    const main = t.sections.filter((s) => !NOT_MAIN.has(s.key)).reduce((a, s) => a + words(d.text[s.key] ?? ""), 0);
     const left = t.sections.reduce((a, s) => a + blanks(d.text[s.key] ?? ""), 0);
     const done = t.items.filter((i) => d.ticks[`${t.key}:${i.id}`]).length;
     const refs = (d.text.references ?? "").split("\n").filter((x) => x.trim()).length;
@@ -185,9 +185,13 @@ export function ManuscriptWriter() {
         <div className="card-body">
           <div className="row g-3 align-items-end">
             <div className="col-md-5">
-              <label className="form-label small fw-semibold mb-1" htmlFor="ms-tpl">Study type</label>
+              <label className="form-label small fw-semibold mb-1" htmlFor="ms-tpl">Paper type</label>
               <select id="ms-tpl" className="form-select" value={d.tpl} onChange={(e) => setD((x) => ({ ...x, tpl: e.target.value }))}>
-                {TEMPLATES.map((x) => <option key={x.key} value={x.key}>{x.name} ({x.guideline})</option>)}
+                {FAMILIES.map((f) => (
+                  <optgroup key={f} label={f}>
+                    {TEMPLATES.filter((x) => x.family === f).map((x) => <option key={x.key} value={x.key}>{x.name} ({x.guideline})</option>)}
+                  </optgroup>
+                ))}
               </select>
             </div>
             <div className="col-6 col-md-3">
