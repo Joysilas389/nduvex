@@ -781,6 +781,47 @@ td.missing { color: var(--bs-secondary-color) !important; font-style: italic; ba
   .nd-accent-text { background: none; color: var(--bs-primary); animation: none; }
 }
 
+/* Syntax-highlighted Code Studio IDE (GitHub Light / VS Code Dark+) */
+.nd-code-cell { border-left: 4px solid var(--cell-color, var(--bs-primary)) !important; overflow: hidden; }
+.nd-code-cell.active { box-shadow: 0 0 0 2px color-mix(in srgb, var(--cell-color, var(--bs-primary)) 35%, transparent), 0 8px 24px -14px rgba(0,0,0,.22); }
+.nd-cell-idx { font-family: var(--bs-font-monospace); font-size: 0.78rem; color: var(--bs-secondary-color); min-width: 26px; }
+.nd-lang-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex: none; }
+.nd-col-chip { font-size: 0.74rem; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nd-col-chip:hover { border-color: var(--bs-primary) !important; color: var(--bs-primary); }
+
+.nd-editor { display: flex; background: #f8fafc; border-top: 1px solid var(--bs-border-color-translucent); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; font-size: 13.5px; line-height: 1.55; }
+[data-bs-theme="dark"] .nd-editor { background: #0f172a; }
+.nd-gutter { padding: 12px 10px 12px 12px; text-align: right; color: #94a3b8; background: rgba(148, 163, 184, .08); border-right: 1px solid var(--bs-border-color-translucent); user-select: none; min-width: 40px; font-variant-numeric: tabular-nums; }
+.nd-editor-area { position: relative; flex: 1 1 auto; min-width: 0; }
+.nd-editor-hl, .nd-editor-ta {
+  margin: 0; padding: 12px 14px; border: 0; outline: 0; width: 100%; min-height: 100%;
+  font: inherit; line-height: inherit; tab-size: 4; white-space: pre; overflow-x: auto; overflow-y: hidden;
+  box-sizing: border-box; letter-spacing: normal; word-spacing: normal;
+}
+.nd-editor-hl { pointer-events: none; color: #1e293b; }
+[data-bs-theme="dark"] .nd-editor-hl { color: #e2e8f0; }
+.nd-editor-ta {
+  position: absolute; inset: 0; background: transparent; color: transparent; caret-color: #0f172a;
+  resize: none; overflow: auto;
+}
+[data-bs-theme="dark"] .nd-editor-ta { caret-color: #38bdf8; }
+.nd-editor-ta::placeholder { color: #94a3b8; }
+
+/* Light mode syntax tokens */
+.nd-tok-kw { color: #b91c1c; font-weight: 600; }
+.nd-tok-fn { color: #1d4ed8; font-weight: 500; }
+.nd-tok-str { color: #047857; }
+.nd-tok-num { color: #9a3412; }
+.nd-tok-com { color: #64748b; font-style: italic; }
+
+/* Dark mode syntax tokens (VS Code / Tokyo Night inspired) */
+[data-bs-theme="dark"] .nd-tok-kw { color: #c084fc; font-weight: 600; }
+[data-bs-theme="dark"] .nd-tok-fn { color: #60a5fa; font-weight: 500; }
+[data-bs-theme="dark"] .nd-tok-str { color: #34d399; }
+[data-bs-theme="dark"] .nd-tok-num { color: #fbbf24; }
+[data-bs-theme="dark"] .nd-tok-com { color: #64748b; font-style: italic; }
+
+
 
 
 
