@@ -247,7 +247,8 @@ impl Forest {
     /// Anomaly score and, if `credit` is given, per-feature isolation credit.
     fn score(&self, row: &[f64], mut credit: Option<&mut [f64]>) -> f64 {
         let mut total = 0.0;
-        let mut path: Vec<u32> = Vec::with_capacity(16);
+        let track = credit.is_some();
+        let mut path: Vec<u32> = Vec::with_capacity(if track { 16 } else { 0 });
         for t in &self.trees {
             let mut node = 0usize;
             let mut depth = 0.0;
@@ -258,7 +259,9 @@ impl Forest {
                     depth += c_factor(nd.size as usize);
                     break;
                 }
-                path.push(nd.feat);
+                if track {
+                    path.push(nd.feat);
+                }
                 depth += 1.0;
                 node = if row[nd.feat as usize] < nd.split {
                     nd.left
@@ -339,22 +342,21 @@ pub(crate) struct Scorer {
     hist: Vec<u64>,
     scored: u64,
     above: u64,
-    row: Vec<f64>,
 }
 
 impl Scorer {
-    pub fn new(f: &Forest, _rows: u64) -> Self {
+    pub fn new(_f: &Forest, _rows: u64) -> Self {
         Self {
             heap: BinaryHeap::new(),
             hist: vec![0; BINS],
             scored: 0,
             above: 0,
-            row: vec![0.0; f.features.len()],
         }
     }
 
     pub fn push(&mut self, f: &Forest, b: &Batch) {
-        for i in 0..b.n {
+        let nf = f.features.len();
+        let encode = |i: usize, row: &mut Vec<f64>| {
             for (j, fe) in f.features.iter().enumerate() {
                 let num = b
                     .num
@@ -368,9 +370,25 @@ impl Scorer {
                     .and_then(|v| v.get(i))
                     .copied()
                     .unwrap_or(0);
-                self.row[j] = fe.encode(num, h);
+                row[j] = fe.encode(num, h);
             }
-            let s = f.score(&self.row, None);
+            f.score(row, None)
+        };
+        // Scoring is the costly part, so it runs in parallel where threads exist.
+        #[cfg(feature = "parallel")]
+        let scores: Vec<f64> = {
+            use rayon::prelude::*;
+            (0..b.n)
+                .into_par_iter()
+                .map_init(|| vec![0.0; nf], |row, i| encode(i, row))
+                .collect()
+        };
+        #[cfg(not(feature = "parallel"))]
+        let scores: Vec<f64> = {
+            let mut row = vec![0.0; nf];
+            (0..b.n).map(|i| encode(i, &mut row)).collect()
+        };
+        for (i, s) in scores.into_iter().enumerate() {
             self.scored += 1;
             self.hist[((s * BINS as f64) as usize).min(BINS - 1)] += 1;
             if s > f.threshold {

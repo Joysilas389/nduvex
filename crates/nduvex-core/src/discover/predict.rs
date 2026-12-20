@@ -204,17 +204,58 @@ struct Node {
     value: Vec<f32>,
 }
 
+/// A grown tree, packed for prediction: 12-byte nodes and the leaf values
+/// in one array, so walking a tree touches little memory.
 struct Tree {
-    nodes: Vec<Node>,
+    nodes: Vec<Packed>,
+    values: Vec<f32>,
+}
+
+#[derive(Clone, Copy)]
+struct Packed {
+    /// 0 marks a leaf.
+    left: u32,
+    /// Right child, or for a leaf the start of its values.
+    right: u32,
+    feat: u16,
+    thr: u8,
 }
 
 impl Tree {
-    fn leaf(&self, x: &[u8]) -> &[f32] {
+    fn pack(nodes: Vec<Node>) -> Self {
+        let mut values = Vec::new();
+        let nodes = nodes
+            .into_iter()
+            .map(|n| {
+                if n.left == 0 {
+                    let at = values.len() as u32;
+                    values.extend_from_slice(&n.value);
+                    Packed {
+                        left: 0,
+                        right: at,
+                        feat: 0,
+                        thr: 0,
+                    }
+                } else {
+                    Packed {
+                        left: n.left,
+                        right: n.right,
+                        feat: n.feat as u16,
+                        thr: n.thr,
+                    }
+                }
+            })
+            .collect();
+        Self { nodes, values }
+    }
+
+    fn leaf(&self, x: &[u8], width: usize) -> &[f32] {
         let mut i = 0;
         loop {
-            let n = &self.nodes[i];
+            let n = self.nodes[i];
             if n.left == 0 {
-                return &n.value;
+                let at = n.right as usize;
+                return &self.values[at..at + width];
             }
             i = if x[n.feat as usize] <= n.thr {
                 n.left
@@ -233,15 +274,22 @@ struct Forest {
 
 impl Forest {
     fn predict(&self, x: &[u8]) -> Vec<f64> {
-        let k = self.classes.max(1);
-        let mut out = vec![0.0; k];
+        let mut out = Vec::new();
+        self.predict_into(x, &mut out);
+        out
+    }
+
+    /// The forest's prediction, written into `out` without allocating.
+    fn predict_into(&self, x: &[u8], out: &mut Vec<f64>) {
+        out.clear();
+        out.resize(self.classes.max(1), 0.0);
+        let width = out.len();
         for t in &self.trees {
-            for (o, v) in out.iter_mut().zip(t.leaf(x)) {
+            for (o, v) in out.iter_mut().zip(t.leaf(x, width)) {
                 *o += *v as f64;
             }
         }
         out.iter_mut().for_each(|o| *o /= self.trees.len() as f64);
-        out
     }
 }
 
@@ -271,7 +319,7 @@ fn fit_forest(
                 .collect();
             let mut nodes = Vec::new();
             grow(x, p, nb, y, boot, 0, mtry, rng, &mut nodes, &mut importance);
-            Tree { nodes }
+            Tree::pack(nodes)
         })
         .collect();
     Forest {
@@ -784,43 +832,107 @@ impl Fitted {
         format!("{x:.d$}")
     }
 
+    /// Predict row `i`: a sample row by the forest that did not see it (its
+    /// out-of-fold prediction); any other row by the mean of both forests.
+    fn predict_row(
+        &self,
+        b: &Batch,
+        i: usize,
+        xr: &mut [u8],
+        out: &mut Vec<f64>,
+        other: &mut Vec<f64>,
+    ) {
+        for (j, f) in self.feats.iter().enumerate() {
+            xr[j] = match f.enc {
+                Enc::Num(_) => f.bin_num(b.num[f.col][i]),
+                Enc::Code(_) => f.bin_hash(b.hash[f.col][i]),
+            };
+        }
+        match self.oof.get(&(b.row0 + i as u64)) {
+            Some(&(_, fi)) => self.forests[fi].predict_into(xr, out),
+            None => {
+                self.forests[0].predict_into(xr, out);
+                let mut c = std::mem::take(other);
+                self.forests[1].predict_into(xr, &mut c);
+                out.iter_mut()
+                    .zip(&c)
+                    .for_each(|(a, y)| *a = (*a + y) / 2.0);
+                *other = c;
+            }
+        }
+    }
+
+    /// Error of row `i`, or None when its value is missing.
+    fn row_error(
+        &self,
+        b: &Batch,
+        i: usize,
+        xr: &mut [u8],
+        pr: &mut Vec<f64>,
+        other: &mut Vec<f64>,
+    ) -> Option<f64> {
+        let e = match self.model.kind {
+            TargetKind::Number => {
+                let v = b.num[self.model.col][i];
+                if !v.is_finite() {
+                    return None;
+                }
+                self.predict_row(b, i, xr, pr, other);
+                let z = if self.log {
+                    if v > 0.0 {
+                        v.ln()
+                    } else {
+                        f64::INFINITY
+                    }
+                } else {
+                    v
+                };
+                (z - pr[0]).abs()
+            }
+            TargetKind::Label => {
+                let h = b.hash[self.model.col][i];
+                if h == 0 {
+                    return None;
+                }
+                self.predict_row(b, i, xr, pr, other);
+                let k = self.class_of.get(&h).map(|k| *k as usize);
+                1.0 - k.map(|k| pr[k]).unwrap_or(0.0)
+            }
+        };
+        // A calibration row is judged by its own out-of-fold error.
+        Some(self.oof.get(&(b.row0 + i as u64)).map(|o| o.0).unwrap_or(e))
+    }
+
     pub(crate) fn apply(&mut self, b: &Batch, label_text: &HashMap<u64, String>) {
         let p = self.feats.len();
-        let mut xr = vec![0u8; p];
-        for i in 0..b.n {
+        // 1. Errors, row by row: the costly part, so in parallel where threads exist.
+        #[cfg(feature = "parallel")]
+        let errs: Vec<Option<f64>> = {
+            use rayon::prelude::*;
+            (0..b.n)
+                .into_par_iter()
+                .map_init(
+                    || (vec![0u8; p], Vec::new(), Vec::new()),
+                    |(xr, pr, o), i| self.row_error(b, i, xr, pr, o),
+                )
+                .collect()
+        };
+        #[cfg(not(feature = "parallel"))]
+        let errs: Vec<Option<f64>> = {
+            let (mut xr, mut pr, mut o) = (vec![0u8; p], Vec::new(), Vec::new());
+            (0..b.n)
+                .map(|i| self.row_error(b, i, &mut xr, &mut pr, &mut o))
+                .collect()
+        };
+        // 2. Counts, suggestions and examples, in row order.
+        let (mut xr, mut pr, mut o) = (vec![0u8; p], Vec::new(), Vec::new());
+        for (i, e) in errs.into_iter().enumerate() {
             let row = b.row0 + i as u64;
-            for (j, f) in self.feats.iter().enumerate() {
-                xr[j] = match f.enc {
-                    Enc::Num(_) => f.bin_num(b.num[f.col][i]),
-                    Enc::Code(_) => f.bin_hash(b.hash[f.col][i]),
-                };
-            }
-            let (present, yv, yh) = match self.model.kind {
-                TargetKind::Number => {
-                    let v = b.num[self.model.col][i];
-                    (v.is_finite(), v, 0)
-                }
-                TargetKind::Label => {
-                    let h = b.hash[self.model.col][i];
-                    (h != 0, 0.0, h)
-                }
-            };
-            let oof = self.oof.get(&row).copied();
-            let predict = |s: &Self| -> Vec<f64> {
-                match oof {
-                    Some((_, fi)) => s.forests[fi].predict(&xr),
-                    None => {
-                        let a = s.forests[0].predict(&xr);
-                        let c = s.forests[1].predict(&xr);
-                        a.iter().zip(&c).map(|(x, y)| (x + y) / 2.0).collect()
-                    }
-                }
-            };
-            if !present {
+            let Some(e) = e else {
                 self.model.missing_cells += 1;
                 if self.sugg_left > 0 {
                     self.sugg_left -= 1;
-                    let pr = predict(self);
+                    self.predict_row(b, i, &mut xr, &mut pr, &mut o);
                     let sug = match self.model.kind {
                         TargetKind::Number => {
                             let (c, lo, hi) = (
@@ -858,29 +970,23 @@ impl Fitted {
                     self.model.suggestions.push(sug);
                 }
                 continue;
-            }
+            };
             self.model.scored_rows += 1;
-            let pr = predict(self);
-            let (e, value, predicted) = match self.model.kind {
-                TargetKind::Number => {
-                    let z = if self.log {
-                        if yv > 0.0 {
-                            yv.ln()
-                        } else {
-                            f64::INFINITY
-                        }
-                    } else {
-                        yv
-                    };
-                    (
-                        (z - pr[0]).abs(),
-                        self.fmt_num(yv),
-                        self.fmt_num(self.back(pr[0])),
-                    )
-                }
+            if e <= self.model.threshold {
+                continue;
+            }
+            self.model.beyond += 1;
+            if self.model.rows.len() < ROW_CAP {
+                self.model.rows.push(row);
+            }
+            // Text for the report is made only for flagged values.
+            self.predict_row(b, i, &mut xr, &mut pr, &mut o);
+            let (value, predicted) = match self.model.kind {
+                TargetKind::Number => (
+                    self.fmt_num(b.num[self.model.col][i]),
+                    self.fmt_num(self.back(pr[0])),
+                ),
                 TargetKind::Label => {
-                    let k = self.class_of.get(&yh).map(|k| *k as usize);
-                    let pk = k.map(|k| pr[k]).unwrap_or(0.0);
                     let best = pr
                         .iter()
                         .enumerate()
@@ -888,8 +994,10 @@ impl Fitted {
                         .map(|(k, _)| k)
                         .unwrap_or(0);
                     (
-                        1.0 - pk,
-                        label_text.get(&yh).cloned().unwrap_or_default(),
+                        label_text
+                            .get(&b.hash[self.model.col][i])
+                            .cloned()
+                            .unwrap_or_default(),
                         label_text
                             .get(&self.classes[best])
                             .cloned()
@@ -897,25 +1005,17 @@ impl Fitted {
                     )
                 }
             };
-            // A calibration row is judged by its own out-of-fold error.
-            let e = oof.map(|o| o.0).unwrap_or(e);
-            if e > self.model.threshold {
-                self.model.beyond += 1;
-                if self.model.rows.len() < ROW_CAP {
-                    self.model.rows.push(row);
-                }
-                let d = Disagreement {
-                    row,
-                    value,
-                    predicted,
-                    error: e.is_finite().then_some(e),
-                };
-                if self.heap.len() < EXAMPLES {
-                    self.heap.push(Kept(e, d));
-                } else if self.heap.peek().map(|k| e > k.0).unwrap_or(false) {
-                    self.heap.pop();
-                    self.heap.push(Kept(e, d));
-                }
+            let d = Disagreement {
+                row,
+                value,
+                predicted,
+                error: e.is_finite().then_some(e),
+            };
+            if self.heap.len() < EXAMPLES {
+                self.heap.push(Kept(e, d));
+            } else if self.heap.peek().map(|k| e > k.0).unwrap_or(false) {
+                self.heap.pop();
+                self.heap.push(Kept(e, d));
             }
         }
     }
