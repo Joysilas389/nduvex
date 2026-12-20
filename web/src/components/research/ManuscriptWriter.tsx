@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { LIMITS, TEMPLATES, type Section, type Template } from "./manuscriptTemplates";
 import { docx, type Block } from "./docx";
 import { AiAssist } from "../../ai/AiAssist";
+import { STYLES, keysIn, loadLibrary, resolveCitations, type Style } from "./library";
 
 // The manuscript writer. Pick a study type; each section gives guidance, starter sentences
 // with [blanks] to fill, a word target and the reporting-guideline items it should cover.
@@ -11,8 +12,8 @@ import { AiAssist } from "../../ai/AiAssist";
 
 const STORE = "nduvex-manuscript-v1";
 
-type Draft = { tpl: string; limit: number; text: Record<string, string>; ticks: Record<string, boolean>; at: string };
-const BLANK: Draft = { tpl: TEMPLATES[0].key, limit: 3500, text: {}, ticks: {}, at: "title" };
+type Draft = { tpl: string; limit: number; text: Record<string, string>; ticks: Record<string, boolean>; at: string; style: Style };
+const BLANK: Draft = { tpl: TEMPLATES[0].key, limit: 3500, text: {}, ticks: {}, at: "title", style: "vancouver" };
 
 /** Keep only well-formed values from a stored or opened draft. */
 function clean(v: unknown): Draft {
@@ -22,13 +23,13 @@ function clean(v: unknown): Draft {
   if (o.text && typeof o.text === "object") for (const [k, x] of Object.entries(o.text)) if (typeof x === "string" && /^[a-z]+$/.test(k)) text[k] = x.slice(0, 200_000);
   const ticks: Record<string, boolean> = {};
   if (o.ticks && typeof o.ticks === "object") for (const [k, x] of Object.entries(o.ticks)) if (x === true && /^[a-z-]+:[0-9a-z]+$/.test(k)) ticks[k] = true;
-  return { tpl, text, ticks, limit: LIMITS.includes(o.limit as number) ? (o.limit as number) : BLANK.limit, at: typeof o.at === "string" ? o.at : "title" };
+  return { tpl, text, ticks, limit: LIMITS.includes(o.limit as number) ? (o.limit as number) : BLANK.limit, at: typeof o.at === "string" ? o.at : "title", style: STYLES.some((x) => x.key === o.style) ? (o.style as Style) : BLANK.style };
 }
-/** Add text to the first Results section of the saved draft (used from the Analyse studio). */
-export function appendToManuscript(text: string) {
+/** Add text to a section of the saved draft: the first Results section unless another is named. */
+export function appendToManuscript(text: string, section?: string) {
   const d = load();
   const t = TEMPLATES.find((x) => x.key === d.tpl) ?? TEMPLATES[0];
-  const sec = t.sections.find((s) => s.group === "Results" && s.key !== "flow") ?? t.sections.find((s) => s.group === "Results")!;
+  const sec = t.sections.find((s) => s.key === section) ?? t.sections.find((s) => s.group === "Results" && s.key !== "flow") ?? t.sections.find((s) => s.group === "Results") ?? t.sections[0];
   const prev = (d.text[sec.key] ?? "").trimEnd();
   const next: Draft = { ...d, at: sec.key, text: { ...d.text, [sec.key]: (prev ? `${prev}\n` : "") + text.trim() } };
   try { localStorage.setItem(STORE, JSON.stringify(next)); } catch { /* storage full or blocked */ }
@@ -38,14 +39,21 @@ function load(): Draft {
   try { const s = localStorage.getItem(STORE); return s ? clean(JSON.parse(s)) : BLANK; } catch { return BLANK; }
 }
 
-const CITE = /^\[\d+([,–-]\s*\d+)*\]$/;
+const CITE = /^\[(\d+([,–-]\s*\d+)*|@[a-z0-9]+(\s*[;,]\s*@[a-z0-9]+)*)\]$/;
 const words = (s: string) => (s.match(/\S+/g) ?? []).length;
 const blanks = (s: string) => (s.match(/\[[^\]\n]*\]/g) ?? []).filter((b) => !CITE.test(b)).length;
 const longOnes = (s: string) => s.split(/(?<=[.!?])\s+/).filter((x) => words(x) > 35).length;
 const MAIN = new Set(["introduction", "design", "participants", "tests", "variables", "analysis", "flow", "accuracy", "main", "discussion", "conclusion"]);
 
 /** Headings and paragraphs for every export. */
-function toBlocks(t: Template, text: Record<string, string>): Block[] {
+function toBlocks(t: Template, raw: Record<string, string>, style: Style): Block[] {
+  // Library citations ([@key]) become numbers or author–date, and their references lead the list.
+  const keys = t.sections.filter((s) => s.key !== "references").map((s) => s.key);
+  const r = resolveCitations(keys.map((k) => raw[k] ?? ""), loadLibrary(), style);
+  const text: Record<string, string> = { ...raw };
+  keys.forEach((k, i) => { text[k] = r.out[i]; });
+  if (r.refs.length) text.references = [...r.refs, ...(raw.references ?? "").split("\n")].join("\n");
+  const refKind = STYLES.find((x) => x.key === style)!.numbered ? "ref" : "refu";
   const out: Block[] = [{ kind: "title", text: (text.title ?? "").trim() || "[Title]" }];
   let group: string | undefined;
   for (const s of t.sections) {
@@ -54,7 +62,7 @@ function toBlocks(t: Template, text: Record<string, string>): Block[] {
     if (s.group && s.group !== group) out.push({ kind: "h1", text: s.group });
     group = s.group;
     out.push({ kind: s.group ? "h2" : "h1", text: s.title });
-    for (const p of body) out.push({ kind: s.key === "references" ? "ref" : "p", text: s.key === "references" ? p.replace(/^\d+[.)]\s*/, "") : p });
+    for (const p of body) out.push({ kind: s.key === "references" ? refKind : "p", text: s.key === "references" ? p.replace(/^\d+[.)]\s*/, "") : p });
   }
   return out;
 }
@@ -80,6 +88,9 @@ export function ManuscriptWriter() {
   const [flash, setFlash] = useState("");
   const [undo, setUndo] = useState<{ key: string; text: string } | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
+  const [library, setLibrary] = useState(loadLibrary);
+  const [citing, setCiting] = useState(false);
+  const [find, setFind] = useState("");
   const t = TEMPLATES.find((x) => x.key === d.tpl) ?? TEMPLATES[0];
   const sec: Section = t.sections.find((s) => s.key === d.at) ?? t.sections[0];
   const value = d.text[sec.key] ?? "";
@@ -103,8 +114,11 @@ export function ManuscriptWriter() {
     const done = t.items.filter((i) => d.ticks[`${t.key}:${i.id}`]).length;
     const refs = (d.text.references ?? "").split("\n").filter((x) => x.trim()).length;
     const cited = Math.max(0, ...t.sections.filter((s) => s.key !== "references").flatMap((s) => [...(d.text[s.key] ?? "").matchAll(/\[(\d+(?:[,–-]\s*\d+)*)\]/g)].flatMap((m) => m[1].split(/[,–-]/).map((n) => Number(n.trim())))));
-    return { main, left, done, refs, cited };
-  }, [d, t]);
+    const lib = new Set(library.map((p) => p.key));
+    const used = [...new Set(t.sections.flatMap((s) => keysIn(d.text[s.key] ?? "")))];
+    const unknown = used.filter((k) => !lib.has(k));
+    return { main, left, done, refs, cited, keyed: used.length - unknown.length, unknown };
+  }, [d, t, library]);
 
   // Put a starter sentence in, then select its first blank.
   const insert = (s: string) => {
@@ -124,6 +138,17 @@ export function ManuscriptWriter() {
       else el.setSelectionRange(start + s.length, start + s.length);
     });
   };
+  // Put a library citation at the cursor, joining it to a citation right before it: [@a] + b = [@a; @b].
+  const cite = (key: string) => {
+    const el = area.current;
+    const at = el ? el.selectionEnd : value.length;
+    const before = value.slice(0, at), after = value.slice(at);
+    const prev = /\[@[^\]]*\]$/.exec(before);
+    const next = prev ? `${before.slice(0, -1)}; @${key}]${after}` : `${before}${before && !/\s$/.test(before) ? " " : ""}[@${key}]${after}`;
+    setText(next);
+    setCiting(false);
+    requestAnimationFrame(() => { if (!el) return; const pos = next.length - after.length; el.focus(); el.setSelectionRange(pos, pos); });
+  };
   // Select the next [blank] after the cursor, wrapping round to the start.
   const nextBlank = () => {
     const el = area.current;
@@ -137,7 +162,7 @@ export function ManuscriptWriter() {
     el.setSelectionRange(hit[0], hit[1]);
   };
 
-  const blocks = () => toBlocks(t, d.text);
+  const blocks = () => toBlocks(t, d.text, d.style);
   const exportDocx = () => { download(docx(blocks()), `${fileName(d.text.title ?? "")}.docx`); note("Word file saved"); };
   const exportMd = () => { download(new Blob([toMarkdown(blocks())], { type: "text/markdown" }), `${fileName(d.text.title ?? "")}.md`); note("Markdown saved"); };
   const exportJson = () => { download(new Blob([JSON.stringify(d, null, 2)], { type: "application/json" }), "manuscript.nduvex.json"); note("Draft file saved"); };
@@ -181,8 +206,14 @@ export function ManuscriptWriter() {
           <div className="d-flex flex-wrap gap-2 mt-3 align-items-center">
             <span className="badge rounded-pill text-bg-light border"><i className="bi bi-ui-checks me-1" />{stats.done} of {t.items.length} {t.guideline} items</span>
             <span className={`badge rounded-pill border ${stats.left ? "text-bg-warning" : "text-bg-light"}`}><i className="bi bi-input-cursor-text me-1" />{stats.left} blanks to fill</span>
+            {stats.keyed > 0 && <span className="badge rounded-pill text-bg-light border"><i className="bi bi-journal-bookmark me-1" />{stats.keyed} library paper{stats.keyed > 1 ? "s" : ""} cited</span>}
+            {stats.unknown.length > 0 && <span className="badge rounded-pill text-bg-danger"><i className="bi bi-exclamation-triangle me-1" />Not in your library: {stats.unknown.map((k) => `@${k}`).join(", ")}</span>}
             {stats.cited > stats.refs && <span className="badge rounded-pill text-bg-danger"><i className="bi bi-exclamation-triangle me-1" />Text cites [{stats.cited}] but there are {stats.refs} references</span>}
-            <div className="ms-auto d-flex flex-wrap gap-2">
+            <div className="ms-auto d-flex flex-wrap gap-2 align-items-center">
+              <label className="visually-hidden" htmlFor="ms-style">Citation style</label>
+              <select id="ms-style" className="form-select form-select-sm w-auto" title="Citation style for papers cited from your library" value={d.style} onChange={(e) => setD((x) => ({ ...x, style: e.target.value as Style }))}>
+                {STYLES.map((x) => <option key={x.key} value={x.key}>{x.name}</option>)}
+              </select>
               <button type="button" className="btn btn-primary btn-sm" onClick={exportDocx}><i className="bi bi-file-earmark-word me-1" />Word</button>
               <button type="button" className="btn btn-outline-secondary btn-sm" onClick={() => window.print()}><i className="bi bi-printer me-1" />Print or PDF</button>
               <button type="button" className="btn btn-outline-secondary btn-sm" onClick={exportMd}><i className="bi bi-markdown me-1" />Markdown</button>
@@ -245,19 +276,43 @@ export function ManuscriptWriter() {
 
                   <label className="visually-hidden" htmlFor="ms-text">{sec.title} text</label>
                   <textarea id="ms-text" ref={area} className="form-control ms-text" rows={sec.key === "title" ? 3 : 14} value={value} onChange={(e) => setText(e.target.value)}
-                    placeholder={sec.key === "references" ? "One reference per line" : "Write here, or insert a starter sentence above. Press Next blank to jump to the next [blank]."} />
+                    placeholder={sec.key === "references" ? "One reference per line. Papers you cite from your library are added for you when you export." : "Write here, or insert a starter sentence above. Press Next blank to jump to the next [blank]."} />
                   <div className="d-flex flex-wrap gap-2 align-items-center mt-2 small">
                     {undo?.key === sec.key && <button type="button" className="btn btn-outline-warning btn-sm" onClick={() => { setText(undo.text); setUndo(null); note("AI change undone"); }}><i className="bi bi-arrow-counterclockwise me-1" />Undo AI change</button>}
                     <button type="button" className="btn btn-outline-primary btn-sm" onClick={nextBlank} disabled={!b}><i className="bi bi-arrow-right-square me-1" />Next blank</button>
+                    {sec.key !== "references" && sec.key !== "title" && <button type="button" className="btn btn-outline-primary btn-sm" aria-expanded={citing} onClick={() => { setLibrary(loadLibrary()); setCiting((x) => !x); }}><i className="bi bi-quote me-1" />Cite</button>}
                     <span className="ms-auto">
                       <span className={sec.target && w > sec.target * 1.3 ? "text-danger" : "text-body-secondary"}>{w} words</span>
                       {b > 0 && <span className="text-warning-emphasis"> · {b} blank{b > 1 ? "s" : ""}</span>}
                       {long > 0 && <span className="text-warning-emphasis"> · {long} long sentence{long > 1 ? "s" : ""} (over 35 words)</span>}
                     </span>
                   </div>
+                  <AnimatePresence>
+                    {citing && (
+                      <motion.div className="ms-cite card mt-2" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }}>
+                        <div className="card-body p-2">
+                          {library.length === 0 ? (
+                            <p className="small text-body-secondary mb-0">Your library is empty. Open the Library tab, search for papers you have read, and save them. Then cite them here.</p>
+                          ) : (
+                            <>
+                              <label className="visually-hidden" htmlFor="ms-find">Find a paper to cite</label>
+                              <input id="ms-find" className="form-control form-control-sm mb-2" placeholder="Find by author, title or year" value={find} onChange={(e) => setFind(e.target.value)} autoFocus />
+                              <div className="list-group list-group-flush ms-cite-list">
+                                {library.filter((p) => !find.trim() || `${p.key} ${p.title} ${p.authors.map((a) => a.family).join(" ")} ${p.year}`.toLowerCase().includes(find.trim().toLowerCase())).slice(0, 40).map((p) => (
+                                  <button key={p.id} type="button" className="list-group-item list-group-item-action small py-1" onClick={() => cite(p.key)}>
+                                    <span className="badge text-bg-light border me-2">@{p.key}</span>{p.authors[0]?.family ?? p.group ?? ""} {p.year} · {p.title}
+                                  </button>
+                                ))}
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                   {sec.key !== "references" && (
                     <AiAssist key={`${t.key}-${sec.key}`} studio="Research" label={value.trim() ? "Improve this section with AI" : "Draft this section with AI"} task={`${value.trim() ? "improve" : "draft"} ${sec.title}`}
-                      system={`Help write the "${sec.title}" section of a ${t.name.toLowerCase()} reported to ${t.guideline}. ${value.trim() ? "Revise the researcher's text for clarity, order and journal style. Keep every number, fact and citation exactly as given, keep their [blanks], and add a [blank] where a checklist item below is not yet covered." : "Draft the section from the researcher's notes and results. Where something is unknown, leave a [blank]."} Aim for about ${sec.target || 150} words. Return only the section text.`}
+                      system={`Help write the "${sec.title}" section of a ${t.name.toLowerCase()} reported to ${t.guideline}. ${value.trim() ? "Revise the researcher's text for clarity, order and journal style. Keep every number, fact and citation (including [@key] citations) exactly as given, keep their [blanks], and add a [blank] where a checklist item below is not yet covered." : "Draft the section from the researcher's notes and results. Where something is unknown, leave a [blank]."} Aim for about ${sec.target || 150} words. Return only the section text.`}
                       build={() => [`Section: ${sec.title}${sec.group ? ` (${sec.group})` : ""}`, `Guidance: ${sec.guide}`, secItems.length ? `Checklist items to cover:\n${secItems.map((i) => `- ${i.id}. ${i.text}`).join("\n")}` : "", `My text so far:\n${value.trim() || "[nothing yet: add your notes or results here before sending]"}`].filter(Boolean).join("\n\n")}
                       uses={[
                         { label: "Replace my text", icon: "bi-arrow-left-right", run: (r) => { setUndo({ key: sec.key, text: value }); setText(r.trim()); } },
@@ -309,6 +364,7 @@ function Paper({ blocks }: { blocks: Block[] }) {
         if (b.kind === "h1") return <h2 key={k}>{b.text}</h2>;
         if (b.kind === "h2") return <h3 key={k}>{b.text}</h3>;
         if (b.kind === "ref") return k === blocks.findIndex((x) => x.kind === "ref") ? <ol key={k}>{refs.map((r, j) => <li key={j}>{r.text}</li>)}</ol> : null;
+        if (b.kind === "refu") return <p key={k} className="ms-refu">{b.text}</p>;
         return <p key={k}>{b.text}</p>;
       })}
     </div>

@@ -2,10 +2,12 @@ import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
 import { ManuscriptWriter } from "./ManuscriptWriter";
 import { PosterMaker } from "./PosterMaker";
+import { Library } from "./Library";
 
-type Tool = "paper" | "poster";
+type Tool = "paper" | "library" | "poster";
 const TOOLS: { key: Tool; name: string; icon: string; title: string; lede: string }[] = [
   { key: "paper", name: "Manuscript", icon: "bi-file-earmark-text", title: "Manuscript", lede: "Pick your study type, then write each section from guided starter sentences, with the reporting checklist beside you. Export to Word or PDF. Nothing leaves this device." },
+  { key: "library", name: "Library", icon: "bi-journal-bookmark", title: "Paper library", lede: "Find papers in Europe PMC and OpenAlex, keep the ones you have read, cite them in Vancouver, AMA, APA or Harvard, and draft a synthesis that cites only your papers. Your library stays in this browser." },
   { key: "poster", name: "Poster", icon: "bi-easel", title: "Conference poster", lede: "Pick a layout and style, fill in your sections and figures, then print to a PDF at A0. Nothing leaves this device." },
 ];
 let last: Tool = "paper"; // remembered while the app is open
@@ -32,7 +34,7 @@ export function ResearchStudio() {
             <h1 className="h3 fw-bold mb-1">{cur.title}</h1>
             <p className="text-body-secondary mb-0">{cur.lede}</p>
           </div>
-          {tool === "paper" ? <ManuscriptWriter /> : <PosterMaker />}
+          {tool === "paper" ? <ManuscriptWriter /> : tool === "library" ? <Library /> : <PosterMaker />}
         </motion.div>
       </AnimatePresence>
     </div>

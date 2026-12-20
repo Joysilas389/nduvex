@@ -411,3 +411,11 @@ td.missing { color: var(--bs-secondary-color) !important; font-style: italic; ba
 .ai-payload { font-size: .78rem; line-height: 1.45; }
 .ai-reply { white-space: pre-wrap; font-size: .92rem; line-height: 1.6; background: var(--bs-tertiary-bg); border-radius: 8px; padding: 10px 12px; max-height: 50vh; overflow: auto; }
 .ai-setup { border: 1px solid var(--bs-border-color); border-radius: 10px; padding: 10px 12px; background: var(--bs-body-bg); }
+.ms-cite { overflow: hidden; }
+.ms-cite-list { max-height: 240px; overflow: auto; }
+@media print { .ms-print .ms-refu { padding-left: 1.27cm; text-indent: -1.27cm; } }
+.lib-hit { border: 1px solid var(--bs-border-color); border-radius: 10px; padding: 10px 12px; background: var(--bs-body-bg); transition: border-color .15s, transform .15s; }
+.lib-hit:hover { border-color: var(--bs-primary); transform: translateY(-1px); }
+.lib-list { max-height: 60vh; overflow: auto; }
+.lib-list .active-soft { background: rgba(var(--bs-primary-rgb), .08); }
+.lib-key { cursor: pointer; font-family: var(--bs-font-monospace); font-weight: 500; }
