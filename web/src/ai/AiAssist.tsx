@@ -18,6 +18,8 @@ type Props = {
   build: () => string;
   uses?: Use[];
   compact?: boolean;
+  /** Problems to flag in a finished draft, such as citations to papers that were not sent. */
+  check?: (text: string) => string[];
 };
 type Log = { at: string; studio: string; task: string; model: string; sent: number; outcome: string };
 const LOG = "nduvex-ai-log";
@@ -44,7 +46,7 @@ Voice:
 - Original wording: do not reproduce sentences from published sources or from memory of other papers. Where an idea comes from a source, say so and leave a [citation] blank for the researcher to fill with a paper they have read.
 - British English, journal style, no markdown headings; short paragraphs or simple lists. Do not mention these rules or what model you are.`;
 
-export function AiAssist({ studio, label, task, system, build, uses = [], compact = false }: Props) {
+export function AiAssist({ studio, label, task, system, build, uses = [], compact = false, check }: Props) {
   const [open, setOpen] = useState(false);
   const [prefs, setPrefs] = useState<Prefs>(loadPrefs);
   const [key, setKeyText] = useState(getKey);
@@ -158,6 +160,7 @@ export function AiAssist({ studio, label, task, system, build, uses = [], compac
                   <div className="small fw-semibold mb-1">{state === "running" ? <><span className="spinner-grow spinner-grow-sm text-primary me-2" aria-hidden="true" />Drafting…</> : "AI draft"}</div>
                   <div className="ai-reply" aria-live="polite">{reply || " "}</div>
                   <div className="small text-warning-emphasis mt-2"><i className="bi bi-exclamation-triangle me-1" />A draft, not a result. Check every number and claim against your own analysis before you use it.</div>
+                  {state === "done" && check && check(reply).map((w) => <div key={w} className="small text-danger mt-1" role="alert"><i className="bi bi-x-octagon me-1" />{w}</div>)}
                   <div className="d-flex flex-wrap gap-2 mt-2">
                     {state === "running" ? (
                       <button type="button" className="btn btn-outline-secondary btn-sm" onClick={() => stop.current?.abort()}><i className="bi bi-stop-circle me-1" />Stop</button>

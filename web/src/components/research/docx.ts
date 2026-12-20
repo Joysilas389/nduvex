@@ -1,7 +1,7 @@
 // A small Word (.docx) writer: a stored (uncompressed) zip holding the few XML parts Word
 // needs. No library and no network; the file is built in memory in this browser.
 
-export type Block = { kind: "title" | "h1" | "h2" | "p" | "ref"; text: string };
+export type Block = { kind: "title" | "h1" | "h2" | "p" | "ref" | "refu"; text: string };
 
 const enc = new TextEncoder();
 
@@ -59,8 +59,9 @@ function runs(text: string): string {
 }
 
 function para(b: Block, n: number): string {
-  const style = { title: "Title", h1: "Heading1", h2: "Heading2", p: "", ref: "" }[b.kind];
-  const pPr = style ? `<w:pPr><w:pStyle w:val="${style}"/></w:pPr>` : "";
+  const style = { title: "Title", h1: "Heading1", h2: "Heading2", p: "", ref: "", refu: "" }[b.kind];
+  // Author–date reference lists use a hanging indent instead of numbers.
+  const pPr = style ? `<w:pPr><w:pStyle w:val="${style}"/></w:pPr>` : b.kind === "refu" ? `<w:pPr><w:ind w:left="567" w:hanging="567"/></w:pPr>` : "";
   const text = b.kind === "ref" ? `${n}. ${b.text}` : b.text;
   return `<w:p>${pPr}${runs(text)}</w:p>`;
 }
