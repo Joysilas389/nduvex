@@ -3,11 +3,15 @@ import { useState } from "react";
 import type { DatasetProfile } from "../../types";
 import { CompareGroups } from "./CompareGroups";
 import { SampleSizeTool } from "./SampleSizeTool";
+import { RegressionTool } from "./RegressionTool";
+import { ChartStudio } from "./charts/ChartStudio";
 
-type Tool = "compare" | "sample";
+type Tool = "compare" | "regress" | "charts" | "sample";
 
 const TOOLS: { key: Tool; label: string; note: string; icon: string }[] = [
   { key: "compare", label: "Compare groups", note: "Table 1 with tests and effect sizes", icon: "bi-layout-split" },
+  { key: "regress", label: "Regression", note: "Linear and logistic, robust errors", icon: "bi-graph-up" },
+  { key: "charts", label: "Charts", note: "Suggested figures, journal export", icon: "bi-bar-chart-line" },
   { key: "sample", label: "Sample size", note: "For a protocol, with the formula", icon: "bi-people" },
 ];
 
@@ -30,7 +34,7 @@ export function AnalyseStudio({ p, file }: { p: DatasetProfile; file: File | nul
       <div className="col-lg-9 min-w-0">
         <AnimatePresence mode="wait">
           <motion.div key={tool} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.2 }}>
-            {tool === "compare" ? <CompareGroups p={p} file={file} /> : <SampleSizeTool />}
+            {tool === "compare" ? <CompareGroups p={p} file={file} /> : tool === "regress" ? <RegressionTool p={p} file={file} /> : tool === "charts" ? <ChartStudio p={p} file={file} /> : <SampleSizeTool />}
           </motion.div>
         </AnimatePresence>
       </div>

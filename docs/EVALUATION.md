@@ -45,6 +45,8 @@ This review also exposed mistakes, which were fixed and are now regression tests
 
 `tests/analytics.rs` and the unit tests in `src/analyse` compare every test with SciPy on the same numbers: Welch's t (statistic, degrees of freedom and p), Mann–Whitney U, Kruskal–Wallis (age by site in `clinical.csv`: H = 16.2554, p = 0.000295), chi-square (sex by site: χ² = 9.3465, df = 8), Fisher's exact test and D'Agostino's skewness test. Sample sizes match the textbook formulas (385 for a prevalence of 50% ± 5%; 388 per group for 50% vs 40% at 80% power).
 
+Regression matches statsmodels 0.15 on the same data: OLS coefficient 2.006529209621993 with standard error 0.025822785435408 (HC1: 0.020248914297861); logistic coefficient 0.527860191496384 with standard error 0.337711682521289, likelihood-ratio χ² 3.657501988 and McFadden pseudo R² 0.271726492. On `clinical.csv` the integration test checks dummy coding, complete-case counts and that an outcome left with one value after dropping incomplete rows is explained in plain words rather than fitted. Chart summaries keep every row accounted for: drawn plus left out equals the file's 1,173 rows.
+
 ## 4. Performance
 
 See the benchmark table in [ARCHITECTURE.md](ARCHITECTURE.md#6-computational-and-performance-strategy). Reproduce with `benchmarks/run.sh`.

@@ -112,3 +112,13 @@ export type SampleDesign =
   | { design: "two_means"; sd: number; difference: number; alpha: number; power: number; ratio: number };
 export type SampleSizeSpec = SampleDesign & { design_effect: number; non_response: number };
 export interface SampleSizeResult { base: number; groups: number[]; total: number; formula: string; steps: string[] }
+export interface RegTerm { name: string; column: string; level: string | null; estimate: number; se: number; statistic: number; p: number; low: number; high: number; odds_ratio: [number, number, number] | null }
+export interface Regression { model: "linear" | "logistic"; outcome: string; event: string | null; reference: [string, string][]; n: number; dropped: number; terms: RegTerm[]; robust: boolean; fit: [string, number][]; iterations: number; warnings: string[] }
+export interface Dist { n: number; mean: number; sd: number; ci_low: number; ci_high: number; min: number; q1: number; median: number; q3: number; max: number; whisker_low: number; whisker_high: number; outliers: number[]; outliers_total: number; hist: number[]; density: number[] }
+export interface ChartFit { group: number | null; n: number; slope: number; intercept: number; r: number; p: number }
+export type ChartData =
+  | { shape: "numbers"; value: string; category_axis: string | null; categories: string[]; edges: number[]; grid: number[]; panels: { category: string | null; group: number; dist: Dist }[] }
+  | { shape: "counts"; label: string; levels: string[]; counts: number[][] }
+  | { shape: "scatter"; x: string; y: string; points: [number, number, number][]; sampled: boolean; total: number; fits: ChartFit[] }
+  | { shape: "series"; date: string; value: string | null; period: string; periods: string[]; values: (number | null)[][]; n: number[][] };
+export interface ChartResult { groups: string[]; group_by: string | null; rows_used: number; rows_left_out: number; data: ChartData }

@@ -139,7 +139,7 @@ pub struct Comparison {
 }
 
 /// Text of one cell, trimmed; None when empty, null or a missing marker.
-fn cell<'a>(
+pub(crate) fn cell<'a>(
     arr: &'a ArrayRef,
     i: usize,
     owned: &'a mut String,

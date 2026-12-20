@@ -1,7 +1,7 @@
 /* NDUVEX on Bootstrap 5.3. Layout, type and components come from Bootstrap;
    this file only adds chart tokens (validated categorical, sequential and
    diverging ramps, with separate dark-mode steps) and chart primitives. */
-:root {
+:root, [data-bs-theme="light"] {
   --text-primary: var(--bs-body-color);
   --text-secondary: var(--bs-secondary-color);
   --text-tertiary: var(--bs-tertiary-color);
@@ -189,3 +189,10 @@ td.missing { color: var(--bs-secondary-color) !important; font-style: italic; ba
 .design-card:focus-visible { outline: 2px solid var(--bs-primary); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .design-card, .design-card:hover { transition: none; transform: none; } }
 .t1-detail-inner { position: sticky; left: 0; max-width: calc(100vw - 2.5rem); }
+
+/* Chart studio */
+.sugg-card { width: 15rem; cursor: pointer; transition: border-color .15s, box-shadow .15s, transform .15s; }
+.sugg-card:hover { transform: translateY(-2px); box-shadow: var(--bs-box-shadow-sm); }
+.sugg-card.active { box-shadow: 0 0 0 2px var(--bs-primary); }
+.chart-stage .card-body { min-height: 16rem; }
+.grid-fit { grid-template-columns: minmax(0, 1fr); }

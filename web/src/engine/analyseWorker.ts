@@ -9,6 +9,7 @@ declare const self: DedicatedWorkerGlobalScope;
 
 export type AnalyseIn =
   | { id: number; kind: "compare"; file: File; spec: unknown; wasmUrl: string }
+  | { id: number; kind: "task"; file: File; spec: unknown; wasmUrl: string }
   | { id: number; kind: "sample_size"; spec: unknown; wasmUrl: string };
 export type AnalyseOut = { id: number; ok: true; result: unknown; ms: number } | { id: number; ok: false; error: string };
 
@@ -22,10 +23,10 @@ self.onmessage = async (e: MessageEvent<AnalyseIn>) => {
     const ex = await engine;
     const [sp, sl] = putText(ex, JSON.stringify(m.spec));
     let result: unknown;
-    if (m.kind === "compare") {
+    if (m.kind === "compare" || m.kind === "task") {
       const [dp, dl] = put(ex, new Uint8Array(await m.file.arrayBuffer()));
       const [np, nl] = putText(ex, m.file.name);
-      result = take(ex, ex.nduvex_compare(dp, dl, np, nl, sp, sl));
+      result = take(ex, (m.kind === "compare" ? ex.nduvex_compare : ex.nduvex_task)(dp, dl, np, nl, sp, sl));
     } else {
       result = take(ex, ex.nduvex_sample_size(sp, sl));
     }

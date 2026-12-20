@@ -62,3 +62,56 @@ fn too_many_groups_is_refused() {
         .to_string()
         .contains("does not split the rows into groups"));
 }
+
+fn tokens(src: &Source) -> Vec<String> {
+    let p = profile(src, &ProfileOptions::default()).unwrap();
+    p.markers.learned.iter().map(|m| m.token.clone()).collect()
+}
+
+#[test]
+fn regression_and_charts_on_clinical() {
+    use nduvex_core::analyse::chart::ChartData;
+    use nduvex_core::analyse::{chart, regress, ChartSpec, RegressSpec};
+    let src = clinical();
+    let tok = tokens(&src);
+    let o = IngestOptions::default();
+
+    // Linear: labels become dummies against the most common level.
+    let spec: RegressSpec = serde_json::from_value(serde_json::json!({
+        "model": "linear", "outcome": "length_of_stay", "robust": true, "missing_tokens": tok,
+        "predictors": [{"name": "age", "kind": "number"}, {"name": "sex", "kind": "label"}]
+    }))
+    .unwrap();
+    let r = regress(&src, &o, &spec).unwrap();
+    assert!(r.n > 1100 && r.n <= 1173, "n = {}", r.n);
+    assert_eq!(r.reference, vec![("sex".to_string(), "Male".to_string())]);
+    assert_eq!(r.terms.len(), 1 + 1 + 4);
+    assert!(r.terms.iter().all(|t| t.low <= t.estimate && t.estimate <= t.high));
+
+    // A predictor recorded only for pregnant patients leaves one outcome value: say so plainly.
+    let spec: RegressSpec = serde_json::from_value(serde_json::json!({
+        "model": "logistic", "outcome": "pregnancy_status", "missing_tokens": tok,
+        "predictors": [{"name": "gestational_age_weeks", "kind": "number"}]
+    }))
+    .unwrap();
+    let e = regress(&src, &o, &spec).unwrap_err().to_string();
+    assert!(e.contains("only one"), "{e}");
+
+    // Charts: a number by group, and an epidemic curve that keeps every dated row.
+    let spec: ChartSpec = serde_json::from_value(serde_json::json!({
+        "x": {"name": "length_of_stay", "kind": "number"}, "group": "site", "missing_tokens": tok
+    }))
+    .unwrap();
+    let c = chart(&src, &o, &spec).unwrap();
+    assert_eq!(c.groups.len(), 3);
+    let ChartData::Numbers { panels, .. } = &c.data else { panic!("numbers") };
+    assert_eq!(panels.len(), 3);
+    let spec: ChartSpec = serde_json::from_value(serde_json::json!({
+        "x": {"name": "visit_date", "kind": "date"}, "missing_tokens": tok
+    }))
+    .unwrap();
+    let c = chart(&src, &o, &spec).unwrap();
+    let ChartData::Series { values, .. } = &c.data else { panic!("series") };
+    assert_eq!(values[0].iter().sum::<f64>() as u64, c.rows_used);
+    assert_eq!(c.rows_used + c.rows_left_out, 1173);
+}
