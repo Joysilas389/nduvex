@@ -1,16 +1,40 @@
+import { AnimatePresence, motion } from "motion/react";
+import { useState } from "react";
+import { ManuscriptWriter } from "./ManuscriptWriter";
 import { PosterMaker } from "./PosterMaker";
 
-/** The research studio: tools for turning results into something to present. */
+type Tool = "paper" | "poster";
+const TOOLS: { key: Tool; name: string; icon: string; title: string; lede: string }[] = [
+  { key: "paper", name: "Manuscript", icon: "bi-file-earmark-text", title: "Manuscript", lede: "Pick your study type, then write each section from guided starter sentences, with the reporting checklist beside you. Export to Word or PDF. Nothing leaves this device." },
+  { key: "poster", name: "Poster", icon: "bi-easel", title: "Conference poster", lede: "Pick a layout and style, fill in your sections and figures, then print to a PDF at A0. Nothing leaves this device." },
+];
+let last: Tool = "paper"; // remembered while the app is open
+
+/** The research studio: tools for turning results into a paper or a poster. */
 export function ResearchStudio() {
+  const [tool, setTool] = useState<Tool>(last);
+  const cur = TOOLS.find((x) => x.key === tool)!;
+  const pick = (k: Tool) => { last = k; setTool(k); };
   return (
     <div>
-      <div className="d-flex flex-wrap align-items-end justify-content-between gap-2 mb-3">
-        <div>
-          <h1 className="h3 fw-bold mb-1">Conference poster</h1>
-          <p className="text-body-secondary mb-0">Pick a style, fill in your sections and figures, then print to a PDF at A0. Nothing leaves this device.</p>
-        </div>
-      </div>
-      <PosterMaker />
+      <ul className="nav nav-pills mb-3" role="tablist" aria-label="Research tools">
+        {TOOLS.map((x) => (
+          <li className="nav-item" role="presentation" key={x.key}>
+            <button type="button" role="tab" aria-selected={tool === x.key} className={`nav-link${tool === x.key ? " active" : ""}`} onClick={() => pick(x.key)}>
+              <i className={`bi ${x.icon} me-1`} />{x.name}
+            </button>
+          </li>
+        ))}
+      </ul>
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div key={tool} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.25, ease: [0.2, 0.8, 0.2, 1] }}>
+          <div className="mb-3">
+            <h1 className="h3 fw-bold mb-1">{cur.title}</h1>
+            <p className="text-body-secondary mb-0">{cur.lede}</p>
+          </div>
+          {tool === "paper" ? <ManuscriptWriter /> : <PosterMaker />}
+        </motion.div>
+      </AnimatePresence>
     </div>
   );
 }
