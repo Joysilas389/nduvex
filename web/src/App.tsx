@@ -6,6 +6,9 @@ import { Landing } from "./components/Landing";
 import { LogoMark, Wordmark } from "./components/Logo";
 import { ProgressView, overall, type ProgressState } from "./components/ProgressView";
 import { ProfileView } from "./components/ProfileView";
+import { StudioSwitch, type Studio } from "./components/StudioSwitch";
+import { AnalyseStudio } from "./components/analyse/AnalyseStudio";
+import { ResearchStudio } from "./components/research/ResearchStudio";
 
 type View =
   | { kind: "landing" }
@@ -24,6 +27,7 @@ function useTheme(): [string, () => void] {
 
 export default function App() {
   const [view, setView] = useState<View>({ kind: "landing" });
+  const [studio, setStudio] = useState<Studio>("clean");
   const [theme, toggle] = useTheme();
   const cancel = useRef<(() => void) | null>(null);
 
@@ -52,7 +56,7 @@ export default function App() {
     <div className="d-flex flex-column min-vh-100">
       <nav className="navbar bg-body border-bottom shadow-sm sticky-top">
         <div className="container-xl flex-nowrap">
-          <button className="navbar-brand btn btn-link text-decoration-none text-body d-flex align-items-center gap-2 p-0 m-0" onClick={() => setView({ kind: "landing" })} aria-label="NDUVEX home">
+          <button className="navbar-brand btn btn-link text-decoration-none text-body d-flex align-items-center gap-2 p-0 m-0" onClick={() => { setStudio("clean"); setView({ kind: "landing" }); }} aria-label="NDUVEX home">
             <span className="brand-mark"><LogoMark size={30} color="#fff" /></span>
             <Wordmark className="fw-bold" />
             <span className="text-body-secondary small d-none d-md-inline">Natural Data Understanding</span>
@@ -69,12 +73,10 @@ export default function App() {
         </div>
       </nav>
       <main className="container-xl py-4 flex-grow-1">
+        <StudioSwitch value={studio} onChange={setStudio} />
         <AnimatePresence mode="wait">
-          <motion.div key={view.kind} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}>
-            {view.kind === "landing" && <Landing onFile={run} />}
-            {view.kind === "working" && <ProgressView p={view.p} />}
-            {view.kind === "done" && <ProfileView p={view.profile} ms={view.ms} file={view.file} onReset={() => setView({ kind: "landing" })} />}
-            {view.kind === "error" && (
+          <motion.div key={studio === "clean" ? view.kind : studio === "analyse" && view.kind === "working" ? "working" : studio} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}>
+            {studio === "research" ? <ResearchStudio /> : view.kind === "working" ? <ProgressView p={view.p} /> : view.kind === "error" ? (
               <div className="row justify-content-center"><div className="col-md-8 col-lg-6">
                 <div className="alert alert-danger">
                   <h2 className="h5 alert-heading text-break">NDUVEX could not read {view.file}</h2>
@@ -82,6 +84,12 @@ export default function App() {
                   <button className="btn btn-primary" onClick={() => setView({ kind: "landing" })}>Try another file</button>
                 </div>
               </div></div>
+            ) : studio === "analyse" ? (
+              <AnalyseStudio p={view.kind === "done" ? view.profile : null} file={view.kind === "done" ? view.file : null} onFile={run} />
+            ) : view.kind === "done" ? (
+              <ProfileView p={view.profile} ms={view.ms} file={view.file} onReset={() => setView({ kind: "landing" })} />
+            ) : (
+              <Landing onFile={run} />
             )}
           </motion.div>
         </AnimatePresence>

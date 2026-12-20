@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
 import type { DatasetProfile } from "../../types";
+import { NeedData } from "../NeedData";
 import { CompareGroups } from "./CompareGroups";
 import { SampleSizeTool } from "./SampleSizeTool";
 import { RegressionTool } from "./RegressionTool";
@@ -21,9 +22,13 @@ const TOOLS: { key: Tool; label: string; note: string; icon: string }[] = [
   { key: "sample", label: "Sample size", note: "For a protocol, with the formula", icon: "bi-people" },
 ];
 
+// The tool chosen last survives a remount, such as when a file opened from a tool finishes profiling.
+let lastTool: Tool | null = null;
+
 /** The analytics studio: tools on the left, the working surface on the right. */
-export function AnalyseStudio({ p, file }: { p: DatasetProfile; file: File | null }) {
-  const [tool, setTool] = useState<Tool>("compare");
+export function AnalyseStudio({ p, file, onFile }: { p: DatasetProfile | null; file: File | null; onFile: (f: File) => void }) {
+  const [tool, setToolState] = useState<Tool>(() => lastTool ?? (p ? "compare" : "sample"));
+  const setTool = (t: Tool) => { lastTool = t; setToolState(t); };
   return (
     <div className="row g-3">
       <div className="col-lg-3">
@@ -32,6 +37,7 @@ export function AnalyseStudio({ p, file }: { p: DatasetProfile; file: File | nul
             <button key={t.key} role="tab" aria-selected={tool === t.key} className={`list-group-item list-group-item-action d-flex gap-3 align-items-center py-3${tool === t.key ? " active" : ""}`} onClick={() => setTool(t.key)}>
               <i className={`bi ${t.icon} fs-5`} />
               <span><span className="d-block fw-semibold">{t.label}</span><small className={tool === t.key ? "" : "text-body-secondary"}>{t.note}</small></span>
+              {!p && t.key !== "sample" && <i className="bi bi-database ms-auto small opacity-50" title="Needs a dataset" />}
             </button>
           ))}
         </div>
@@ -40,7 +46,7 @@ export function AnalyseStudio({ p, file }: { p: DatasetProfile; file: File | nul
       <div className="col-lg-9 min-w-0">
         <AnimatePresence mode="wait">
           <motion.div key={tool} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.2 }}>
-            {tool === "compare" ? <CompareGroups p={p} file={file} /> : tool === "regress" ? <RegressionTool p={p} file={file} /> : tool === "paired" ? <PairedTool p={p} file={file} /> : tool === "survival" ? <SurvivalTool p={p} file={file} /> : tool === "epi" ? <EpiTool p={p} file={file} /> : tool === "charts" ? <ChartStudio p={p} file={file} /> : <SampleSizeTool />}
+            {tool === "sample" ? <SampleSizeTool /> : !p ? <NeedData tool={TOOLS.find((t) => t.key === tool)!.label} onFile={onFile} /> : tool === "compare" ? <CompareGroups p={p} file={file} /> : tool === "regress" ? <RegressionTool p={p} file={file} /> : tool === "paired" ? <PairedTool p={p} file={file} /> : tool === "survival" ? <SurvivalTool p={p} file={file} /> : tool === "epi" ? <EpiTool p={p} file={file} /> : tool === "charts" ? <ChartStudio p={p} file={file} /> : null}
           </motion.div>
         </AnimatePresence>
       </div>

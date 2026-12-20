@@ -259,8 +259,10 @@ export function ChartSVG({ r, type, o, svgRef }: { r: ChartResult; type: ChartTy
     const ys = yAxis(lo, hi * 1.05, (v) => (d.value ? num(v) : int(v)));
     const bw = pw / n;
     const xs = (j: number) => M.l + j * bw + bw / 2;
-    const every = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(pw / 64))));
-    axes = <g>{axes}{d.periods.map((p, j) => (j % every === 0 ? <text key={p} x={xs(j)} y={M.t + ph + 16} textAnchor="middle" fontSize={FONT - 1.5} fill="var(--text-secondary)">{p}</text> : null))}{xAxisLabel}</g>;
+    // Space ticks by the widest label so dates never touch, and drop a label that would run off the right edge.
+    const labelW = Math.max(...d.periods.map((p) => p.length), 1) * (FONT - 1.5) * 0.58;
+    const every = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(pw / (labelW + 12)))));
+    axes = <g>{axes}{d.periods.map((p, j) => (j % every === 0 && xs(j) + labelW / 2 <= W - 1 ? <text key={p} x={xs(j)} y={M.t + ph + 16} textAnchor="middle" fontSize={FONT - 1.5} fill="var(--text-secondary)">{p}</text> : null))}{xAxisLabel}</g>;
     if (epi) {
       body = d.periods.map((p, j) => {
         let acc = 0;

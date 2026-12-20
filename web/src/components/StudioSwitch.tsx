@@ -1,10 +1,11 @@
 import { motion } from "motion/react";
 
-export type Studio = "clean" | "analyse";
+export type Studio = "clean" | "analyse" | "research";
 
 const STUDIOS: { key: Studio; label: string; note: string; icon: string }[] = [
   { key: "clean", label: "Clean", note: "Understand the data", icon: "bi-stars" },
   { key: "analyse", label: "Analyse", note: "Tests, tables, sample size", icon: "bi-graph-up-arrow" },
+  { key: "research", label: "Research", note: "Posters and writing", icon: "bi-journal-text" },
 ];
 
 /** Switch between NDUVEX studios; the active pill slides between them. */
@@ -19,7 +20,7 @@ export function StudioSwitch({ value, onChange }: { value: Studio; onChange: (s:
             <span className="studio-label">
               <i className={`bi ${s.icon}`} />
               <span>
-                <span className="d-block fw-semibold">{s.label} studio</span>
+                <span className="d-block fw-semibold">{s.label}<span className="d-none d-md-inline"> studio</span></span>
                 <small className="d-none d-sm-block">{s.note}</small>
               </span>
             </span>
