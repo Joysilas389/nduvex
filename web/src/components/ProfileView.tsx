@@ -1,4 +1,4 @@
-import { motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
 import type { DatasetProfile } from "../types";
 import { bytes, int, pct } from "../format";
@@ -11,11 +11,14 @@ import { PreviewView } from "./PreviewView";
 import { SheetView } from "./SheetView";
 import { StructureView } from "./StructureView";
 import { GalleryView } from "./GalleryView";
+import { AnalyseStudio } from "./analyse/AnalyseStudio";
+import { StudioSwitch, type Studio } from "./StudioSwitch";
 
 type Tab = "overview" | "gallery" | "data" | "structure" | "columns" | "findings" | "missing" | "correlations" | "preview";
 
 export function ProfileView({ p, ms, file, onReset }: { p: DatasetProfile; ms: number; file: File | null; onReset: () => void }) {
   const [tab, setTab] = useState<Tab>("overview");
+  const [studio, setStudio] = useState<Studio>("clean");
   const [col, setCol] = useState(0);
   const [focus, setFocus] = useState<string | null>(null);
   const missingCells = p.columns.reduce((a, c) => a + c.missing, 0);
@@ -71,6 +74,15 @@ export function ProfileView({ p, ms, file, onReset }: { p: DatasetProfile; ms: n
         <button className="btn btn-primary" onClick={download}><i className="bi bi-download me-2" />Export profile</button>
       </div>
 
+      <StudioSwitch value={studio} onChange={setStudio} />
+
+      <AnimatePresence mode="wait" initial={false}>
+      {studio === "analyse" ? (
+        <motion.div key="analyse" initial={{ opacity: 0, x: 24 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -24 }} transition={{ duration: 0.25, ease: [0.2, 0.8, 0.2, 1] }}>
+          <AnalyseStudio p={p} file={file} />
+        </motion.div>
+      ) : (
+      <motion.div key="clean" initial={{ opacity: 0, x: -24 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 24 }} transition={{ duration: 0.25, ease: [0.2, 0.8, 0.2, 1] }}>
       <div className="row row-cols-2 row-cols-md-3 row-cols-xl-6 g-3 mb-4">
         {tiles.map(([label, value, sub, icon], i) => (
           <motion.div key={label} className="col" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.04, duration: 0.3 }}>
@@ -107,6 +119,9 @@ export function ProfileView({ p, ms, file, onReset }: { p: DatasetProfile; ms: n
         {tab === "correlations" && <CorrelationView p={p} />}
         {tab === "preview" && <PreviewView p={p} />}
       </motion.div>
+      </motion.div>
+      )}
+      </AnimatePresence>
     </div>
   );
 }

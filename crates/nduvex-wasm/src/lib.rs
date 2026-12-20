@@ -103,6 +103,60 @@ pub fn profile_bytes(name: String, bytes: Vec<u8>) -> String {
     }
 }
 
+/// Compare groups in a file held in linear memory (the analytics studio).
+/// `spec` is a JSON [`nduvex_core::analyse::CompareSpec`]. Takes ownership
+/// of the data buffer, like [`nduvex_profile`].
+///
+/// # Safety
+/// As for [`nduvex_profile`]; `spec`/`spec_len` must be valid UTF-8 the host owns.
+#[no_mangle]
+pub unsafe extern "C" fn nduvex_compare(
+    data: *mut u8,
+    data_len: usize,
+    name: *const u8,
+    name_len: usize,
+    spec: *const u8,
+    spec_len: usize,
+) -> *mut u8 {
+    let bytes = Vec::from_raw_parts(data, data_len, data_len);
+    let name = String::from_utf8_lossy(std::slice::from_raw_parts(name, name_len)).into_owned();
+    let spec = std::slice::from_raw_parts(spec, spec_len);
+    to_result(compare_bytes(name, bytes, spec))
+}
+
+/// Safe core of [`nduvex_compare`].
+pub fn compare_bytes(name: String, bytes: Vec<u8>, spec: &[u8]) -> String {
+    let spec: nduvex_core::analyse::CompareSpec = match serde_json::from_slice(spec) {
+        Ok(s) => s,
+        Err(e) => return error_json(&format!("bad request: {e}")),
+    };
+    let src = Source::bytes(name, bytes::Bytes::from(bytes));
+    match nduvex_core::analyse::compare(&src, &IngestOptions::default(), &spec) {
+        Ok(c) => serde_json::to_string(&c).unwrap_or_else(|e| error_json(&e.to_string())),
+        Err(e) => error_json(&e.to_string()),
+    }
+}
+
+/// Sample size from a JSON [`nduvex_core::analyse::SampleSizeSpec`].
+///
+/// # Safety
+/// `spec`/`spec_len` must be valid UTF-8 the host owns.
+#[no_mangle]
+pub unsafe extern "C" fn nduvex_sample_size(spec: *const u8, spec_len: usize) -> *mut u8 {
+    to_result(sample_size_json(std::slice::from_raw_parts(spec, spec_len)))
+}
+
+/// Safe core of [`nduvex_sample_size`].
+pub fn sample_size_json(spec: &[u8]) -> String {
+    match serde_json::from_slice::<nduvex_core::analyse::SampleSizeSpec>(spec) {
+        Ok(s) => match nduvex_core::analyse::sample_size(&s) {
+            Ok(r) => serde_json::to_string(&r).unwrap_or_else(|e| error_json(&e.to_string())),
+            Err(e) => error_json(&e),
+        },
+        Err(e) => error_json(&format!("bad request: {e}")),
+    }
+}
+
 fn error_json(msg: &str) -> String {
     serde_json::json!({ "error": msg }).to_string()
 }
@@ -116,5 +170,18 @@ mod tests {
         assert_eq!(v["rows"], 3);
         let e = super::profile_bytes("t.parquet".into(), b"nope".to_vec());
         assert!(e.contains("error"));
+    }
+
+    #[test]
+    fn compares_and_sizes() {
+        let j = super::compare_bytes(
+            "t.csv".into(),
+            b"g,x\na,1\na,2\na,3\nb,4\nb,5\nb,6\n".to_vec(),
+            br#"{"group":"g","numbers":["x"]}"#,
+        );
+        let v: serde_json::Value = serde_json::from_str(&j).unwrap();
+        assert_eq!(v["groups"].as_array().unwrap().len(), 2, "{j}");
+        let s = super::sample_size_json(br#"{"design":"one_proportion","p":0.5,"margin":0.05,"confidence":0.95,"population":null}"#);
+        assert!(s.contains("\"total\":385"), "{s}");
     }
 }

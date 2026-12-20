@@ -122,6 +122,7 @@ The interface is to be built to the standard of a world-class senior front-end e
 | 4 | Remediation plans, previews, approval, versioned execution, rollback, re-validation | |
 | 5 | WebAssembly bindings and the GitHub Pages application with GlassBox | Done: profile, Data grid, Structure, column Gallery, findings inspector, missingness map, correlations |
 | 6 | Reports, readiness assessments | |
+| A1 | Analytics studio: group comparisons (Table 1) with Welch, rank, chi-square and Fisher tests, effect sizes and Holm correction; sample size for proportions and means with design effect and non-response (`nduvex-core/src/analyse`) | Started; see the product roadmap for the analytics and research studios |
 | 7 | Optimisation and comparative benchmarks | |
 
 ## 12. Key technical risks

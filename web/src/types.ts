@@ -96,3 +96,19 @@ export type EngineMessage =
   | { type: "progress"; stage: "reading" | "profiling" | "discovering"; done: number; total: number; rows: number; unit: string }
   | { type: "done"; profile: DatasetProfile; ms: number; bytes: number }
   | { type: "error"; message: string };
+
+// ---------------------------------------------------------------- analytics
+export interface NumStats { n: number; missing: number; unreadable: number; mean: number | null; sd: number | null; median: number | null; q1: number | null; q3: number | null; min: number | null; max: number | null }
+export interface StatTest { name: string; statistic: number | null; df: number[]; p: number }
+export interface Effect { name: string; estimate: number | null; low: number | null; high: number | null }
+export type CompareRow =
+  | { kind: "number"; column: string; display: "mean_sd" | "median_iqr"; skewed: boolean; overall: NumStats; groups: NumStats[]; edges: number[]; counts: number[][]; test: StatTest | null; other: StatTest | null; effect: Effect | null; p_holm: number | null; warning: string | null }
+  | { kind: "label"; column: string; levels: string[]; counts: number[][]; missing: number[]; test: StatTest | null; effect: Effect | null; p_holm: number | null; warning: string | null };
+export interface Comparison { group: string; groups: { label: string; n: number }[]; missing_group: number; rows_read: number; rows: CompareRow[] }
+export type SampleDesign =
+  | { design: "one_proportion"; p: number; margin: number; confidence: number; population: number | null }
+  | { design: "one_mean"; sd: number; margin: number; confidence: number; population: number | null }
+  | { design: "two_proportions"; p1: number; p2: number; alpha: number; power: number; ratio: number }
+  | { design: "two_means"; sd: number; difference: number; alpha: number; power: number; ratio: number };
+export type SampleSizeSpec = SampleDesign & { design_effect: number; non_response: number };
+export interface SampleSizeResult { base: number; groups: number[]; total: number; formula: string; steps: string[] }
