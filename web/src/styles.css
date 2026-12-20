@@ -162,7 +162,7 @@ td.missing { color: var(--bs-secondary-color) !important; font-style: italic; ba
 @media (prefers-reduced-motion: reduce) { .portrait, .portrait:hover { transition: none; transform: none; } }
 
 /* Studio switcher: a sliding pill between the studios. */
-.studio-switch { display: inline-flex; gap: 4px; padding: 4px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--bs-border-color); max-width: 100%; }
+.studio-switch { position: relative; z-index: 5; display: inline-flex; gap: 4px; padding: 4px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--bs-border-color); max-width: 100%; }
 .studio-btn { position: relative; border: 0; background: transparent; padding: 8px 16px; border-radius: 10px; color: var(--text-secondary); text-align: left; line-height: 1.2; }
 .studio-btn.on { color: var(--text-primary); }
 .studio-btn:focus-visible { outline: 2px solid var(--bs-primary); outline-offset: 2px; }
@@ -739,8 +739,8 @@ td.missing { color: var(--bs-secondary-color) !important; font-style: italic; ba
 .nd-landing .drop-icon { width: 54px; height: 54px; font-size: 24px; }
 
 /* Unmistakable ambient scientific motion (60fps GPU-only, works on touchscreens too) */
-.nd-aura { position: absolute; inset: -40px -16px auto; height: 420px; pointer-events: none; overflow: hidden; z-index: 0; }
-.nd-aura-1, .nd-aura-2 { position: absolute; border-radius: 50%; filter: blur(64px); opacity: .24; will-change: transform; }
+.nd-aura { position: absolute; inset: 0 0 auto; height: 380px; pointer-events: none; overflow: hidden; z-index: 0; -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 18%, #000 78%, transparent 100%); mask-image: linear-gradient(to bottom, transparent 0%, #000 18%, #000 78%, transparent 100%); }
+.nd-aura-1, .nd-aura-2 { position: absolute; border-radius: 50%; filter: blur(56px); opacity: .24; will-change: transform; }
 .nd-aura-1 { width: 320px; height: 320px; top: -60px; left: -60px; background: #2563eb; animation: nd-drift-a 11s ease-in-out infinite alternate; }
 .nd-aura-2 { width: 280px; height: 280px; top: 40px; right: -40px; background: #10b981; animation: nd-drift-b 13s ease-in-out infinite alternate; }
 [data-bs-theme="dark"] .nd-aura-1, [data-bs-theme="dark"] .nd-aura-2 { opacity: .28; }
