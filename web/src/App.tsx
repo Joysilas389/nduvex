@@ -1,8 +1,9 @@
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { AgentDock } from "./components/AgentDock";
 import { Landing } from "./components/Landing";
 import { LogoMark, Wordmark } from "./components/Logo";
+import { ScrollProgressBar } from "./components/MotionPrimitives";
 import { ProfileView, type Version } from "./components/ProfileView";
 import { ProgressView, overall, type ProgressState } from "./components/ProgressView";
 import { StudioSwitch, type Studio } from "./components/StudioSwitch";
@@ -123,16 +124,26 @@ function AppShell({ studio, setStudio }: { studio: Studio; setStudio: (s: Studio
                 <span className="text-truncate">{active.name}</span>
               </button>
             )}
-            <button type="button" className="btn btn-primary btn-sm d-inline-flex align-items-center gap-1" onClick={() => setAgentsOpen(true)}>
+            <motion.button
+              type="button"
+              className="btn btn-primary btn-sm d-inline-flex align-items-center gap-1"
+              onClick={() => setAgentsOpen(true)}
+              whileTap={{ scale: 0.96 }}
+            >
               <i className="bi bi-cpu" />
               <span>Agents</span>
-              {assets.length > 0 && <span className="badge text-bg-light text-primary ms-1">{assets.length}</span>}
-            </button>
+              {assets.length > 0 && (
+                <motion.span key={assets.length} initial={{ scale: 0.5, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="badge text-bg-light text-primary ms-1">
+                  {assets.length}
+                </motion.span>
+              )}
+            </motion.button>
             <button className="btn btn-outline-secondary btn-sm" onClick={toggle} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}>
               <i className={`bi ${theme === "dark" ? "bi-sun" : "bi-moon-stars"}`} />
             </button>
           </div>
         </div>
+        <ScrollProgressBar />
       </nav>
 
       <main className="container-xl py-3 py-md-4 flex-grow-1">
@@ -192,8 +203,10 @@ function AppShell({ studio, setStudio }: { studio: Studio; setStudio: (s: Studio
 export default function App() {
   const [studio, setStudio] = useState<Studio>("clean");
   return (
-    <ProjectProvider onNavigateStudio={setStudio}>
-      <AppShell studio={studio} setStudio={setStudio} />
-    </ProjectProvider>
+    <MotionConfig reducedMotion="user">
+      <ProjectProvider onNavigateStudio={setStudio}>
+        <AppShell studio={studio} setStudio={setStudio} />
+      </ProjectProvider>
+    </MotionConfig>
   );
 }

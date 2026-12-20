@@ -1,6 +1,7 @@
 import { motion } from "motion/react";
 import { useRef, useState } from "react";
 import type { StudioId } from "../project/types";
+import { AgentPipelineRibbon, InstrumentCard, RevealGroup, RevealItem } from "./MotionPrimitives";
 
 const SAMPLES = [
   { file: "clinical.csv", title: "Clinical visits", desc: "1,173 visits · repeated patients, units, censoring, placeholders", icon: "bi-heart-pulse" },
@@ -98,10 +99,12 @@ export function Landing({ onFile, onNavigate }: { onFile: (f: File) => void; onN
         </motion.div>
       </div>
 
-      <motion.div className="row row-cols-1 row-cols-sm-2 row-cols-lg-4 g-3 mt-2" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.2, duration: 0.35 }}>
+      <AgentPipelineRibbon onSelect={onNavigate} />
+
+      <RevealGroup className="row row-cols-1 row-cols-sm-2 row-cols-lg-4 g-3 mt-1">
         {PIPELINE.map((item) => (
-          <div className="col" key={item.agent}>
-            <div className="card nd-card h-100">
+          <RevealItem className="col" key={item.agent}>
+            <InstrumentCard className="card nd-card h-100" onClick={() => onNavigate?.(item.agent.startsWith("Data") ? "clean" : item.agent.startsWith("Analytic") ? "analyse" : item.agent.startsWith("Code") ? "code" : "research")}>
               <div className="card-body">
                 <div className="d-flex align-items-center gap-2 mb-2">
                   <div className="d-inline-grid rounded-3 bg-primary-subtle text-primary-emphasis" style={{ width: 38, height: 38, placeItems: "center" }}>
@@ -112,10 +115,10 @@ export function Landing({ onFile, onNavigate }: { onFile: (f: File) => void; onN
                 <h3 className="h6 fw-bold mb-1">{item.title}</h3>
                 <p className="small text-body-secondary mb-0">{item.desc}</p>
               </div>
-            </div>
-          </div>
+            </InstrumentCard>
+          </RevealItem>
         ))}
-      </motion.div>
+      </RevealGroup>
     </>
   );
 }
