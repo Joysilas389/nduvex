@@ -2,6 +2,7 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { FONTS, LAYOUTS, MOTIFS, PALETTES, PRESETS, type Palette } from "./posterThemes";
+import { AiAssist } from "../../ai/AiAssist";
 import { H, Sheet, W, type ChartKind, type Figure, type Outcome, type Poster, type Stat } from "./PosterSheet";
 
 // A conference poster builder. Everything stays in this browser: pictures are read as
@@ -100,8 +101,10 @@ function Swatch({ c }: { c: Palette }) {
 
 /** A thumbnail sketch of each layout: dark blocks for colour, light ones for content. */
 function LayoutIcon({ k }: { k: number }) {
+  const { base, v } = LAYOUTS[k];
   const D = "var(--bs-primary)", L = "var(--bs-secondary-bg)", M = "var(--bs-secondary-color)";
-  const r = (x: number, y: number, w: number, h: number, f: string, o = 1) => <rect x={x} y={y} width={w} height={h} rx="1.5" fill={f} opacity={o} />;
+  const rx = v.includes("lv-sharp") ? 0 : v.includes("lv-round") ? 3 : 1.5;
+  const r = (x: number, y: number, w: number, h: number, f: string, o = 1) => <rect x={x} y={y} width={w} height={h} rx={rx} fill={f} opacity={o} />;
   const parts = [
     <>{r(0, 0, 40, 14, D)}{r(4, 11, 32, 6, L)}{r(4, 20, 32, 9, M, 0.5)}{r(4, 32, 10, 9, L)}{r(15, 32, 10, 9, L)}{r(26, 32, 10, 9, L)}{r(4, 44, 15, 10, L)}{r(21, 44, 15, 10, D, 0.85)}</>,
     <>{r(0, 0, 14, 56, D)}{r(17, 3, 20, 13, M, 0.5)}{r(17, 19, 9, 10, L)}{r(28, 19, 9, 10, L)}{r(17, 32, 9, 10, L)}{r(28, 32, 9, 10, L)}{r(17, 45, 20, 8, L)}</>,
@@ -109,7 +112,24 @@ function LayoutIcon({ k }: { k: number }) {
     <>{r(4, 3, 32, 7, M, 0.6)}{r(0, 12, 40, 1.5, D)}{r(4, 15, 7, 3, M)}{r(13, 15, 7, 3, M)}{r(22, 15, 7, 3, M)}{r(31, 15, 5, 3, M)}{r(4, 22, 11, 32, L)}{r(18, 22, 18, 10, M, 0.5)}{r(18, 34, 8, 9, L)}{r(28, 34, 8, 9, L)}{r(18, 45, 18, 9, D, 0.85)}</>,
     <>{r(0, 0, 40, 16, D)}{r(0, 17, 40, 11, M, 0.35)}{r(4, 31, 10, 10, L)}{r(15, 31, 10, 10, L)}{r(26, 31, 10, 10, L)}{r(4, 44, 15, 10, L)}{r(21, 44, 15, 10, D, 0.85)}</>,
   ];
-  return <svg viewBox="0 0 40 56" width="40" height="56" aria-hidden="true"><rect width="40" height="56" rx="2" fill="var(--bs-body-bg)" stroke="var(--bs-border-color)" />{parts[k]}</svg>;
+  return (
+    <svg viewBox="0 0 40 56" width="40" height="56" aria-hidden="true">
+      <rect width="40" height="56" rx="2" fill="var(--bs-body-bg)" stroke="var(--bs-border-color)" />
+      <g transform={v.includes("lv-mirror") ? "matrix(-1 0 0 1 40 0)" : undefined} opacity={v.includes("lv-grad") ? 0.85 : 1}>{parts[base]}</g>
+      {v.includes("lv-frame") && <rect x="1.5" y="1.5" width="37" height="53" rx="1.5" fill="none" stroke="var(--bs-warning)" strokeWidth="1.2" />}
+    </svg>
+  );
+}
+
+/** Read a suggested look ({"layout": name, "colours": name, "type": name, "pattern": name}) into indices. */
+function readLook(text: string): Partial<Pick<Poster, "layout" | "palette" | "font" | "motif">> | null {
+  const a = text.indexOf("{"), b = text.lastIndexOf("}");
+  try {
+    const o = JSON.parse(text.slice(a, b + 1)) as Record<string, unknown>;
+    const at = (list: { name: string }[] | string[], v: unknown) => { const i = list.findIndex((x) => (typeof x === "string" ? x : x.name).toLowerCase() === String(v).toLowerCase()); return i < 0 ? undefined : i; };
+    const out = { layout: at(LAYOUTS, o.layout), palette: at(PALETTES, o.colours), font: at(FONTS, o.type), motif: at(MOTIFS, o.pattern) };
+    return Object.values(out).some((x) => x !== undefined) ? Object.fromEntries(Object.entries(out).filter(([, x]) => x !== undefined)) : null;
+  } catch { return null; }
 }
 
 type TextKey = { [K in keyof Poster]: Poster[K] extends string ? K : never }[keyof Poster];
@@ -202,13 +222,19 @@ export function PosterMaker() {
                 );
               })}
             </div>
-            <div className="small fw-semibold mb-2">Layout</div>
+            <div className="small fw-semibold mb-2">Layout <span className="fw-normal text-body-secondary">· {LAYOUTS.length} to choose from</span></div>
             <div className="poster-layouts mb-3" role="radiogroup" aria-label="Poster layout">
               {LAYOUTS.map((l, k) => (
                 <button key={l.name} type="button" role="radio" aria-checked={d.layout === k} className={`poster-layout${d.layout === k ? " on" : ""}`} onClick={() => set("layout", k)} title={l.hint}>
                   <LayoutIcon k={k} /><span className="small">{l.name}</span>
                 </button>
               ))}
+            </div>
+            <div className="mb-3">
+              <AiAssist studio="Research" label="Suggest a layout and style with AI" task="suggest poster look" compact
+                system={`Recommend a poster look for this study. Reply with JSON only: {"layout": "...", "colours": "...", "type": "...", "pattern": "...", "why": "two sentences"}. Choose names exactly from these lists.\nLayouts: ${LAYOUTS.map((l) => `${l.name} (${l.hint})`).join("; ")}.\nColours: ${PALETTES.map((p) => p.name + (p.dark ? " (dark)" : "")).join(", ")}.\nType: ${FONTS.map((f) => f.name).join(", ")}.\nPatterns: ${MOTIFS.join(", ")}.\nFit the look to the field and the message: a single striking number suits a big-number layout; a patient pathway suits a cascade or bands; text-heavy work suits editorial. Prefer light colours for print and high contrast for large halls. Avoid national-flag colour schemes.`}
+                build={() => [`Kicker: ${d.kicker}`, `Title: ${d.title} ${d.titleHi}`, `Key numbers: ${d.stats.map((x) => `${x.value} ${x.label}`).join("; ")}`, `Figures: ${d.figures.map((f) => `${f.kind}: ${f.title}`).join("; ")}`, `Conclusion: ${d.conclusion} ${d.conclusionHi}`].join("\n")}
+                uses={[{ label: "Apply this look", icon: "bi-magic", run: (r) => { const look = readLook(r); if (look) setD((x) => ({ ...x, ...look })); } }]} />
             </div>
             <div className="row g-2">
               <div className="col-sm-4">

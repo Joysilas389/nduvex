@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
-import { FONTS, PALETTES, chartColours, type Palette } from "./posterThemes";
+import { FONTS, PALETTES, chartColours, type Palette, LAYOUTS } from "./posterThemes";
 
 // The poster: five designed A0 layouts built from the same blocks. A header with a choice of
 // background pattern, the key numbers, a "flow" (every record as a dot, a zoom onto the
@@ -420,11 +420,11 @@ const CLS = ["la", "lb", "lc", "ld", "le"];
 
 export function Sheet({ d, still = false }: { d: Poster; still?: boolean }) {
   const c = PALETTES[d.palette] ?? PALETTES[0];
-  const L = VIEWS[d.layout] ? d.layout : 0;
-  const View = VIEWS[L];
+  const lay = LAYOUTS[d.layout] ?? LAYOUTS[0];
+  const View = VIEWS[lay.base];
   const parts: Parts = { d, figs: d.figures.filter((x) => x.title.trim() || x.data.trim() || x.src), steps: lines(d.methods), acts: lines(d.actions) };
   return (
-    <div className={`pv ${CLS[L]}${still ? " still" : ""}`} style={sheetVars(c, d.font, d.square)}>
+    <div className={`pv ${CLS[lay.base]}${lay.v ? ` ${lay.v}` : ""}${still ? " still" : ""}`} style={sheetVars(c, d.font, d.square)}>
       <View {...parts} />
     </div>
   );

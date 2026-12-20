@@ -56,16 +56,47 @@ export const FONTS: { name: string; head: string; body: string }[] = [
   { name: "Technical", head: "'Trebuchet MS', 'Segoe UI', Verdana, sans-serif", body: "Verdana, 'Segoe UI', Tahoma, sans-serif" },
 ];
 
-export const LAYOUTS: { name: string; hint: string }[] = [
-  { name: "Cascade", hint: "The flow as the hero, numbers on a floating card" },
-  { name: "Sidebar", hint: "Title, numbers and conclusion in a coloured column" },
-  { name: "Big number", hint: "The end number as a large badge in the header" },
-  { name: "Editorial", hint: "A light journal-style page in two columns" },
-  { name: "Bands", hint: "Full-width bands, the flow on a tinted strip" },
+/**
+ * Thirty layouts: five structures, each in six finishes. `base` picks the structure; `v` adds
+ * finishing classes (prefixed lv- so they never meet Bootstrap's own, such as .vr) (soft or sharp corners, tinted or outlined cards, mirrored, centred,
+ * gradient header, dark number strip, framed sheet, small-caps headings).
+ * The first five keep their old numbers, so saved posters open as before.
+ */
+export const LAYOUTS: { name: string; hint: string; base: number; v: string }[] = [
+  { name: "Cascade", hint: "The flow as the hero, numbers on a floating card", base: 0, v: "" },
+  { name: "Sidebar", hint: "Title, numbers and conclusion in a coloured column", base: 1, v: "" },
+  { name: "Big number", hint: "The end number as a large badge in the header", base: 2, v: "" },
+  { name: "Editorial", hint: "A light journal-style page in two columns", base: 3, v: "" },
+  { name: "Bands", hint: "Full-width bands, the flow on a tinted strip", base: 4, v: "" },
+  { name: "Cascade soft", hint: "Rounded cards with gentle shadows", base: 0, v: "lv-round" },
+  { name: "Cascade sharp", hint: "Square corners and ruled card tops", base: 0, v: "lv-sharp" },
+  { name: "Cascade dark strip", hint: "Numbers on a dark strip under the title", base: 0, v: "lv-dark" },
+  { name: "Cascade centred", hint: "Centred title, tinted cards", base: 0, v: "lv-centre lv-tint" },
+  { name: "Cascade framed", hint: "A framed sheet with outlined cards", base: 0, v: "lv-frame lv-out" },
+  { name: "Sidebar right", hint: "The coloured column on the right", base: 1, v: "lv-mirror" },
+  { name: "Sidebar gradient", hint: "A gradient column for a bolder look", base: 1, v: "lv-grad" },
+  { name: "Sidebar soft", hint: "Rounded, tinted cards beside the column", base: 1, v: "lv-tint lv-round" },
+  { name: "Sidebar sharp", hint: "Square corners and small-caps headings", base: 1, v: "lv-sharp lv-caps" },
+  { name: "Sidebar framed right", hint: "Column on the right, inside a frame", base: 1, v: "lv-mirror lv-frame" },
+  { name: "Badge left", hint: "The big number badge on the left, title centred", base: 2, v: "lv-centre" },
+  { name: "Big number gradient", hint: "Gradient header, rounded cards", base: 2, v: "lv-grad lv-round" },
+  { name: "Big number sharp", hint: "Square corners and ruled card tops", base: 2, v: "lv-sharp" },
+  { name: "Big number outlined", hint: "Outlined panel and tinted cards", base: 2, v: "lv-out lv-tint" },
+  { name: "Big number framed", hint: "A framed sheet with small-caps headings", base: 2, v: "lv-frame lv-caps" },
+  { name: "Editorial mirrored", hint: "The narrow column on the right", base: 3, v: "lv-mirror" },
+  { name: "Editorial tiles", hint: "Numbers as tiles, tinted cards", base: 3, v: "lv-dark lv-tint" },
+  { name: "Editorial sharp", hint: "Square corners and small-caps headings", base: 3, v: "lv-sharp lv-caps" },
+  { name: "Editorial soft", hint: "Rounded cards and an outlined panel", base: 3, v: "lv-round lv-out" },
+  { name: "Editorial framed", hint: "A journal page inside a frame", base: 3, v: "lv-frame" },
+  { name: "Bands centred", hint: "Centred title over full-width bands", base: 4, v: "lv-centre" },
+  { name: "Bands gradient", hint: "A gradient header band", base: 4, v: "lv-grad" },
+  { name: "Bands tiles", hint: "Numbers as tiles, rounded cards", base: 4, v: "lv-dark lv-round" },
+  { name: "Bands sharp", hint: "Square corners and outlined cards", base: 4, v: "lv-sharp lv-out" },
+  { name: "Bands framed", hint: "Bands inside a frame, tinted cards", base: 4, v: "lv-frame lv-tint" },
 ];
 
 /** Header background patterns, so the poster suits any field. */
 export const MOTIFS = ["Cells", "Molecules", "Network", "Waves", "Grid", "None"];
 
-/** Twenty ready styles: each colour palette with a layout and a type pairing. */
-export const PRESETS = PALETTES.map((pal, i) => ({ name: pal.name, palette: i, font: Math.floor(i / 2) % FONTS.length, layout: i % LAYOUTS.length }));
+/** Twenty ready styles: each colour palette with a layout and a type pairing, spread over all five structures. */
+export const PRESETS = PALETTES.map((pal, i) => ({ name: pal.name, palette: i, font: Math.floor(i / 2) % FONTS.length, layout: i < 5 ? i : 5 + ((i - 5) * 7) % 25 }));
