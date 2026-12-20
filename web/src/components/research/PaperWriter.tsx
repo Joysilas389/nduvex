@@ -6,6 +6,7 @@ import { AiAssist, BASE_RULES, addLog } from "../../ai/AiAssist";
 import { AiError, MODELS, PROXY, ask, loadPrefs, savePrefs, type Model, type Prefs } from "../../ai/client";
 import { personalHints } from "../../ai/privacy";
 import { FAMILIES, TEMPLATES } from "./manuscriptTemplates";
+import { useProject } from "../../project/store";
 import { STYLES, forAi, keysIn, loadFolders, loadLibrary, type Paper, type Style } from "./library";
 import {
   blankDraft, cleanWriter, loadWriter, nodeText, outlineDoc, parseOutline, partId, resolveDoc, saveWriter, refOf, sectionsOf, templateOutline, titleOf, textToHtml, toDocx, toMarkdown, wordCount,
@@ -43,6 +44,7 @@ function writable(outline: Part[]): Part[] {
 }
 
 export function PaperWriter() {
+  const { assets, pendingInsert, consumePendingInsert, logAgent } = useProject();
   const [d, setD] = useState<WriterDraft>(loadWriter);
   const [ed, setEd] = useState<Editor | null>(null);
   const [flash, setFlash] = useState("");
@@ -56,6 +58,44 @@ export function PaperWriter() {
   const t = TEMPLATES.find((x) => x.key === d.plan.tpl) ?? TEMPLATES[0];
   useEffect(() => { const id = setTimeout(() => { if (!saveWriter(d)) note("Storage is full: save the draft to a file"); }, 400); return () => clearTimeout(id); }, [d]);
   const note = (m: string) => { setFlash(m); setTimeout(() => setFlash(""), 2600); };
+
+  // In-app Research Agent: fulfill pending figure/table/snippet inserts into the live editor.
+  useEffect(() => {
+    if (!pendingInsert) return;
+    if (d.step !== "write") {
+      setD((x) => ({ ...x, step: "write", doc: x.doc ?? outlineDoc(x.plan.title, x.outline) }));
+      return;
+    }
+    if (!ed) return;
+    const asset = assets.find((a) => a.id === pendingInsert.assetId);
+    if (!asset) { consumePendingInsert(); return; }
+    (async () => {
+      const { fillSection, findSection, scrollToSection } = await editorTools();
+      if (asset.kind === "figure" && asset.imageDataUrl) {
+        let figCount = 0;
+        ed.state.doc.descendants((n) => { if (n.type.name === "figure") figCount++; });
+        const num = figCount + 1;
+        const rawCap = (pendingInsert.caption || asset.caption || asset.title).trim();
+        const caption = /^figure\s+\d+/i.test(rawCap) ? rawCap : `Figure ${num}. ${rawCap}`;
+        const sec = findSection(ed, pendingInsert.section);
+        const pos = sec ? sec.to : ed.state.doc.content.size;
+        ed.chain().focus().insertContentAt(pos, {
+          type: "figure",
+          attrs: { src: asset.imageDataUrl, caption, widthMm: asset.widthMm ?? 145 },
+        }).run();
+        if (sec) scrollToSection(ed, pendingInsert.section);
+        note(`Inserted Figure ${num} into ${pendingInsert.section}`);
+        logAgent("research", `Inserted Figure ${num}`, `Placed “${asset.title}” in ${pendingInsert.section}`, "done", "research");
+      } else if (asset.text) {
+        fillSection(ed, pendingInsert.section, textToHtml(asset.text), "append");
+        scrollToSection(ed, pendingInsert.section);
+        note(`Inserted into ${pendingInsert.section}`);
+        logAgent("research", "Inserted text snippet", `Added “${asset.title}” to ${pendingInsert.section}`, "done", "research");
+      }
+      consumePendingInsert();
+    })();
+  }, [pendingInsert, ed, d.step, assets, consumePendingInsert, logAgent]);
+
   const plan = (k: keyof WriterDraft["plan"], v: string) => setD((x) => ({ ...x, plan: { ...x.plan, [k]: v } }));
   const setOutline = (o: Part[]) => setD((x) => ({ ...x, outline: o }));
 
@@ -457,7 +497,7 @@ function WriteAll({ parts, refOf, label, secs, context, outline, papers, hasPape
           <div className="ai-setup mb-3">
             <div className="form-check">
               <input className="form-check-input" type="checkbox" id="wa-ok" checked={prefs.consent} onChange={(e) => update({ consent: e.target.checked })} />
-              <label className="form-check-label small" htmlFor="wa-ok">I understand that the text I approve is sent to NDUVEX AI’s outside provider, DeepSeek (servers in China), and handled under its terms. I will not send names, contacts or other identifiers, and I will check what my ethics approval and data protection law allow.</label>
+              <label className="form-check-label small" htmlFor="wa-ok">I understand that only the text I review and approve is sent to the external AI assist service. I will not send names, contacts or other identifiers, and I will check what my ethics approval and data protection law allow.</label>
             </div>
           </div>
         )}

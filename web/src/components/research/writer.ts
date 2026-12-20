@@ -4,7 +4,7 @@
 import type { JSONContent } from "@tiptap/react";
 import { TEMPLATES, type Template } from "./manuscriptTemplates";
 import { STYLES, resolveCitations, type Paper, type Style } from "./library";
-import { docxBody, esc } from "./docx";
+import { dataUrlToMedia, docxBody, esc, wDrawing, type DocxMedia } from "./docx";
 
 export type Part = { id: string; title: string; level: 1 | 2; points: string };
 export type Plan = { title: string; tpl: string; question: string; methods: string; results: string; sources: string };
@@ -205,33 +205,54 @@ function wPara(n: JSONContent, extra = "", style = ""): string {
   const pPr = `${style ? `<w:pStyle w:val="${style}"/>` : ""}${extra}${ref}${al ? `<w:jc w:val="${al}"/>` : ""}`;
   return `<w:p>${pPr ? `<w:pPr>${pPr}</w:pPr>` : ""}${wRuns(n)}</w:p>`;
 }
-function wBlock(n: JSONContent, depth = 0): string {
+function wBlock(n: JSONContent, media: DocxMedia[], depth = 0): string {
   switch (n.type) {
     case "heading": { const l = n.attrs?.level ?? 2; return wPara(n, "", l === 1 ? "Title" : l === 2 ? "Heading1" : l === 3 ? "Heading2" : "Heading3"); }
     case "paragraph": return wPara(n);
     case "blockquote": return (n.content ?? []).map((c) => wPara(c, '<w:ind w:left="720" w:right="720"/>')).join("");
+    case "figure": {
+      const src = String(n.attrs?.src ?? "");
+      const caption = String(n.attrs?.caption ?? "Figure.");
+      const widthMm = Number(n.attrs?.widthMm ?? 145);
+      const item = src ? dataUrlToMedia(src, media.length + 1, widthMm) : null;
+      if (item) {
+        media.push(item);
+        const capXml = `<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="40" w:after="180" w:line="260" w:lineRule="auto"/></w:pPr><w:r><w:rPr><w:i/><w:sz w:val="20"/><w:szCs w:val="20"/><w:color w:val="444444"/></w:rPr><w:t xml:space="preserve">${esc(caption)}</w:t></w:r></w:p>`;
+        return `${wDrawing(item, media.length, caption)}${capXml}`;
+      }
+      return `<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:i/></w:rPr><w:t xml:space="preserve">[${esc(caption)}]</w:t></w:r></w:p>`;
+    }
     case "bulletList": case "orderedList":
       return (n.content ?? []).map((li, k) => (li.content ?? []).map((c, j) => {
-        if (c.type === "bulletList" || c.type === "orderedList") return wBlock(c, depth + 1);
+        if (c.type === "bulletList" || c.type === "orderedList") return wBlock(c, media, depth + 1);
         const mark = j === 0 ? (n.type === "orderedList" ? `${(n.attrs?.start ?? 1) + k}.` : "•") : "";
         const first = { ...c, content: [{ type: "text", text: mark ? `${mark}\t` : "" }, ...(c.content ?? [])] };
         return wPara(first, `<w:tabs><w:tab w:val="left" w:pos="${360 * (depth + 2)}"/></w:tabs><w:ind w:left="${360 * (depth + 2)}" w:hanging="360"/>`);
       }).join("")).join("");
     case "table": {
-      const rows = (n.content ?? []).map((r) => `<w:tr>${(r.content ?? []).map((c) => {
-        const head = c.type === "tableHeader";
-        const paras = (c.content ?? []).map((p) => wPara(head ? { ...p, content: (p.content ?? []).map((t) => ({ ...t, marks: [...(t.marks ?? []), { type: "bold" }] })) } : p, '<w:spacing w:after="0" w:line="240" w:lineRule="auto"/>')).join("") || "<w:p/>";
-        return `<w:tc><w:tcPr><w:tcW w:w="0" w:type="auto"/>${head ? '<w:shd w:val="clear" w:color="auto" w:fill="F2F2F2"/>' : ""}</w:tcPr>${paras}</w:tc>`;
-      }).join("")}</w:tr>`).join("");
-      const b = (x: string) => `<w:${x} w:val="single" w:sz="4" w:space="0" w:color="808080"/>`;
-      return `<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblBorders>${["top", "left", "bottom", "right", "insideH", "insideV"].map(b).join("")}</w:tblBorders><w:tblCellMar><w:left w:w="80" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tblCellMar></w:tblPr>${rows}</w:tbl><w:p/>`;
+      // Academic three-line table: bold top rule, thin rule beneath header row, bold bottom rule, no vertical rules.
+      const rows = (n.content ?? []).map((r, ri) => {
+        const isHeaderRow = ri === 0 || (r.content ?? []).some((c) => c.type === "tableHeader");
+        return `<w:tr>${(r.content ?? []).map((c) => {
+          const head = c.type === "tableHeader" || isHeaderRow;
+          const paras = (c.content ?? []).map((p) => wPara(head ? { ...p, content: (p.content ?? []).map((t) => ({ ...t, marks: [...(t.marks ?? []), { type: "bold" }] })) } : p, '<w:spacing w:before="40" w:after="40" w:line="240" w:lineRule="auto"/>')).join("") || "<w:p/>";
+          const bottomBdr = isHeaderRow ? '<w:tcBorders><w:bottom w:val="single" w:sz="6" w:space="0" w:color="222222"/></w:tcBorders>' : "";
+          return `<w:tc><w:tcPr><w:tcW w:w="0" w:type="auto"/>${bottomBdr}</w:tcPr>${paras}</w:tc>`;
+        }).join("")}</w:tr>`;
+      }).join("");
+      const borders = '<w:top w:val="single" w:sz="12" w:space="0" w:color="111111"/><w:bottom w:val="single" w:sz="12" w:space="0" w:color="111111"/><w:left w:val="none"/><w:right w:val="none"/><w:insideH w:val="none"/><w:insideV w:val="none"/>';
+      return `<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblBorders>${borders}</w:tblBorders><w:tblCellMar><w:left w:w="90" w:type="dxa"/><w:right w:w="90" w:type="dxa"/></w:tblCellMar></w:tblPr>${rows}</w:tbl><w:p/>`;
     }
     case "horizontalRule": return '<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="999999"/></w:pBdr></w:pPr></w:p>';
     case "codeBlock": return wPara(n);
-    default: return (n.content ?? []).map((c) => wBlock(c, depth)).join("");
+    default: return (n.content ?? []).map((c) => wBlock(c, media, depth)).join("");
   }
 }
-export const toDocx = (doc: JSONContent, lineNumbers: boolean) => docxBody((doc.content ?? []).map((n) => wBlock(n)).join(""), lineNumbers);
+export const toDocx = (doc: JSONContent, lineNumbers: boolean) => {
+  const media: DocxMedia[] = [];
+  const body = (doc.content ?? []).map((n) => wBlock(n, media)).join("");
+  return docxBody(body, lineNumbers, media);
+};
 
 // ---------- Markdown ----------
 
@@ -251,6 +272,7 @@ function mdBlock(n: JSONContent, depth = 0): string {
     case "heading": return `${"#".repeat(n.attrs?.level ?? 2)} ${mdInline(n)}`;
     case "paragraph": return mdInline(n);
     case "blockquote": return (n.content ?? []).map((c) => `> ${mdBlock(c)}`).join("\n>\n");
+    case "figure": return `![${String(n.attrs?.caption ?? "Figure")}](${String(n.attrs?.src ? "embedded-figure.png" : "")})\n\n*${String(n.attrs?.caption ?? "Figure.")}*`;
     case "bulletList": case "orderedList":
       return (n.content ?? []).map((li, k) => (li.content ?? []).map((c, j) => (c.type === "bulletList" || c.type === "orderedList" ? mdBlock(c, depth + 1) : `${"  ".repeat(depth)}${j ? "  " : n.type === "orderedList" ? `${k + 1}. ` : "- "}${mdInline(c)}`)).join("\n")).join("\n");
     case "table": {

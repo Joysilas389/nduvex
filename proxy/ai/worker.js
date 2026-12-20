@@ -8,7 +8,12 @@
 //  - a daily budget across everyone, and a per-address hourly limit, both counted in KV.
 // Origin checks do not stop a determined script outside a browser, which is why the caps matter.
 
-const ALLOWED_MODELS = new Set(["deepseek-flash", "deepseek-v4-pro"]);
+const MODEL_MAP = {
+  fast: "deepseek-flash",
+  careful: "deepseek-v4-pro",
+  "deepseek-flash": "deepseek-flash",
+  "deepseek-v4-pro": "deepseek-v4-pro",
+};
 const MAX_INPUT_CHARS = 60000;
 const MAX_TOKENS = 4000;
 const UPSTREAM = "https://api.deepseek.com/chat/completions";
@@ -51,7 +56,7 @@ export default {
       .map((m) => ({ role: m.role, content: m.content }));
     const size = clean.reduce((a, m) => a + m.content.length, 0);
     if (!clean.length || size > MAX_INPUT_CHARS) return json(400, "The request is empty or too long.", headers);
-    const model = ALLOWED_MODELS.has(body.model) ? body.model : "deepseek-flash";
+    const model = MODEL_MAP[body.model] || "deepseek-flash";
 
     // Limits: per address per hour, and for everyone per day.
     const day = new Date().toISOString().slice(0, 10);

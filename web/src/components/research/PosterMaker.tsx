@@ -1,9 +1,12 @@
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { FONTS, LAYOUTS, MOTIFS, PALETTES, PRESETS, type Palette } from "./posterThemes";
 import { AiAssist } from "../../ai/AiAssist";
+import { useProject } from "../../project/store";
+import { getStudyType } from "../../project/studyTemplates";
+import { FONTS, LAYOUTS, MOTIFS, PALETTES, PRESETS, type Palette } from "./posterThemes";
 import { H, Sheet, W, type ChartKind, type Figure, type Outcome, type Poster, type Stat } from "./PosterSheet";
+import { STUDIO_TEMPLATES, StudioPosterSheet, type HeroMode, type StudioTemplateId } from "./PosterTemplates";
 
 // A conference poster builder. Everything stays in this browser: pictures are read as
 // data URLs, drafts are kept in localStorage without pictures, and print gives a vector PDF.
@@ -135,6 +138,7 @@ function readLook(text: string): Partial<Pick<Poster, "layout" | "palette" | "fo
 type TextKey = { [K in keyof Poster]: Poster[K] extends string ? K : never }[keyof Poster];
 
 export function PosterMaker() {
+  const { active, assets } = useProject();
   const [d, setD] = useState<Poster>(load);
   const set = <K extends keyof Poster>(k: K, v: Poster[K]) => setD((x) => ({ ...x, [k]: v }));
   const wrap = useRef<HTMLDivElement>(null);
@@ -142,6 +146,32 @@ export function PosterMaker() {
   const [scale, setScale] = useState(0.4);
   const [overflow, setOverflow] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [showBleed, setShowBleed] = useState(false);
+  const [showSafe, setShowSafe] = useState(false);
+  const [showGrid, setShowGrid] = useState(false);
+  const [studioTpl, setStudioTpl] = useState<StudioTemplateId | "classic">("swiss");
+  const [heroMode, setHeroMode] = useState<HeroMode>("visual");
+  const figureAssets = assets.filter((a) => a.kind === "figure" && a.imageDataUrl);
+  const qrTooLong = new TextEncoder().encode(d.qr.trim()).length > 106;
+  const darkInkWarn = !!PALETTES[d.palette]?.dark;
+
+  const pullFromPaper = () => {
+    if (!active) return;
+    const st = getStudyType(active.studyType);
+    setD((x) => ({
+      ...x,
+      kicker: `${st.label.toUpperCase()} · ${st.guideline}`,
+      title: active.meta.title || active.name,
+      authors: active.meta.authors || x.authors,
+      intro: active.meta.researchQuestion || active.meta.objectives || x.intro,
+      conclusion: active.meta.keyFindings || active.meta.resultsNotes.slice(0, 220) || x.conclusion,
+      figures: x.figures.map((f, i) =>
+        figureAssets[i]
+          ? { ...f, kind: "image", title: figureAssets[i].title, src: figureAssets[i].imageDataUrl ?? "", note: figureAssets[i].caption }
+          : f,
+      ),
+    }));
+  };
 
   useLayoutEffect(() => {
     const el = wrap.current;
@@ -321,10 +351,27 @@ export function PosterMaker() {
                 </div>
                 <input className="form-control form-control-sm mb-2" aria-label={`Chart ${k + 1} headline`} value={f.title} onChange={(e) => setFig(k, "title", e.target.value)} />
                 {f.kind === "image" ? (
-                  <div className="d-flex gap-2 mb-2">
+                  <div className="d-flex flex-wrap gap-2 mb-2">
                     <label className="btn btn-outline-primary btn-sm mb-0"><i className="bi bi-upload me-1" />{f.src ? "Replace picture" : "Add picture"}
                       <input type="file" hidden accept="image/png,image/jpeg,image/svg+xml,image/webp" onChange={(e) => { pickFigure(k, e.target.files?.[0]); e.target.value = ""; }} />
                     </label>
+                    {figureAssets.length > 0 && (
+                      <select
+                        className="form-select form-select-sm w-auto"
+                        aria-label={`Use saved chart for Chart ${k + 1}`}
+                        defaultValue=""
+                        onChange={(e) => {
+                          const hit = figureAssets.find((a) => a.id === e.target.value);
+                          if (hit?.imageDataUrl) {
+                            setD((x) => ({ ...x, figures: x.figures.map((fig, j) => (j === k ? { ...fig, kind: "image", title: hit.title, src: hit.imageDataUrl!, note: hit.caption } : fig)) }));
+                          }
+                          e.target.value = "";
+                        }}
+                      >
+                        <option value="">Use project chart…</option>
+                        {figureAssets.map((a) => <option key={a.id} value={a.id}>{a.title}</option>)}
+                      </select>
+                    )}
                     {f.src && <button type="button" className="btn btn-outline-secondary btn-sm" onClick={() => setFig(k, "src", "")} aria-label={`Remove chart ${k + 1} picture`}><i className="bi bi-x-lg" /></button>}
                   </div>
                 ) : (
@@ -357,12 +404,51 @@ export function PosterMaker() {
       <div className="col-xl-7 order-1 order-xl-2">
         <div className="poster-stage">
           <div className="d-flex flex-wrap gap-2 align-items-center mb-2">
-            <button type="button" className="btn btn-primary btn-sm" onClick={() => window.print()}><i className="bi bi-printer me-1" />Print or save as PDF (A0)</button>
-            <button type="button" className="btn btn-outline-secondary btn-sm" onClick={exportJson}><i className="bi bi-download me-1" />{saved ? "Saved" : "Save poster file"}</button>
-            <label className="btn btn-outline-secondary btn-sm mb-0"><i className="bi bi-folder2-open me-1" />Open poster file
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => window.print()}><i className="bi bi-printer me-1" />Print / PDF (A0)</button>
+            {active && (
+              <button type="button" className="btn btn-outline-primary btn-sm" onClick={pullFromPaper} title="Pull title, authors, question, and charts from active project">
+                <i className="bi bi-magic me-1" />Pull from paper
+              </button>
+            )}
+            <button type="button" className="btn btn-outline-secondary btn-sm" onClick={exportJson}><i className="bi bi-download me-1" />{saved ? "Saved" : "Save file"}</button>
+            <label className="btn btn-outline-secondary btn-sm mb-0"><i className="bi bi-folder2-open me-1" />Open
               <input type="file" hidden accept=".json,application/json" onChange={(e) => { importJson(e.target.files?.[0]); e.target.value = ""; }} />
             </label>
           </div>
+          {/* Photoshop / InDesign Canvas Guides & Preflight Strip */}
+          <div className="d-flex flex-wrap gap-2 align-items-center mb-2 p-2 rounded border bg-body-tertiary small">
+            <span className="fw-semibold text-body-secondary me-1"><i className="bi bi-grid-3x3 me-1" />Guides:</span>
+            <button type="button" className={`btn btn-sm py-0 px-2 ${showBleed ? "btn-danger" : "btn-outline-secondary"}`} aria-pressed={showBleed} onClick={() => setShowBleed((v) => !v)}>Bleed 3mm</button>
+            <button type="button" className={`btn btn-sm py-0 px-2 ${showSafe ? "btn-info" : "btn-outline-secondary"}`} aria-pressed={showSafe} onClick={() => setShowSafe((v) => !v)}>Safe zone</button>
+            <button type="button" className={`btn btn-sm py-0 px-2 ${showGrid ? "btn-primary" : "btn-outline-secondary"}`} aria-pressed={showGrid} onClick={() => setShowGrid((v) => !v)}>12-col grid</button>
+            <div className="ms-auto d-flex flex-wrap gap-1">
+              <span className={`badge ${overflow ? "text-bg-warning" : "text-bg-success-subtle text-success-emphasis"}`}>
+                <i className={`bi ${overflow ? "bi-exclamation-triangle" : "bi-check-circle"} me-1`} />{overflow ? "Overflow" : "Fits A0"}
+              </span>
+              {qrTooLong && <span className="badge text-bg-warning">QR &gt; 106 bytes</span>}
+              {darkInkWarn && studioTpl === "classic" && <span className="badge text-bg-secondary" title="Full-bleed dark posters use heavy ink on matte stock">High ink</span>}
+            </div>
+          </div>
+
+          {/* 4 Art-Directed Studio Templates + Hero Mode */}
+          <div className="d-flex flex-wrap gap-2 align-items-center mb-2">
+            {STUDIO_TEMPLATES.map((t) => (
+              <button key={t.id} type="button" className={`nd-theme-pill${studioTpl === t.id ? " on" : ""}`} onClick={() => setStudioTpl(t.id)} title={t.desc}>
+                <i className="bi bi-layout-wtf" />{t.name}
+              </button>
+            ))}
+            <button type="button" className={`nd-theme-pill${studioTpl === "classic" ? " on" : ""}`} onClick={() => setStudioTpl("classic")} title="Original 30-skin classic poster layouts">
+              Classic
+            </button>
+            {studioTpl !== "classic" && (
+              <select className="form-select form-select-sm w-auto ms-auto" aria-label="Poster hero mode" value={heroMode} onChange={(e) => setHeroMode(e.target.value as HeroMode)}>
+                <option value="visual">Hero: Figures (non-cascade)</option>
+                <option value="metrics">Hero: Key metrics</option>
+                <option value="cascade">Hero: Study flow cascade</option>
+              </select>
+            )}
+          </div>
+
           {overflow && (
             <motion.div className="alert alert-warning py-2 small mb-2" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} role="status">
               <i className="bi bi-exclamation-triangle me-1" />Some content runs past the edge of the poster. Shorten the longest text or drop a chart.
@@ -370,14 +456,23 @@ export function PosterMaker() {
           )}
           <div ref={wrap} className="poster-frame shadow" style={{ height: H * scale }}>
             <div ref={sheet} className="poster-sheet" style={{ transform: `scale(${scale})` }}>
-              <AnimatePresence initial={false} mode="popLayout">
-                <motion.div key={`${d.palette}-${d.font}-${d.square}-${d.layout}-${d.motif}`} initial={{ opacity: 0, scale: 0.985, filter: "blur(6px)" }} animate={{ opacity: 1, scale: 1, filter: "blur(0px)" }} exit={{ opacity: 0 }} transition={{ duration: 0.4, ease: [0.2, 0.8, 0.2, 1] }}>
-                  <Sheet d={d} />
+              <AnimatePresence initial={false} mode="wait">
+                <motion.div key={`${studioTpl}-${heroMode}-${d.palette}-${d.font}-${d.square}-${d.layout}-${d.motif}`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.16 }}>
+                  {studioTpl === "classic" ? <Sheet d={d} /> : <StudioPosterSheet d={d} template={studioTpl} heroMode={heroMode} />}
                 </motion.div>
               </AnimatePresence>
+              {showBleed && <div className="nd-guide-bleed" aria-hidden="true" />}
+              {showSafe && <div className="nd-guide-safe" aria-hidden="true" />}
+              {showGrid && <div className="nd-guide-grid" aria-hidden="true">{Array.from({ length: 12 }).map((_, i) => <span key={i} />)}</div>}
             </div>
           </div>
-          {createPortal(<div className="poster-print" aria-hidden="true"><style>{"@page{size:841mm 1189mm;margin:0}"}</style><Sheet d={d} still /></div>, document.body)}
+          {createPortal(
+            <div className="poster-print" aria-hidden="true">
+              <style>{"@page{size:841mm 1189mm;margin:0}"}</style>
+              {studioTpl === "classic" ? <Sheet d={d} still /> : <StudioPosterSheet d={d} template={studioTpl} heroMode={heroMode} />}
+            </div>,
+            document.body,
+          )}
           <p className="small text-body-secondary mt-2 mb-0"><i className="bi bi-lock-fill me-1" />The poster stays on this device. Your words are kept as a draft in this browser; pictures are not, so save a poster file to keep them. On a screen the charts animate in; print shows the finished poster.</p>
         </div>
       </div>

@@ -1,5 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
 import { FONTS, PALETTES, chartColours, type Palette, LAYOUTS } from "./posterThemes";
+import { qrMatrix, qrSvgPath } from "./qr";
 
 // The poster: five designed A0 layouts built from the same blocks. A header with a choice of
 // background pattern, the key numbers, a "flow" (every record as a dot, a zoom onto the
@@ -337,7 +338,27 @@ const Quote = ({ d }: { d: Poster }) => <><div className="eyebrow">What this mea
 const Acts = ({ acts, cls = "acts" }: { acts: string[]; cls?: string }) => (acts.length ? <><div className="eyebrow">What would change it</div><div className={cls}>{acts.slice(0, 4).map((a, k) => <div key={k}>{a}</div>)}</div></> : null);
 const Panel = ({ d, acts }: { d: Poster; acts: string[] }) => <div className="panel"><Quote d={d} /><Acts acts={acts} /></div>;
 const Low = ({ d, steps, acts }: Parts) => <section className="low"><div className="why"><Why d={d} /><Steps steps={steps} /></div><Panel d={d} acts={acts} /></section>;
-const Foot = ({ d }: { d: Poster }) => <footer className="ft"><div>{d.refs}</div><div>{d.ack}</div><div className="qr">{d.qr}</div></footer>;
+function Foot({ d }: { d: Poster }) {
+  const mat = d.qr.trim() ? qrMatrix(d.qr.trim()) : null;
+  const svg = mat ? qrSvgPath(mat) : null;
+  return (
+    <footer className="ft">
+      <div>{d.refs}</div>
+      <div>{d.ack}</div>
+      {svg ? (
+        <div className="nd-qr-wrap" title={d.qr}>
+          <svg viewBox={`-4 -4 ${svg.size + 8} ${svg.size + 8}`} width="96" height="96" shapeRendering="crispEdges" role="img" aria-label={`QR code: ${d.qr}`}>
+            <rect x="-4" y="-4" width={svg.size + 8} height={svg.size + 8} fill="#ffffff" />
+            <path d={svg.d} fill="#111827" />
+          </svg>
+          <span className="nd-qr-label">{d.qr.replace(/^https?:\/\//, "").slice(0, 26)}</span>
+        </div>
+      ) : (
+        <div className="qr">{d.qr || "Add DOI or URL for QR"}</div>
+      )}
+    </footer>
+  );
+}
 
 /** Cascade: the flow as the hero, under a header with the numbers on a floating card. */
 function Cascade(p: Parts) {

@@ -97,8 +97,8 @@ function aggregate(v: number[], a: Agg): number {
   if (!v.length) return NaN;
   if (a === "sum") return v.reduce((s, x) => s + x, 0);
   if (a === "mean") return v.reduce((s, x) => s + x, 0) / v.length;
-  if (a === "min") return Math.min(...v);
-  if (a === "max") return Math.max(...v);
+  if (a === "min") { let m = v[0]; for (let i = 1; i < v.length; i++) if (v[i] < m) m = v[i]; return m; }
+  if (a === "max") { let m = v[0]; for (let i = 1; i < v.length; i++) if (v[i] > m) m = v[i]; return m; }
   const s = [...v].sort((p, q) => p - q);
   const h = (s.length - 1) / 2;
   return (s[Math.floor(h)] + s[Math.ceil(h)]) / 2;

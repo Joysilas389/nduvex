@@ -133,7 +133,7 @@ export function SampleSizeTool() {
                     <input id={`ss-${f.k}`} type="number" className="form-control" step={f.step ?? (f.pct ? 0.1 : "any")} min={0}
                       value={rec[f.k] === null ? "" : f.pct ? +((rec[f.k] as number) * 100).toFixed(4) : (rec[f.k] as number)}
                       placeholder={f.optional ? "Large" : undefined}
-                      onChange={(e) => { const raw = e.target.value; if (raw === "") { if (f.optional) set(f.k, null); return; } const v = Number(raw); set(f.k, f.pct ? v / 100 : v); }} />
+                      onChange={(e) => { const raw = e.target.value; if (raw === "") { set(f.k, f.optional ? null : 0); return; } const v = Number(raw); if (Number.isFinite(v)) set(f.k, f.pct ? v / 100 : v); }} />
                     {f.pct && <span className="input-group-text">%</span>}
                   </div>
                   <div className="form-text mt-1">{f.help}</div>

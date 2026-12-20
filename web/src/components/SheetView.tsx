@@ -105,7 +105,7 @@ export function SheetView({ p, file }: { p: DatasetProfile; file: File | null })
   };
 
   if (!canGrid) {
-    return <div className="alert alert-secondary">The full grid is available for delimited text files. For this file, use the Data preview tab.</div>;
+    return <div className="alert alert-secondary">The full grid is available for delimited text files. For this file, use the Raw preview tab.</div>;
   }
   if (state.kind === "error") return <div className="alert alert-danger">Could not open the grid: {state.msg}</div>;
   if (state.kind === "indexing") {
