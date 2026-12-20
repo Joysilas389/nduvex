@@ -6,7 +6,7 @@ import { useProject } from "../../project/store";
 import { getStudyType } from "../../project/studyTemplates";
 import { FONTS, LAYOUTS, MOTIFS, PALETTES, PRESETS, type Palette } from "./posterThemes";
 import { H, Sheet, W, type ChartKind, type Figure, type Outcome, type Poster, type Stat } from "./PosterSheet";
-import { STUDIO_TEMPLATES, StudioPosterSheet, type HeroMode, type StudioTemplateId } from "./PosterTemplates";
+import { STUDIO_TEMPLATES, StudioPosterSheet, TEMPLATE_CATEGORIES, TemplateThumb, type HeroMode, type StudioTemplateId, type TemplateCategory } from "./PosterTemplates";
 
 // A conference poster builder. Everything stays in this browser: pictures are read as
 // data URLs, drafts are kept in localStorage without pictures, and print gives a vector PDF.
@@ -151,6 +151,8 @@ export function PosterMaker() {
   const [showGrid, setShowGrid] = useState(false);
   const [studioTpl, setStudioTpl] = useState<StudioTemplateId | "classic">("swiss");
   const [heroMode, setHeroMode] = useState<HeroMode>("visual");
+  const [tplCat, setTplCat] = useState<TemplateCategory>("All");
+  const [useCustomPal, setUseCustomPal] = useState(false);
   const figureAssets = assets.filter((a) => a.kind === "figure" && a.imageDataUrl);
   const qrTooLong = new TextEncoder().encode(d.qr.trim()).length > 106;
   const darkInkWarn = !!PALETTES[d.palette]?.dark;
@@ -430,23 +432,70 @@ export function PosterMaker() {
             </div>
           </div>
 
-          {/* 4 Art-Directed Studio Templates + Hero Mode */}
-          <div className="d-flex flex-wrap gap-2 align-items-center mb-2">
-            {STUDIO_TEMPLATES.map((t) => (
-              <button key={t.id} type="button" className={`nd-theme-pill${studioTpl === t.id ? " on" : ""}`} onClick={() => setStudioTpl(t.id)} title={t.desc}>
-                <i className="bi bi-layout-wtf" />{t.name}
-              </button>
-            ))}
-            <button type="button" className={`nd-theme-pill${studioTpl === "classic" ? " on" : ""}`} onClick={() => setStudioTpl("classic")} title="Original 30-skin classic poster layouts">
-              Classic
-            </button>
-            {studioTpl !== "classic" && (
-              <select className="form-select form-select-sm w-auto ms-auto" aria-label="Poster hero mode" value={heroMode} onChange={(e) => setHeroMode(e.target.value as HeroMode)}>
-                <option value="visual">Hero: Figures (non-cascade)</option>
-                <option value="metrics">Hero: Key metrics</option>
-                <option value="cascade">Hero: Study flow cascade</option>
-              </select>
-            )}
+          {/* 12 Art-Directed Studio Templates Gallery + Category Filters */}
+          <div className="mb-2 p-2 rounded border bg-body-tertiary">
+            <div className="d-flex flex-wrap gap-1 align-items-center mb-2">
+              <span className="small fw-semibold me-1"><i className="bi bi-grid-1x2 me-1 text-primary" />Templates ({STUDIO_TEMPLATES.length + 1})</span>
+              {TEMPLATE_CATEGORIES.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  className={`btn btn-sm py-0 px-2 rounded-pill ${tplCat === cat ? "btn-primary" : "btn-outline-secondary"}`}
+                  style={{ fontSize: ".75rem" }}
+                  onClick={() => setTplCat(cat)}
+                >
+                  {cat}
+                </button>
+              ))}
+              {studioTpl !== "classic" && (
+                <div className="ms-auto d-flex flex-wrap gap-2 align-items-center">
+                  <div className="form-check form-switch mb-0 small">
+                    <input id="pm-recolor" className="form-check-input" type="checkbox" checked={useCustomPal} onChange={(e) => setUseCustomPal(e.target.checked)} />
+                    <label className="form-check-label" htmlFor="pm-recolor">Use palette</label>
+                  </div>
+                  <select className="form-select form-select-sm w-auto py-0" style={{ fontSize: ".75rem" }} aria-label="Poster hero mode" value={heroMode} onChange={(e) => setHeroMode(e.target.value as HeroMode)}>
+                    <option value="visual">Hero: Figures</option>
+                    <option value="metrics">Hero: Key metrics</option>
+                    <option value="cascade">Hero: Study flow</option>
+                  </select>
+                </div>
+              )}
+            </div>
+            <div className="nd-tpl-gallery" role="listbox" aria-label="Poster templates">
+              {STUDIO_TEMPLATES.filter((t) => tplCat === "All" || t.category === tplCat).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="option"
+                  aria-selected={studioTpl === t.id}
+                  className={`nd-tpl-card${studioTpl === t.id ? " on" : ""}`}
+                  onClick={() => setStudioTpl(t.id)}
+                  title={t.desc}
+                >
+                  <TemplateThumb id={t.id} />
+                  <span className="lh-sm overflow-hidden">
+                    <span className="d-block small fw-semibold text-truncate">{t.name}</span>
+                    <span className="d-block text-body-secondary text-truncate" style={{ fontSize: ".68rem" }}>{t.vibe}</span>
+                  </span>
+                </button>
+              ))}
+              {tplCat === "All" && (
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={studioTpl === "classic"}
+                  className={`nd-tpl-card${studioTpl === "classic" ? " on" : ""}`}
+                  onClick={() => setStudioTpl("classic")}
+                  title="Original 30-skin classic poster layouts"
+                >
+                  <LayoutIcon k={d.layout} />
+                  <span className="lh-sm overflow-hidden">
+                    <span className="d-block small fw-semibold text-truncate">Classic</span>
+                    <span className="d-block text-body-secondary text-truncate" style={{ fontSize: ".68rem" }}>30 skin variants</span>
+                  </span>
+                </button>
+              )}
+            </div>
           </div>
 
           {overflow && (
@@ -457,8 +506,8 @@ export function PosterMaker() {
           <div ref={wrap} className="poster-frame shadow" style={{ height: H * scale }}>
             <div ref={sheet} className="poster-sheet" style={{ transform: `scale(${scale})` }}>
               <AnimatePresence initial={false} mode="wait">
-                <motion.div key={`${studioTpl}-${heroMode}-${d.palette}-${d.font}-${d.square}-${d.layout}-${d.motif}`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.16 }}>
-                  {studioTpl === "classic" ? <Sheet d={d} /> : <StudioPosterSheet d={d} template={studioTpl} heroMode={heroMode} />}
+                <motion.div key={`${studioTpl}-${heroMode}-${useCustomPal ? d.palette : "def"}-${d.font}-${d.square}-${d.layout}-${d.motif}`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.16 }}>
+                  {studioTpl === "classic" ? <Sheet d={d} /> : <StudioPosterSheet d={d} template={studioTpl} heroMode={heroMode} paletteOverride={useCustomPal ? PALETTES[d.palette] : null} />}
                 </motion.div>
               </AnimatePresence>
               {showBleed && <div className="nd-guide-bleed" aria-hidden="true" />}
@@ -469,7 +518,7 @@ export function PosterMaker() {
           {createPortal(
             <div className="poster-print" aria-hidden="true">
               <style>{"@page{size:841mm 1189mm;margin:0}"}</style>
-              {studioTpl === "classic" ? <Sheet d={d} still /> : <StudioPosterSheet d={d} template={studioTpl} heroMode={heroMode} />}
+              {studioTpl === "classic" ? <Sheet d={d} still /> : <StudioPosterSheet d={d} template={studioTpl} heroMode={heroMode} paletteOverride={useCustomPal ? PALETTES[d.palette] : null} />}
             </div>,
             document.body,
           )}
