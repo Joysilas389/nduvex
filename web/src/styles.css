@@ -170,10 +170,10 @@ td.missing { color: var(--bs-secondary-color) !important; font-style: italic; ba
 .studio-label { position: relative; display: flex; align-items: center; gap: 10px; }
 .studio-label > i { font-size: 1.15rem; color: var(--bs-primary); }
 .studio-label small { color: var(--text-secondary); font-size: 11.5px; }
-@media (max-width: 575.98px) {
-  .studio-switch { display: flex; }
-  .studio-btn { flex: 1 1 0; min-width: 0; padding: 8px 4px; text-align: center; }
-  .studio-label { flex-direction: column; gap: 2px; font-size: 13px; }
+@media (max-width: 767.98px) {
+  .studio-switch { display: flex; width: 100%; }
+  .studio-btn { flex: 1 1 0; min-width: 0; padding: 9px 4px; text-align: center; }
+  .studio-label { flex-direction: column; gap: 3px; font-size: 12.5px; }
 }
 
 /* Analytics studio */
@@ -732,6 +732,12 @@ td.missing { color: var(--bs-secondary-color) !important; font-style: italic; ba
 @media (prefers-reduced-motion: reduce) {
   .nd-scroll-rail, .nd-instrument-glow { display: none; }
 }
+
+/* Fluid responsive hero scale for phone, tablet & desktop */
+.nd-hero-title { font-size: clamp(1.85rem, 4.4vw, 3rem); line-height: 1.12; letter-spacing: -0.025em; }
+.nd-hero-lede { font-size: clamp(0.95rem, 1.5vw, 1.12rem); line-height: 1.55; max-width: 56ch; }
+.nd-landing .drop-icon { width: 52px; height: 52px; font-size: 24px; }
+
 
 
 

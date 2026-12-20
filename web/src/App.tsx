@@ -147,9 +147,9 @@ function AppShell({ studio, setStudio }: { studio: Studio; setStudio: (s: Studio
       </nav>
 
       <main className="container-xl py-3 py-md-4 flex-grow-1">
-        <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+        <div className="d-flex flex-column flex-lg-row align-items-stretch align-items-lg-center justify-content-between gap-2 mb-3">
           <StudioSwitch value={studio} onChange={setStudio} />
-          <span className="badge rounded-pill bg-success-subtle text-success-emphasis border border-success-subtle py-2 px-3 d-none d-lg-inline-flex align-items-center" title="The engine runs in your browser. Files stay on your device.">
+          <span className="badge rounded-pill bg-success-subtle text-success-emphasis border border-success-subtle py-2 px-3 d-none d-lg-inline-flex align-items-center align-self-center" title="The engine runs in your browser. Files stay on your device.">
             <i className="bi bi-shield-lock-fill me-1" />Local & private
           </span>
         </div>

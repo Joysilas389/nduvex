@@ -12,7 +12,7 @@ const STUDIOS: { key: Studio; label: string; note: string; icon: string }[] = [
 /** Switch between NDUVEX studios; the active pill slides between them. */
 export function StudioSwitch({ value, onChange }: { value: Studio; onChange: (s: Studio) => void }) {
   return (
-    <div className="studio-switch mb-4" role="tablist" aria-label="Studio">
+    <div className="studio-switch mb-0" role="tablist" aria-label="Studio">
       {STUDIOS.map((s) => {
         const on = s.key === value;
         return (
