@@ -35,7 +35,7 @@ jobs:
         working-directory: web
         env:
           # The address of the AI proxy (not a secret: the DeepSeek key lives only in the proxy).
-          VITE_AI_PROXY: ${{ vars.AI_PROXY_URL }}
+          VITE_AI_PROXY: ${{ vars.AI_PROXY_URL || 'https://nduvex-ai.joysilas389.workers.dev' }}
         run: |
           npm run wasm
           npm run samples
