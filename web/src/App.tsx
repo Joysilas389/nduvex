@@ -6,7 +6,7 @@ import type { DatasetProfile } from "./types";
 import { Landing } from "./components/Landing";
 import { LogoMark, Wordmark } from "./components/Logo";
 import { ProgressView, overall, type ProgressState } from "./components/ProgressView";
-import { ProfileView } from "./components/ProfileView";
+import { ProfileView, type Version } from "./components/ProfileView";
 import { StudioSwitch, type Studio } from "./components/StudioSwitch";
 import { AnalyseStudio } from "./components/analyse/AnalyseStudio";
 import { ResearchStudio } from "./components/research/ResearchStudio";
@@ -29,10 +29,13 @@ function useTheme(): [string, () => void] {
 export default function App() {
   const [view, setView] = useState<View>({ kind: "landing" });
   const [studio, setStudio] = useState<Studio>("clean");
+  // The original file, then each cleaned copy, newest last.
+  const [versions, setVersions] = useState<Version[]>([]);
   const [theme, toggle] = useTheme();
   const cancel = useRef<(() => void) | null>(null);
 
   const run = (input: File) => {
+    setVersions([]);
     cancel.current?.();
     cancel.current = null;
     if (isOldExcel(input)) {
@@ -64,6 +67,7 @@ export default function App() {
           return { kind: "working", p: next };
         });
       } else if (m.type === "done") {
+        setVersions((v) => (v.length && v[v.length - 1].file === file ? v : [...v, { file, log: null }]));
         setView({ kind: "done", profile: m.profile, ms: m.ms, file });
       } else {
         setView({ kind: "error", message: m.message, file: file.name });
@@ -106,7 +110,9 @@ export default function App() {
             ) : studio === "analyse" ? (
               <AnalyseStudio p={view.kind === "done" ? view.profile : null} file={view.kind === "done" ? view.file : null} onFile={run} />
             ) : view.kind === "done" ? (
-              <ProfileView p={view.profile} ms={view.ms} file={view.file} onReset={() => setView({ kind: "landing" })} />
+              <ProfileView p={view.profile} ms={view.ms} file={view.file} onReset={() => setView({ kind: "landing" })} versions={versions}
+                onApply={(f, log) => { setVersions((v) => [...v, { file: f, log }]); profile(f); }}
+                onUndo={versions.length > 1 ? () => { const prev = versions[versions.length - 2]; setVersions((v) => v.slice(0, -1)); profile(prev.file); } : undefined} />
             ) : (
               <Landing onFile={run} />
             )}
