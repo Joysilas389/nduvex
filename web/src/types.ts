@@ -122,3 +122,17 @@ export type ChartData =
   | { shape: "scatter"; x: string; y: string; points: [number, number, number][]; sampled: boolean; total: number; fits: ChartFit[] }
   | { shape: "series"; date: string; value: string | null; period: string; periods: string[]; values: (number | null)[][]; n: number[][] };
 export interface ChartResult { groups: string[]; group_by: string | null; rows_used: number; rows_left_out: number; data: ChartData }
+export interface PTest { name: string; statistic_name: string; statistic: number; df?: number; p: number; note: string }
+export type PairedResult =
+  | { kind: "numbers"; first_mean: number; second_mean: number; first_sd: number; second_sd: number; mean_diff: number; sd_diff: number; ci: [number, number]; median_diff: number; dz: number; pairs: [number, number][]; t: PTest; wilcoxon: PTest; lead: "t" | "wilcoxon" }
+  | { kind: "labels"; levels: string[]; counts: number[][]; agreement: number; kappa: number; kappa_ci: [number, number]; mcnemar?: PTest };
+export interface Paired { first: string; second: string; n: number; rows_left_out: number; result: PairedResult; warnings: string[] }
+export interface KMStep { t: number; at_risk: number; events: number; censored: number; s: number; lo: number; hi: number }
+export interface KMCurve { group: string; n: number; events: number; expected: number; median: number | null; median_ci: [number | null, number | null]; steps: KMStep[] }
+export interface Survival { time_label: string; event: string; event_values: string[]; event_levels: [string, number][]; group_by: string | null; curves: KMCurve[]; logrank?: PTest; n: number; rows_left_out: number; warnings: string[] }
+export interface EpiMeasure { key: string; name: string; value: number; lo: number; hi: number; percent: boolean }
+export interface Epi {
+  mode: "association" | "diagnostic"; exposure: string; outcome: string; exposed: string[]; cases: string[];
+  exposure_levels: [string, number][]; outcome_levels: [string, number][]; table: [[number, number], [number, number]]; n: number; rows_left_out: number;
+  measures: EpiMeasure[]; tests: PTest[]; strata_by: string | null; strata: { name: string; table: [[number, number], [number, number]]; odds_ratio: EpiMeasure; risk_ratio: EpiMeasure }[]; adjusted: EpiMeasure[]; warnings: string[];
+}

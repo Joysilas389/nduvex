@@ -138,7 +138,7 @@ pub fn compare_bytes(name: String, bytes: Vec<u8>, spec: &[u8]) -> String {
 }
 
 /// Run an analysis task on a file held in linear memory. `spec` is JSON
-/// `{"task": "compare" | "regress" | "chart", "spec": {...}}`. Takes
+/// `{"task": "compare" | "regress" | "chart" | "paired" | "survival" | "epi", "spec": {...}}`. Takes
 /// ownership of the data buffer, like [`nduvex_profile`].
 ///
 /// # Safety
@@ -194,6 +194,9 @@ pub fn task_bytes(name: String, bytes: Vec<u8>, spec: &[u8]) -> String {
         "compare" => run!(a::compare, a::CompareSpec),
         "regress" => run!(a::regress, a::RegressSpec),
         "chart" => run!(a::chart, a::ChartSpec),
+        "paired" => run!(a::paired, a::PairedSpec),
+        "survival" => run!(a::survival, a::SurvivalSpec),
+        "epi" => run!(a::epi, a::EpiSpec),
         other => error_json(&format!("unknown task '{other}'")),
     }
 }
@@ -240,10 +243,16 @@ mod tests {
         assert!(j.contains("\"terms\""), "{j}");
         let j = super::task_bytes(
             "t.csv".into(),
-            csv,
+            csv.clone(),
             br#"{"task":"chart","spec":{"x":{"name":"x","kind":"number"},"group":"g"}}"#,
         );
         assert!(j.contains("\"shape\":\"numbers\""), "{j}");
+        let j = super::task_bytes(
+            "t.csv".into(),
+            csv.clone(),
+            br#"{"task":"paired","spec":{"kind":"number","first":"x","second":"y"}}"#,
+        );
+        assert!(j.contains("\"wilcoxon\""), "{j}");
     }
 
     #[test]

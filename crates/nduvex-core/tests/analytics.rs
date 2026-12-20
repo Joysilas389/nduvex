@@ -122,3 +122,64 @@ fn regression_and_charts_on_clinical() {
     assert_eq!(values[0].iter().sum::<f64>() as u64, c.rows_used);
     assert_eq!(c.rows_used + c.rows_left_out, 1173);
 }
+
+fn public(name: &str) -> Source {
+    Source::path(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../testdata/public")
+            .join(name),
+    )
+}
+
+/// PBC trial (Mayo Clinic): D-penicillamine against placebo made no
+/// difference to survival. Reference: scipy.stats.logrank and ecdf.
+#[test]
+fn survival_on_pbc_matches_scipy() {
+    use nduvex_core::analyse::{survival, SurvivalSpec};
+    let src = public("pbc.csv");
+    let tok = tokens(&src);
+    let spec: SurvivalSpec = serde_json::from_value(serde_json::json!({
+        "time": "time", "event": "status", "event_values": ["2"], "group": "trt", "missing_tokens": tok
+    }))
+    .unwrap();
+    let r = survival(&src, &IngestOptions::default(), &spec).unwrap();
+    assert_eq!(
+        r.curves.len(),
+        2,
+        "{:?}",
+        r.curves.iter().map(|c| &c.group).collect::<Vec<_>>()
+    );
+    assert_eq!(r.n, 312);
+    let lr = r.logrank.unwrap();
+    assert!(
+        (lr.statistic - 0.1017054740048963).abs() < 1e-9,
+        "{}",
+        lr.statistic
+    );
+    assert!((lr.p - 0.749792518855278).abs() < 1e-9);
+    let spec = SurvivalSpec {
+        group: None,
+        ..spec
+    };
+    let all = survival(&src, &IngestOptions::default(), &spec).unwrap();
+    assert_eq!(all.n, 418);
+    assert_eq!(all.curves[0].median, Some(3395.0));
+}
+
+/// Drive-through testing and a positive COVID result. Reference: statsmodels Table2x2.
+#[test]
+fn two_by_two_on_covid_testing_matches_statsmodels() {
+    use nduvex_core::analyse::{epi, EpiSpec};
+    let src = public("covid_testing.csv");
+    let spec: EpiSpec = serde_json::from_value(serde_json::json!({
+        "mode": "association", "exposure": "drive_thru_ind", "exposed": ["1"],
+        "outcome": "result", "cases": ["positive"]
+    }))
+    .unwrap();
+    let r = epi(&src, &IngestOptions::default(), &spec).unwrap();
+    assert_eq!(r.table, [[479, 7508], [386, 7151]]);
+    let get = |k: &str| r.measures.iter().find(|m| m.key == k).unwrap();
+    assert!((get("odds_ratio").value - 1.1819271878562694).abs() < 1e-12);
+    assert!((get("odds_ratio").lo - 1.0296627214200713).abs() < 1e-9);
+    assert!((get("risk_ratio").value - 1.171016567725663).abs() < 1e-12);
+}
