@@ -83,6 +83,7 @@ fn diamonds_zero_dimensions() {
         .find(|s| s.column == "price")
         .expect("price gap");
     assert!(gap.cut > 1454.0 && gap.cut < 1546.0, "cut at {}", gap.cut);
+    diamonds_row_model_flags_the_zero_dimensions(&p);
 }
 
 fn behaviour<'a>(p: &'a DatasetProfile, col: &str) -> &'a nduvex_core::discover::ColumnBehaviour {
@@ -115,5 +116,51 @@ fn identifiers_and_codes_in_unfamiliar_data() {
     if let Some(p) = load("pbc.csv") {
         // 0 / 0.5 / 1 coded levels sort rows into groups.
         assert!(behaviour(&p, "edema").grouping);
+    }
+}
+
+/// Masked-cell prediction on diamonds: each of x and y is guessed from the
+/// rest of its row. The rows it flags beyond chance are exactly the stones
+/// recorded with that dimension zero.
+fn diamonds_row_model_flags_the_zero_dimensions(p: &DatasetProfile) {
+    for col in ["x", "y"] {
+        let zeros = p
+            .findings
+            .iter()
+            .find(|f| f.method.id == "integrity.placeholder_candidate" && f.variables[0] == col)
+            .expect("zero finding");
+        let mut want = zeros.rows.clone();
+        want.sort_unstable();
+        let m = p
+            .discovery
+            .models
+            .iter()
+            .find(|m| m.column == col)
+            .unwrap_or_else(|| panic!("no row model for {col}"));
+        assert!(m.significant, "{col} model not significant");
+        let mut got = m.rows.clone();
+        got.sort_unstable();
+        assert_eq!(got, want, "{col}");
+    }
+}
+
+/// PBC: the labs of the 106 non-trial cases were not collected, but they
+/// exist, so the row model offers estimates, each inside its own range.
+#[test]
+fn pbc_missing_labs_are_estimated_with_ranges() {
+    let Some(p) = load("pbc.csv") else { return };
+    let m = p
+        .discovery
+        .models
+        .iter()
+        .find(|m| m.column == "copper")
+        .expect("copper model");
+    assert!(m.gaps_by_design.is_none());
+    assert!(m.missing_cells >= 106);
+    assert!(!m.suggestions.is_empty());
+    for s in &m.suggestions {
+        let v: f64 = s.predicted.parse().unwrap();
+        let (lo, hi) = (s.low.unwrap(), s.high.unwrap());
+        assert!(lo <= v && v <= hi, "{v} outside {lo}..{hi}");
     }
 }

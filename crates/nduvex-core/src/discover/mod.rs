@@ -33,6 +33,7 @@ pub mod iforest;
 pub mod mixture;
 pub mod outside;
 pub mod patterns;
+pub mod predict;
 pub mod reading;
 pub mod spikes;
 pub mod stats;
@@ -130,6 +131,9 @@ pub struct Discovery {
     /// Cells outside their column's form (text in a numeric column).
     #[serde(default)]
     pub outside: Vec<outside::OutsideValues>,
+    /// Each column predicted from the rest of its row (self-supervised).
+    #[serde(default)]
+    pub models: Vec<predict::ColumnModel>,
     /// Rows the models were fitted on.
     pub sample_rows: usize,
     pub rows: u64,
@@ -338,6 +342,31 @@ pub fn discover(
         })
         .and_then(|r| cols.iter().find(|c| c.name == r.columns[0]).map(|c| c.idx));
     let grp = groups::search(&cols, sample, batch);
+    // Columns already fixed exactly by a formula or copy are not modelled
+    // again; copies are never used to predict each other.
+    let explained: Vec<usize> = identities.iter().map(|f| f.target).collect();
+    let copies: Vec<(usize, usize)> = identities
+        .iter()
+        .filter(|f| matches!(f.expr, identity::Expr::Copy(_)))
+        .map(|f| (f.cols[0], f.cols[1]))
+        .collect();
+    let mut row_models = predict::fit(&cols, sample, p, &explained, &copies);
+    let label_text: HashMap<u64, String> = cols
+        .iter()
+        .filter(|c| c.grouping)
+        .flat_map(|c| {
+            p.columns[c.idx]
+                .label_counts
+                .iter()
+                .chain(p.columns[c.idx].top_values.iter())
+                .map(|(t, _)| {
+                    (
+                        crate::profile::sample::text_hash(t.trim(), &p.markers),
+                        t.clone(),
+                    )
+                })
+        })
+        .collect();
 
     // 2. Apply to every row.
     let mut need = Need::new(n_cols);
@@ -361,6 +390,15 @@ pub fn discover(
             match f.enc {
                 iforest::Encoding::Rank(_) => need.num[f.col] = true,
                 iforest::Encoding::Frequency(_) => need.hash[f.col] = true,
+            }
+        }
+    }
+    for m in &row_models {
+        for (c, numeric) in m.needs() {
+            if numeric {
+                need.num[c] = true;
+            } else {
+                need.hash[c] = true;
             }
         }
     }
@@ -405,6 +443,9 @@ pub fn discover(
             }
             for o in outside_list.iter_mut() {
                 o.apply(b, p);
+            }
+            for m in row_models.iter_mut() {
+                m.apply(b, &label_text);
             }
             for (c, col) in collectors.iter_mut() {
                 col.push(&b.text[*c]);
@@ -483,6 +524,26 @@ pub fn discover(
         findings.extend(o.finding());
     }
     outside_list.retain(|o| o.outside > 0);
+    let mut models: Vec<predict::ColumnModel> = row_models.drain(..).map(|m| m.finish()).collect();
+    // Gaps that follow a value of another column exactly are missing by
+    // design (the value does not apply to those rows): the missingness test
+    // found the rule in the data, so nothing is estimated for them. Gaps
+    // that follow another column's gaps are records that were not
+    // collected; their values exist, so they are still estimated.
+    for m in models.iter_mut() {
+        let prefix = format!("'{}' is missing exactly when", m.column);
+        if let Some(r) = rels.iter().find(|r| {
+            r.kind == RelationKind::MissingDependsOn
+                && r.statement.starts_with(&prefix)
+                && !r.statement.contains("(missing)")
+        }) {
+            m.gaps_by_design = Some(r.statement.clone());
+            m.suggestions.clear();
+        }
+    }
+    for m in &models {
+        findings.extend(predict::finding(m));
+    }
     if let Some(f) = groups::finding(&grp) {
         findings.push(f);
     }
@@ -525,6 +586,7 @@ pub fn discover(
             spikes: spike_list,
             separations,
             outside: outside_list,
+            models,
             sample_rows: sample.rows.len(),
             rows: p.rows,
         },

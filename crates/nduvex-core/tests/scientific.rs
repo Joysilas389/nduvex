@@ -337,6 +337,28 @@ fn leading_zero_codes_are_not_quantities() {
     );
 }
 
+/// Pregnancy status is missing exactly for men: the gap is by design, so the
+/// row model must not estimate it. Every finding the Reading cites exists.
+#[test]
+fn clinical_gaps_by_design_are_not_estimated() {
+    let p = run("clinical.csv");
+    let m = p
+        .discovery
+        .models
+        .iter()
+        .find(|m| m.column == "pregnancy_status")
+        .expect("pregnancy_status model");
+    assert!(m.gaps_by_design.as_deref().unwrap_or("").contains("'sex'"));
+    assert!(m.suggestions.is_empty());
+    for para in &p.reading.paragraphs {
+        for s in &para.sentences {
+            for id in &s.findings {
+                assert!(p.findings.iter().any(|f| &f.id == id), "missing {id}");
+            }
+        }
+    }
+}
+
 #[test]
 fn results_are_reproducible() {
     let a = run("orders.csv");

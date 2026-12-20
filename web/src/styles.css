@@ -153,3 +153,10 @@ td.missing { color: var(--bs-secondary-color) !important; font-style: italic; ba
 /* Wordmark: N and X built from blocks, DUVE in type */
 .wordmark { display: inline-flex; align-items: baseline; gap: 0.1em; letter-spacing: 0.04em; line-height: 1; font-size: 1.3rem; }
 .wordmark > svg { color: var(--bs-primary); }
+
+/* Gallery: one living card per column. Off-screen cards skip layout and paint. */
+.portrait { cursor: pointer; content-visibility: auto; contain-intrinsic-size: auto 250px; transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease; border-top: 3px solid var(--fam); }
+.portrait:hover, .portrait:focus-visible { transform: translateY(-3px); box-shadow: 0 .5rem 1.25rem rgba(0,0,0,.12) !important; }
+.portrait:focus-visible { outline: 2px solid var(--bs-primary); outline-offset: 2px; }
+.portrait-chart { min-height: 72px; }
+@media (prefers-reduced-motion: reduce) { .portrait, .portrait:hover { transition: none; transform: none; } }

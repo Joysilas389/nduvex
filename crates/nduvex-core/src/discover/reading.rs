@@ -296,6 +296,23 @@ pub fn read(p: &DatasetProfile) -> Reading {
             findings: ids(by("structure.column_groups")),
         });
     }
+    for m in d
+        .models
+        .iter()
+        .filter(|m| m.missing_cells > 0 && m.gaps_by_design.is_none())
+    {
+        let feats: Vec<String> = m.features.iter().take(3).map(|f| q(&f.0)).collect();
+        s.push(Sentence {
+            text: format!(
+                "The {} missing {} of {} can be estimated from {}; suggestions come with a range and are never written into the data.",
+                num(m.missing_cells),
+                if m.missing_cells == 1 { "cell" } else { "cells" },
+                q(&m.column),
+                list(&feats)
+            ),
+            findings: vec![],
+        });
+    }
     for g in shown.iter().filter(|_| shown.len() <= 3) {
         {
             let names: Vec<String> = g.columns.iter().take(5).map(|c| q(c)).collect();
@@ -363,6 +380,20 @@ pub fn read(p: &DatasetProfile) -> Reading {
         s.push(Sentence {
             text: format!("{} cells of {} are not numbers like the rest ({}); they are kept as written and left out of numeric summaries.", num(o.outside), q(&o.column), list(&toks)),
             findings: ids(by("structure.outside_values").filter(|f| f.variables.contains(&o.column))),
+        });
+    }
+    for m in d.models.iter().filter(|m| m.significant) {
+        let feats: Vec<String> = m.features.iter().take(3).map(|f| q(&f.0)).collect();
+        s.push(Sentence {
+            text: format!(
+                "{} {} of {} cannot be explained by the rest of {} row (predicted from {}), beyond anything chance produces.",
+                num(m.beyond),
+                if m.beyond == 1 { "value" } else { "values" },
+                q(&m.column),
+                if m.beyond == 1 { "its" } else { "their" },
+                list(&feats)
+            ),
+            findings: ids(by("consistency.row_model").filter(|f| f.variables.contains(&m.column))),
         });
     }
     if let Some(a) = &d.anomalies {

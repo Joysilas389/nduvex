@@ -6,7 +6,7 @@ NDUVEX is judged by whether its findings are correct, not by whether its code ru
 
 `scripts/generate_testdata.py` builds three deterministic datasets and records every injected issue in `testdata/*.truth.json`. `crates/nduvex-core/tests/scientific.rs` scores findings against it.
 
-| Dataset | Injected | Phase 1 result |
+| Dataset | Injected | Result |
 |---|---|---|
 | `clinical.csv` (1,173 visits, 400 patients) | `-999` weight sentinels | Found, exact count (29), status Suspicious |
 | | Censored glucose `<20` | Found, exact rows (precision and recall 1), censoring named as explanation |
@@ -15,13 +15,15 @@ NDUVEX is judged by whether its findings are correct, not by whether its code ru
 | | Day-first dates from one site | Found as mixed date formats |
 | | `Female`/`female`/`FEMALE` | Found as label variants |
 | | Mixed missing markers `NA`, `.`, empty | Each marker counted and reported |
-| | Haemoglobin in g/L at one site, length-of-stay mismatches, zero gestational ages | Not yet: needs Phase 2 relationship and unit-mixture analysis |
+| | Haemoglobin in g/L at one site | Found as two separate groups of values, exact rows (117) |
+| | Length-of-stay mismatches | `length_of_stay = discharge_date − admission_date` discovered, its 24 breaking rows exact |
+| | Pregnancy status missing for men | Discovered as missing exactly when sex is male; the row model does not estimate these gaps, because they are missing by design |
 | `genomics.csv` (121 samples × 300 genes, 3 batches) | Duplicate sample | Found |
 | | 1% missing cells | Summarised in one finding (exact count), not 223 per-column findings |
-| | Batch shift, contaminated samples, co-expression modules | Not yet: Phase 3 multivariate methods |
+| | Contaminated samples, co-expression modules | Contaminated samples score above the learned anomaly threshold; 10 modules of 30 genes found as groups that move together |
 | `orders.csv` (3,003 orders) | 3 duplicate rows | Found, exact rows (precision and recall 1) |
 | | Category case variants | Found |
-| | `total ≠ quantity × price × (1 − discount)` on 1.5% of rows | Not yet: Phase 2 |
+| | `total ≠ quantity × price × (1 − discount)` on 1.5% of rows | Formula discovered from the data, its 39 breaking rows exact |
 
 Also tested: undeterminable day/month order is reported as `Undetermined`, zero-padded codes are kept as text, and repeated runs are byte-identical.
 
@@ -31,8 +33,8 @@ Also tested: undeterminable day/month order is reported as `Undetermined`, zero-
 
 | Dataset | What NDUVEX found unaided | Known from the literature? |
 |---|---|---|
-| Mayo Clinic PBC (`survival::pbc`, 418 patients) | 7 variables (treatment, ascites, hepatomegaly, spiders, copper, alk. phosphatase, AST) missing together on the same 106 rows; cholesterol and triglycerides missing together on 134 rows | Yes: 106 patients were not in the randomised trial and only had basic measurements recorded |
-| `ggplot2::diamonds` (53,940 stones) | Zero values in `x` (8), `y` (7), `z` (20) flagged as suspicious | Yes: a physical dimension of 0 mm is a recording error |
+| Mayo Clinic PBC (`survival::pbc`, 418 patients) | 7 variables (treatment, ascites, hepatomegaly, spiders, copper, alk. phosphatase, AST) missing together on the same 106 rows; cholesterol and triglycerides missing together on 134 rows; copper and AST estimated for the missing rows from the other labs, each with a 95% range | Yes: 106 patients were not in the randomised trial and only had basic measurements recorded |
+| `ggplot2::diamonds` (53,940 stones) | Zero values in `x` (8), `y` (7), `z` (20) flagged as suspicious; the row model, guessing `x` and `y` from the rest of each row, flags exactly the same 8 and 7 rows; the empty price band between $1,454 and $1,546 found as a gap | Yes: a physical dimension of 0 mm is a recording error |
 | `MASS::biopsy` (699 samples) | `ID` is an identifier with 54 repeated values | Yes: some patients have several samples |
 | `medicaldata::covid_testing` (15,524 tests) | `payor_group` and `patient_class` missing together on 7,077 rows | Plausibly one administrative source; not confirmed |
 | `palmerpenguins`, `airquality` | Only missingness, correctly | Yes |
