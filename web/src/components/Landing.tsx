@@ -1,7 +1,7 @@
-import { motion } from "motion/react";
+import { motion, useReducedMotion } from "motion/react";
 import { useRef, useState } from "react";
 import type { StudioId } from "../project/types";
-import { EASE_SCI, InstrumentCard, RevealGroup, RevealItem } from "./MotionPrimitives";
+import { EASE_SCI, InstrumentCard } from "./MotionPrimitives";
 
 const SAMPLES = [
   { file: "clinical.csv", title: "Clinical visits", desc: "1,173 rows · repeated patients, units, censoring", icon: "bi-heart-pulse" },
@@ -60,6 +60,7 @@ export function Landing({ onFile, onNavigate }: { onFile: (f: File) => void; onN
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
   const [loading, setLoading] = useState<string | null>(null);
+  const reduce = useReducedMotion();
 
   const loadSample = async (name: string) => {
     setLoading(name);
@@ -73,46 +74,99 @@ export function Landing({ onFile, onNavigate }: { onFile: (f: File) => void; onN
   };
 
   return (
-    <div className="nd-landing">
+    <div className="nd-landing position-relative">
+      {/* Subtle atmospheric ambient orbs — visible on phone, tablet & desktop */}
+      {!reduce && (
+        <div className="nd-aura" aria-hidden="true">
+          <span className="nd-aura-1" />
+          <span className="nd-aura-2" />
+        </div>
+      )}
+
       {/* Hero + Dropzone */}
-      <div className="row g-3 g-lg-4 align-items-stretch py-md-2">
-        <motion.div
-          className="col-12 col-lg-6 d-flex flex-column justify-content-center"
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.35, ease: EASE_SCI }}
-        >
-          <span className="badge bg-primary-subtle text-primary-emphasis rounded-pill px-3 py-2 mb-3 align-self-start text-wrap text-start">
-            <i className="bi bi-shield-lock-fill me-1" />Private · runs in your browser
-          </span>
-          <h1 className="nd-hero-title fw-bold mb-3">
-            From raw data or a <span className="text-primary">research question</span> to a publishable paper.
-          </h1>
-          <p className="text-body-secondary mb-4 nd-hero-lede">
+      <div className="row g-3 g-lg-4 align-items-stretch py-md-2 position-relative">
+        <div className="col-12 col-lg-6 d-flex flex-column justify-content-center">
+          <motion.span
+            className="badge nd-live-pill rounded-pill px-3 py-2 mb-3 align-self-start text-wrap text-start d-inline-flex align-items-center gap-2"
+            initial={reduce ? undefined : { opacity: 0, y: -10, scale: 0.96 }}
+            animate={reduce ? undefined : { opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: 0.45, ease: EASE_SCI }}
+          >
+            <span className="nd-agent-pulse" />
+            <span>Private · runs in your browser</span>
+          </motion.span>
+
+          <motion.h1
+            className="nd-hero-title fw-bold mb-3"
+            initial={reduce ? undefined : { opacity: 0, y: 20 }}
+            animate={reduce ? undefined : { opacity: 1, y: 0 }}
+            transition={{ duration: 0.55, delay: 0.06, ease: EASE_SCI }}
+          >
+            From raw data or a <span className="nd-accent-text">research question</span> to a publishable paper.
+          </motion.h1>
+
+          <motion.p
+            className="text-body-secondary mb-4 nd-hero-lede"
+            initial={reduce ? undefined : { opacity: 0, y: 16 }}
+            animate={reduce ? undefined : { opacity: 1, y: 0 }}
+            transition={{ duration: 0.5, delay: 0.14, ease: EASE_SCI }}
+          >
             One connected workspace with four specialist agents—clean data, run statistics, write code, design questionnaires, and export papers or A0 posters.
-          </p>
-          <div className="d-grid gap-2 d-sm-flex flex-sm-wrap">
-            <button type="button" className="btn btn-primary btn-lg px-4" onClick={() => input.current?.click()}>
+          </motion.p>
+
+          <motion.div
+            className="d-grid gap-2 d-sm-flex flex-sm-wrap"
+            initial={reduce ? undefined : { opacity: 0, y: 14 }}
+            animate={reduce ? undefined : { opacity: 1, y: 0 }}
+            transition={{ duration: 0.45, delay: 0.22, ease: EASE_SCI }}
+          >
+            <motion.button
+              type="button"
+              className="btn btn-primary btn-lg px-4 nd-btn-shimmer"
+              whileTap={reduce ? undefined : { scale: 0.97 }}
+              onClick={() => input.current?.click()}
+            >
               <i className="bi bi-cloud-arrow-up me-2" />Upload dataset
-            </button>
+            </motion.button>
             {onNavigate && (
-              <button type="button" className="btn btn-outline-primary btn-lg px-4" onClick={() => onNavigate("research")}>
+              <motion.button
+                type="button"
+                className="btn btn-outline-primary btn-lg px-4"
+                whileTap={reduce ? undefined : { scale: 0.97 }}
+                onClick={() => onNavigate("research")}
+              >
                 <i className="bi bi-folder-plus me-2" />Start a study
-              </button>
+              </motion.button>
             )}
-          </div>
-        </motion.div>
+          </motion.div>
+
+          {/* Compact animated telemetry strip (immediately visible on mobile & desktop) */}
+          {!reduce && (
+            <motion.div
+              className="nd-telemetry mt-4"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ delay: 0.35, duration: 0.5 }}
+              aria-hidden="true"
+            >
+              <div className="nd-eq">
+                <i /><i /><i /><i /><i /><i /><i />
+              </div>
+              <span className="small text-body-secondary">Local WASM engine · 4 specialist agents synced</span>
+            </motion.div>
+          )}
+        </div>
 
         <motion.div
           className="col-12 col-lg-6"
-          initial={{ opacity: 0, y: 14 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.35, delay: 0.06, ease: EASE_SCI }}
+          initial={reduce ? undefined : { opacity: 0, y: 24, scale: 0.97 }}
+          animate={reduce ? undefined : { opacity: 1, y: 0, scale: 1 }}
+          transition={{ type: "spring", stiffness: 260, damping: 26, delay: 0.12 }}
         >
-          <div className="card nd-card h-100 overflow-hidden">
+          <div className="card nd-card nd-drop-card h-100 overflow-hidden">
             <div className="card-body p-3">
               <div
-                className={`dropzone text-center p-3 p-sm-4${over ? " over" : ""}`}
+                className={`dropzone nd-drop-animated text-center p-3 p-sm-4${over ? " over" : ""}`}
                 role="button"
                 tabIndex={0}
                 aria-label="Choose a data file to profile"
@@ -122,7 +176,13 @@ export function Landing({ onFile, onNavigate }: { onFile: (f: File) => void; onN
                 onDragLeave={() => setOver(false)}
                 onDrop={(e) => { e.preventDefault(); setOver(false); const f = e.dataTransfer.files[0]; if (f) onFile(f); }}
               >
-                <div className="drop-icon mb-2"><i className="bi bi-cloud-arrow-up" /></div>
+                <motion.div
+                  className="drop-icon mb-2"
+                  animate={reduce ? undefined : { y: [0, -5, 0] }}
+                  transition={{ duration: 2.8, repeat: Infinity, ease: "easeInOut" }}
+                >
+                  <i className="bi bi-cloud-arrow-up" />
+                </motion.div>
                 <h2 className="h6 fw-semibold mb-1">Drop a dataset here</h2>
                 <p className="text-body-secondary small mb-2">Files stay on this device. Nothing is uploaded.</p>
                 <div className="d-flex flex-wrap justify-content-center gap-1">
@@ -152,30 +212,41 @@ export function Landing({ onFile, onNavigate }: { onFile: (f: File) => void; onN
         </motion.div>
       </div>
 
-      {/* Single unified 4-area hub (zero duplication!) */}
-      <section className="mt-4 pt-1" aria-label="Workspace areas">
-        <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+      {/* Single unified 4-area hub with live animated data-flow divider */}
+      <section className="mt-4 pt-1 position-relative" aria-label="Workspace areas">
+        <div className="nd-flow-line mb-3" aria-hidden="true">
+          {!reduce && <span className="nd-flow-runner" />}
+        </div>
+
+        <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
           <div className="d-flex align-items-center gap-2">
             <span className="nd-agent-pulse" />
             <h2 className="h6 fw-bold mb-0">Four connected areas</h2>
           </div>
-          <span className="small text-body-secondary">Tap any area to open · agents pass work between them</span>
+          <span className="small text-body-secondary">Tap any area · agents pass work seamlessly</span>
         </div>
 
-        <RevealGroup className="row row-cols-1 row-cols-sm-2 row-cols-lg-4 g-3">
-          {AREAS.map((area) => (
-            <RevealItem className="col" key={area.id}>
-              <InstrumentCard className="card nd-card h-100" onClick={() => onNavigate?.(area.id)}>
+        <div className="row row-cols-1 row-cols-sm-2 row-cols-lg-4 g-3">
+          {AREAS.map((area, i) => (
+            <motion.div
+              className="col"
+              key={area.id}
+              initial={reduce ? undefined : { opacity: 0, y: 20, scale: 0.96 }}
+              animate={reduce ? undefined : { opacity: 1, y: 0, scale: 1 }}
+              transition={{ type: "spring", stiffness: 280, damping: 24, delay: 0.16 + i * 0.07 }}
+            >
+              <InstrumentCard className="card nd-card nd-area-card h-100" onClick={() => onNavigate?.(area.id)}>
                 <div className="card-body d-flex flex-column h-100 p-3">
-                  <div className="d-flex align-items-center gap-2 mb-2">
-                    <span className="nd-pipe-ico" style={{ background: `${area.color}18`, color: area.color }}>
+                  <div className="nd-area-bar" style={{ background: area.color }} aria-hidden="true" />
+                  <div className="d-flex align-items-center gap-2 mb-2 mt-1">
+                    <span className="nd-pipe-ico" style={{ background: `${area.color}20`, color: area.color }}>
                       <i className={`bi ${area.icon}`} />
                     </span>
                     <div className="min-w-0">
                       <div className="fw-bold lh-sm">{area.name}</div>
                       <div className="text-body-secondary" style={{ fontSize: "0.72rem" }}>{area.agent}</div>
                     </div>
-                    <i className="bi bi-arrow-right ms-auto text-body-tertiary small" />
+                    <i className="bi bi-arrow-right ms-auto text-body-tertiary small nd-area-arrow" />
                   </div>
                   <p className="small text-body-secondary mb-3">{area.desc}</p>
                   <div className="d-flex flex-wrap gap-1 mt-auto">
@@ -187,9 +258,9 @@ export function Landing({ onFile, onNavigate }: { onFile: (f: File) => void; onN
                   </div>
                 </div>
               </InstrumentCard>
-            </RevealItem>
+            </motion.div>
           ))}
-        </RevealGroup>
+        </div>
       </section>
     </div>
   );
