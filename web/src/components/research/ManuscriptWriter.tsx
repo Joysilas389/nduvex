@@ -5,6 +5,8 @@ import { FAMILIES, LIMITS, TEMPLATES, type Section, type Template } from "./manu
 import { docx, type Block } from "./docx";
 import { AiAssist } from "../../ai/AiAssist";
 import { STYLES, keysIn, loadLibrary, resolveCitations, type Style } from "./library";
+import { aiStatement, checkOriginality, type Hit } from "./originality";
+import { readLog } from "../../ai/AiAssist";
 
 // The manuscript writer. Pick a study type; each section gives guidance, starter sentences
 // with [blanks] to fill, a word target and the reporting-guideline items it should cover.
@@ -12,8 +14,8 @@ import { STYLES, keysIn, loadLibrary, resolveCitations, type Style } from "./lib
 
 const STORE = "nduvex-manuscript-v1";
 
-type Draft = { tpl: string; limit: number; text: Record<string, string>; ticks: Record<string, boolean>; at: string; style: Style };
-const BLANK: Draft = { tpl: TEMPLATES[0].key, limit: 3500, text: {}, ticks: {}, at: "title", style: "vancouver" };
+type Draft = { tpl: string; limit: number; text: Record<string, string>; ticks: Record<string, boolean>; at: string; style: Style; ai: string[] };
+const BLANK: Draft = { tpl: TEMPLATES[0].key, limit: 3500, text: {}, ticks: {}, at: "title", style: "vancouver", ai: [] };
 
 /** Keep only well-formed values from a stored or opened draft. */
 function clean(v: unknown): Draft {
@@ -23,15 +25,15 @@ function clean(v: unknown): Draft {
   if (o.text && typeof o.text === "object") for (const [k, x] of Object.entries(o.text)) if (typeof x === "string" && /^[a-z]+$/.test(k)) text[k] = x.slice(0, 200_000);
   const ticks: Record<string, boolean> = {};
   if (o.ticks && typeof o.ticks === "object") for (const [k, x] of Object.entries(o.ticks)) if (x === true && /^[a-z-]+:[0-9a-z]+$/.test(k)) ticks[k] = true;
-  return { tpl, text, ticks, limit: LIMITS.includes(o.limit as number) ? (o.limit as number) : BLANK.limit, at: typeof o.at === "string" ? o.at : "title", style: STYLES.some((x) => x.key === o.style) ? (o.style as Style) : BLANK.style };
+  return { tpl, text, ticks, limit: LIMITS.includes(o.limit as number) ? (o.limit as number) : BLANK.limit, at: typeof o.at === "string" ? o.at : "title", style: STYLES.some((x) => x.key === o.style) ? (o.style as Style) : BLANK.style, ai: Array.isArray(o.ai) ? o.ai.filter((x): x is string => typeof x === "string").slice(-200).map((x) => x.slice(0, 8000)) : [] };
 }
 /** Add text to a section of the saved draft: the first Results section unless another is named. */
-export function appendToManuscript(text: string, section?: string) {
+export function appendToManuscript(text: string, section?: string, fromAi = true) {
   const d = load();
   const t = TEMPLATES.find((x) => x.key === d.tpl) ?? TEMPLATES[0];
   const sec = t.sections.find((s) => s.key === section) ?? t.sections.find((s) => s.group === "Results" && s.key !== "flow") ?? t.sections.find((s) => s.group === "Results") ?? t.sections.find((s) => s.key === "introduction") ?? t.sections[0];
   const prev = (d.text[sec.key] ?? "").trimEnd();
-  const next: Draft = { ...d, at: sec.key, text: { ...d.text, [sec.key]: (prev ? `${prev}\n` : "") + text.trim() } };
+  const next: Draft = { ...d, at: sec.key, text: { ...d.text, [sec.key]: (prev ? `${prev}\n` : "") + text.trim() }, ai: fromAi ? [...d.ai, text.trim()].slice(-200) : d.ai };
   try { localStorage.setItem(STORE, JSON.stringify(next)); } catch { /* storage full or blocked */ }
 }
 
@@ -91,6 +93,7 @@ export function ManuscriptWriter() {
   const [library, setLibrary] = useState(loadLibrary);
   const [citing, setCiting] = useState(false);
   const [find, setFind] = useState("");
+  const [hits, setHits] = useState<Hit[] | null>(null);
   const t = TEMPLATES.find((x) => x.key === d.tpl) ?? TEMPLATES[0];
   const sec: Section = t.sections.find((s) => s.key === d.at) ?? t.sections[0];
   const value = d.text[sec.key] ?? "";
@@ -106,6 +109,8 @@ export function ManuscriptWriter() {
     if (on) ticks[`${t.key}:${id}`] = true; else delete ticks[`${t.key}:${id}`];
     return { ...x, ticks };
   });
+  const fromAi = (r: string) => setD((x) => ({ ...x, ai: [...x.ai, r.trim()].slice(-200) }));
+  const check = () => setHits(checkOriginality(t.sections.filter((s) => s.key !== "references").map((s) => ({ title: s.title, text: d.text[s.key] ?? "" })), loadLibrary(), d.ai));
   const note = (m: string) => { setFlash(m); setTimeout(() => setFlash(""), 1800); };
 
   const stats = useMemo(() => {
@@ -218,6 +223,7 @@ export function ManuscriptWriter() {
               <select id="ms-style" className="form-select form-select-sm w-auto" title="Citation style for papers cited from your library" value={d.style} onChange={(e) => setD((x) => ({ ...x, style: e.target.value as Style }))}>
                 {STYLES.map((x) => <option key={x.key} value={x.key}>{x.name}</option>)}
               </select>
+              <button type="button" className="btn btn-outline-primary btn-sm" aria-expanded={!!hits} onClick={() => (hits ? setHits(null) : check())}><i className="bi bi-shield-check me-1" />Check originality</button>
               <button type="button" className="btn btn-primary btn-sm" onClick={exportDocx}><i className="bi bi-file-earmark-word me-1" />Word</button>
               <button type="button" className="btn btn-outline-secondary btn-sm" onClick={() => window.print()}><i className="bi bi-printer me-1" />Print or PDF</button>
               <button type="button" className="btn btn-outline-secondary btn-sm" onClick={exportMd}><i className="bi bi-markdown me-1" />Markdown</button>
@@ -227,6 +233,30 @@ export function ManuscriptWriter() {
               </label>
             </div>
           </div>
+          <AnimatePresence>
+            {hits && (
+              <motion.div className="ms-orig mt-3" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }}>
+                <div className="d-flex flex-wrap align-items-center gap-2 mb-2">
+                  <span className="fw-semibold small"><i className="bi bi-shield-check me-1" />Originality check</span>
+                  <span className={`badge rounded-pill ${hits.some((h) => h.kind === "library") ? "text-bg-danger" : "text-bg-success"}`}>{hits.filter((h) => h.kind === "library").length} sentence{hits.filter((h) => h.kind === "library").length === 1 ? "" : "s"} close to a paper</span>
+                  <span className={`badge rounded-pill ${hits.some((h) => h.kind === "ai") ? "text-bg-warning" : "text-bg-success"}`}>{hits.filter((h) => h.kind === "ai").length} still in the AI draft's words</span>
+                  <button type="button" className="btn btn-link btn-sm ms-auto" onClick={check}>Check again</button>
+                </div>
+                {hits.length === 0 ? <p className="small mb-2">Nothing found. No sentence shares eight or more words in a row with a paper in your library, and no AI text is left unchanged.</p> : (
+                  <div className="list-group list-group-flush small mb-2 ms-orig-list">
+                    {hits.map((h, k) => (
+                      <button key={k} type="button" className="list-group-item list-group-item-action" onClick={() => { const s = t.sections.find((x) => x.title === h.section); if (s) setD((x) => ({ ...x, at: s.key })); }}>
+                        <div className="d-flex gap-2"><span className={`badge ${h.kind === "library" ? "text-bg-danger" : "text-bg-warning"}`}>{Math.round(h.share * 100)}%</span><span className="text-body-secondary">{h.section}</span></div>
+                        <div className="mt-1">{h.sentence}</div>
+                        <div className="text-body-secondary mt-1">{h.kind === "library" ? `Shares wording with @${h.source?.key} (${h.source?.title}). ${h.cited ? "It is cited, but quote it in marks or put it in your own words." : "Rewrite it in your own words and cite the paper."}` : "Mostly the AI draft's wording. Rewrite it in your own voice, and declare AI use."}</div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <p className="small text-body-secondary mb-0">This compares your text with the abstracts in your library and with text added from NDUVEX AI, on this device. It cannot see the wider literature: the journal will run its own similarity check.</p>
+              </motion.div>
+            )}
+          </AnimatePresence>
           <AnimatePresence>{flash && <motion.div className="small text-success mt-2" role="status" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}><i className="bi bi-check2 me-1" />{flash}</motion.div>}</AnimatePresence>
         </div>
       </div>
@@ -283,6 +313,7 @@ export function ManuscriptWriter() {
                     placeholder={sec.key === "references" ? "One reference per line. Papers you cite from your library are added for you when you export." : "Write here, or insert a starter sentence above. Press Next blank to jump to the next [blank]."} />
                   <div className="d-flex flex-wrap gap-2 align-items-center mt-2 small">
                     {undo?.key === sec.key && <button type="button" className="btn btn-outline-warning btn-sm" onClick={() => { setText(undo.text); setUndo(null); note("AI change undone"); }}><i className="bi bi-arrow-counterclockwise me-1" />Undo AI change</button>}
+                    {sec.key === "declarations" && <button type="button" className="btn btn-outline-primary btn-sm" onClick={() => { setText(`${value.trimEnd()}${value.trim() ? "\n" : ""}${aiStatement(readLog())}`); note("AI-use statement added: check it matches what you did"); }}><i className="bi bi-robot me-1" />Add AI-use statement</button>}
                     <button type="button" className="btn btn-outline-primary btn-sm" onClick={nextBlank} disabled={!b}><i className="bi bi-arrow-right-square me-1" />Next blank</button>
                     {sec.key !== "references" && sec.key !== "title" && <button type="button" className="btn btn-outline-primary btn-sm" aria-expanded={citing} onClick={() => { setLibrary(loadLibrary()); setCiting((x) => !x); }}><i className="bi bi-quote me-1" />Cite</button>}
                     <span className="ms-auto">
@@ -319,8 +350,8 @@ export function ManuscriptWriter() {
                       system={`Help write the "${sec.title}" section of a ${t.name.toLowerCase()} reported to ${t.guideline}. ${value.trim() ? "Revise the researcher's text for clarity, order and journal style. Keep every number, fact and citation (including [@key] citations) exactly as given, keep their [blanks], and add a [blank] where a checklist item below is not yet covered." : "Draft the section from the researcher's notes and results. Where something is unknown, leave a [blank]."} Aim for about ${sec.target || 150} words. Return only the section text.`}
                       build={() => [`Section: ${sec.title}${sec.group ? ` (${sec.group})` : ""}`, `Guidance: ${sec.guide}`, secItems.length ? `Checklist items to cover:\n${secItems.map((i) => `- ${i.id}. ${i.text}`).join("\n")}` : "", `My text so far:\n${value.trim() || "[nothing yet: add your notes or results here before sending]"}`].filter(Boolean).join("\n\n")}
                       uses={[
-                        { label: "Replace my text", icon: "bi-arrow-left-right", run: (r) => { setUndo({ key: sec.key, text: value }); setText(r.trim()); } },
-                        { label: "Add below", icon: "bi-plus-lg", run: (r) => { setUndo({ key: sec.key, text: value }); setText(value.trim() ? `${value.trimEnd()}\n${r.trim()}` : r.trim()); } },
+                        { label: "Replace my text", icon: "bi-arrow-left-right", run: (r) => { setUndo({ key: sec.key, text: value }); setText(r.trim()); fromAi(r); } },
+                        { label: "Add below", icon: "bi-plus-lg", run: (r) => { setUndo({ key: sec.key, text: value }); setText(value.trim() ? `${value.trimEnd()}\n${r.trim()}` : r.trim()); fromAi(r); } },
                       ]} />
                   )}
                 </div>

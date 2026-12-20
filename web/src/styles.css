@@ -449,3 +449,5 @@ td.missing { color: var(--bs-secondary-color) !important; font-style: italic; ba
 .pv.lv-caps h2{text-transform:uppercase;letter-spacing:.05em;font-size:24px}
 .pv.lv-caps .pcard h3{text-transform:uppercase;letter-spacing:.04em;font-size:17px}
 .pv.lv-frame::after{content:"";position:absolute;inset:12px;border:3px solid var(--accent);border-radius:calc(var(--r) + 4px);pointer-events:none;z-index:5}
+.ms-orig { overflow: hidden; border-top: 1px solid var(--bs-border-color); padding-top: 12px; }
+.ms-orig-list { max-height: 320px; overflow: auto; }
