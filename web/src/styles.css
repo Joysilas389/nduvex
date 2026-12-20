@@ -225,12 +225,27 @@ td.missing { color: var(--bs-secondary-color) !important; font-style: italic; ba
 .poster-swatch > span { flex: 1; height: 14px; border-radius: 3px; }
 .need-data { border-style: dashed; transition: border-color .15s, background-color .15s; }
 .need-data.over { border-color: var(--bs-primary); background: rgba(var(--bs-primary-rgb), .05); }
-.poster-print { display: none; }
+.poster-print, .ms-print { display: none; }
+.ms-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; border: 2px solid var(--bs-secondary-color); }
+.ms-dot.going { border-color: var(--bs-warning); background: linear-gradient(90deg, var(--bs-warning) 50%, transparent 50%); }
+.ms-dot.done { border-color: var(--bs-success); background: var(--bs-success); }
+.list-group-item.active .ms-dot { border-color: currentColor; }
+.ms-starter { border: 1px dashed var(--bs-border-color); border-radius: 10px; background: var(--bs-tertiary-bg); color: var(--bs-body-color); padding: 8px 12px; font-size: .875rem; line-height: 1.45; transition: border-color .15s, background-color .15s, transform .15s; }
+.ms-starter:hover { border-color: var(--bs-primary); background: var(--bs-body-bg); transform: translateY(-1px); }
+.ms-starter mark { padding: 0 2px; border-radius: 3px; background: rgba(var(--bs-warning-rgb), .28); color: inherit; }
+.ms-text { font-size: 1rem; line-height: 1.6; min-height: 8rem; resize: vertical; }
+.ms-nav .list-group-item { border-left: 0; border-right: 0; }
+.ms-check { max-height: 70vh; overflow: auto; }
 @media print {
-  @page { size: 841mm 1189mm; margin: 0; }
   body:has(.poster-print) > *:not(.poster-print) { display: none !important; }
   body:has(.poster-print) { margin: 0; }
   body:has(.poster-print) .poster-print { display: block; position: fixed; top: 0; left: 0; width: 1190px; height: 1684px; transform: scale(2.6706); transform-origin: top left; }
+  body:has(.ms-print) > *:not(.ms-print) { display: none !important; }
+  body:has(.ms-print) .ms-print { display: block; color: #000; font: 12pt/2 Georgia, "Times New Roman", serif; }
+  .ms-print h1 { font-size: 18pt; line-height: 1.3; margin: 0 0 18pt; }
+  .ms-print h2 { font-size: 14pt; margin: 18pt 0 6pt; break-after: avoid; }
+  .ms-print h3 { font-size: 12pt; font-style: italic; margin: 12pt 0 4pt; break-after: avoid; }
+  .ms-print p { margin: 0 0 8pt; }
   .poster-print, .poster-print * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
 

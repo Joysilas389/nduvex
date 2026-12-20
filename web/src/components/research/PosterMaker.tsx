@@ -351,7 +351,7 @@ export function PosterMaker() {
               </AnimatePresence>
             </div>
           </div>
-          {createPortal(<div className="poster-print" aria-hidden="true"><Sheet d={d} still /></div>, document.body)}
+          {createPortal(<div className="poster-print" aria-hidden="true"><style>{"@page{size:841mm 1189mm;margin:0}"}</style><Sheet d={d} still /></div>, document.body)}
           <p className="small text-body-secondary mt-2 mb-0"><i className="bi bi-lock-fill me-1" />The poster stays on this device. Your words are kept as a draft in this browser; pictures are not, so save a poster file to keep them. On a screen the charts animate in; print shows the finished poster.</p>
         </div>
       </div>

@@ -5,7 +5,7 @@ export type Studio = "clean" | "analyse" | "research";
 const STUDIOS: { key: Studio; label: string; note: string; icon: string }[] = [
   { key: "clean", label: "Clean", note: "Understand the data", icon: "bi-stars" },
   { key: "analyse", label: "Analyse", note: "Tests, tables, sample size", icon: "bi-graph-up-arrow" },
-  { key: "research", label: "Research", note: "Posters and writing", icon: "bi-journal-text" },
+  { key: "research", label: "Research", note: "Papers and posters", icon: "bi-journal-text" },
 ];
 
 /** Switch between NDUVEX studios; the active pill slides between them. */
