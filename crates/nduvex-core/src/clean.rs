@@ -182,14 +182,15 @@ fn squash(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// A number written plainly, without float noise (at most 6 decimals).
+/// A number written plainly: 12 significant digits, which removes float
+/// noise from arithmetic (11.400000000000002 becomes 11.4) without cutting
+/// the precision of recorded values.
 pub fn fmt_num(x: f64) -> String {
-    let s = format!("{:.6}", x);
-    let s = s.trim_end_matches('0').trim_end_matches('.');
-    if s == "-0" {
+    let r: f64 = format!("{x:.11e}").parse().unwrap_or(x);
+    if r == 0.0 {
         "0".into()
     } else {
-        s.to_string()
+        r.to_string()
     }
 }
 

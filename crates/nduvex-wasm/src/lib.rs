@@ -198,6 +198,7 @@ pub fn task_bytes(name: String, bytes: Vec<u8>, spec: &[u8]) -> String {
         "survival" => run!(a::survival, a::SurvivalSpec),
         "epi" => run!(a::epi, a::EpiSpec),
         "clean" => run!(nduvex_core::clean::clean, nduvex_core::clean::CleanSpec),
+        "typed" => run!(nduvex_core::typed::typed, nduvex_core::typed::TypedSpec),
         other => error_json(&format!("unknown task '{other}'")),
     }
 }

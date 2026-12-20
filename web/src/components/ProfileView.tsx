@@ -13,10 +13,11 @@ import { StructureView } from "./StructureView";
 import { GalleryView } from "./GalleryView";
 import { CleanView, type CleanLog } from "./CleanView";
 import { ReportView } from "./ReportView";
+import { TypesView } from "./TypesView";
 import { AiAssist } from "../ai/AiAssist";
 import { profileSummary } from "../ai/payloads";
 
-type Tab = "overview" | "report" | "clean" | "gallery" | "data" | "structure" | "columns" | "findings" | "missing" | "correlations" | "preview";
+type Tab = "overview" | "types" | "report" | "clean" | "gallery" | "data" | "structure" | "columns" | "findings" | "missing" | "correlations" | "preview";
 
 export type Version = { file: File; log: CleanLog | null };
 
@@ -34,6 +35,7 @@ export function ProfileView({ p, ms, file, onReset, versions = [], onApply, onUn
     { key: "data", label: "Data", icon: "bi-table" },
     { key: "structure", label: "Structure", icon: "bi-diagram-3", count: p.discovery?.relationships.length || undefined },
     { key: "columns", label: "Columns", icon: "bi-layout-three-columns", count: p.columns.length },
+    { key: "types", label: "Types", icon: "bi-type" },
     { key: "findings", label: "Findings", icon: "bi-flag", count: p.findings.length },
     ...(onApply ? [{ key: "clean" as Tab, label: "Cleaning plan", icon: "bi-magic" }] : []),
     { key: "missing", label: "Missingness", icon: "bi-grid-3x3" },
@@ -139,6 +141,7 @@ export function ProfileView({ p, ms, file, onReset, versions = [], onApply, onUn
         {tab === "structure" && <StructureView p={p} openFinding={openFinding} />}
         {tab === "columns" && <ColumnsView p={p} selected={col} onSelect={setCol} openFinding={openFinding} />}
         {tab === "findings" && <FindingsView p={p} focus={focus} />}
+        {tab === "types" && <TypesView key={p.source.fingerprint} p={p} file={file} onApply={onApply ? (f, log) => { onApply(f, log); setTab("overview"); } : undefined} />}
         {tab === "report" && <ReportView p={p} log={versions.length > 1 ? cleaningLog(versions) : ""} openFinding={openFinding} />}
         {tab === "clean" && onApply && <CleanView key={p.source.fingerprint} p={p} file={file} onApply={(f, log) => { onApply(f, log); setTab("overview"); }} />}
         {tab === "missing" && <MissingnessView p={p} />}
