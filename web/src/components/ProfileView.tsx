@@ -12,10 +12,11 @@ import { SheetView } from "./SheetView";
 import { StructureView } from "./StructureView";
 import { GalleryView } from "./GalleryView";
 import { CleanView, type CleanLog } from "./CleanView";
+import { ReportView } from "./ReportView";
 import { AiAssist } from "../ai/AiAssist";
 import { profileSummary } from "../ai/payloads";
 
-type Tab = "overview" | "clean" | "gallery" | "data" | "structure" | "columns" | "findings" | "missing" | "correlations" | "preview";
+type Tab = "overview" | "report" | "clean" | "gallery" | "data" | "structure" | "columns" | "findings" | "missing" | "correlations" | "preview";
 
 export type Version = { file: File; log: CleanLog | null };
 
@@ -28,6 +29,7 @@ export function ProfileView({ p, ms, file, onReset, versions = [], onApply, onUn
   const suspicious = p.findings.filter((f) => f.status === "suspicious" || f.status === "confirmed_problem").length;
   const tabs: { key: Tab; label: string; icon: string; count?: number }[] = [
     { key: "overview", label: "Overview", icon: "bi-speedometer2" },
+    { key: "report", label: "Readiness", icon: "bi-clipboard2-check" },
     { key: "gallery", label: "Gallery", icon: "bi-grid-1x2" },
     { key: "data", label: "Data", icon: "bi-table" },
     { key: "structure", label: "Structure", icon: "bi-diagram-3", count: p.discovery?.relationships.length || undefined },
@@ -137,6 +139,7 @@ export function ProfileView({ p, ms, file, onReset, versions = [], onApply, onUn
         {tab === "structure" && <StructureView p={p} openFinding={openFinding} />}
         {tab === "columns" && <ColumnsView p={p} selected={col} onSelect={setCol} openFinding={openFinding} />}
         {tab === "findings" && <FindingsView p={p} focus={focus} />}
+        {tab === "report" && <ReportView p={p} log={versions.length > 1 ? cleaningLog(versions) : ""} openFinding={openFinding} />}
         {tab === "clean" && onApply && <CleanView key={p.source.fingerprint} p={p} file={file} onApply={(f, log) => { onApply(f, log); setTab("overview"); }} />}
         {tab === "missing" && <MissingnessView p={p} />}
         {tab === "correlations" && <CorrelationView p={p} />}
