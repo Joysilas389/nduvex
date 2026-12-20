@@ -106,7 +106,8 @@ impl Collector {
                     }
                 }
                 let mut ex: Vec<&(Vec<String>, u64, String)> = vals.iter().collect();
-                ex.sort_by_key(|e| std::cmp::Reverse(e.1));
+                // Most common first; equal counts in text order, so runs repeat exactly.
+                ex.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.2.cmp(&b.2)));
                 Pattern {
                     pattern: p,
                     coverage: count as f64 / analysed.max(1) as f64,
@@ -115,7 +116,11 @@ impl Collector {
                 }
             })
             .collect();
-        pats.sort_by_key(|p| std::cmp::Reverse(p.count));
+        pats.sort_by(|a, b| {
+            b.count
+                .cmp(&a.count)
+                .then_with(|| a.pattern.cmp(&b.pattern))
+        });
         pats.truncate(MAX_PATTERNS);
         ColumnPatterns {
             column: name.to_string(),

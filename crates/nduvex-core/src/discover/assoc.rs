@@ -10,7 +10,7 @@
 //! corrected over every pair tried; the same statistic with rows paired at
 //! random is reported alongside as a null.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use super::{shifted, stats, Col, RelationKind, Relationship, ALPHA};
 use crate::findings::{Category, Evidence, Finding, Status, Support};
@@ -71,7 +71,8 @@ fn table(group: &[u64], miss: &[bool], null: bool) -> Vec<(u64, (u64, u64))> {
         e.1 += 1;
     }
     let mut v: Vec<_> = t.into_iter().collect();
-    v.sort_by_key(|x| std::cmp::Reverse(x.1 .1));
+    // Largest groups first; equal sizes by key, so runs repeat exactly.
+    v.sort_by(|a, b| b.1 .1.cmp(&a.1 .1).then(a.0.cmp(&b.0)));
     v
 }
 
@@ -260,7 +261,8 @@ pub(crate) fn shifts(cols: &[Col], s: &RowSampler, p: &DatasetProfile) -> Vec<Re
         let mut hits: Vec<(String, f64, Vec<(String, f64)>)> = Vec::new();
         for (qi, b) in quant.iter().enumerate() {
             let r = &ranks[qi];
-            let mut sums: HashMap<u64, (f64, f64, Vec<f64>)> = HashMap::new();
+            // Ordered maps: sums over them then run in the same order every time.
+            let mut sums: BTreeMap<u64, (f64, f64, Vec<f64>)> = BTreeMap::new();
             let mut n = 0.0;
             for i in 0..r.len() {
                 if r[i].is_finite() && g[i] != 0 {
@@ -282,7 +284,7 @@ pub(crate) fn shifts(cols: &[Col], s: &RowSampler, p: &DatasetProfile) -> Vec<Re
                 .map(|i| s.values[b.idx][i])
                 .collect();
             let sr = stats::ranks(&sub);
-            let mut rs: HashMap<u64, (f64, f64)> = HashMap::new();
+            let mut rs: BTreeMap<u64, (f64, f64)> = BTreeMap::new();
             for (j, i) in (0..r.len())
                 .filter(|&i| r[i].is_finite() && g[i] != 0)
                 .enumerate()

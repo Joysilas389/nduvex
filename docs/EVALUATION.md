@@ -52,3 +52,28 @@ Paired tests match SciPy 1.18 (`ttest_rel`, `wilcoxon` in its exact, permutation
 ## 4. Performance
 
 See the benchmark table in [ARCHITECTURE.md](ARCHITECTURE.md#6-computational-and-performance-strategy). Reproduce with `benchmarks/run.sh`.
+
+## 5. Comparison with ydata-profiling
+
+`benchmarks/compare_tools.py` runs NDUVEX and ydata-profiling 4.18 (minimal mode, with the duplicate-row check turned on) on the three synthetic datasets, and counts an injected issue as found only when a tool reports that issue on the right column. A generic alert such as "skewed" or "high correlation" does not count. Rows are checked against the truth file where the tool lists rows.
+
+| Dataset | Injected issue | NDUVEX | ydata-profiling |
+|---|---|---|---|
+| clinical | -999 weight sentinels | yes, 29/29 rows | no |
+| clinical | Censored glucose such as <20 | yes, 11/11 rows | no |
+| clinical | Haemoglobin in g/L at one site | yes, 117/117 rows | no |
+| clinical | Day-first dates from one site | yes | no |
+| clinical | Female / female / FEMALE | yes | no |
+| clinical | length_of_stay ≠ discharge − admission | yes, 24/24 rows | no |
+| clinical | Pregnancy status missing for men | yes | partly (reports missing values only) |
+| orders | 3 duplicate rows | yes | yes |
+| orders | Category case variants | yes | no |
+| orders | total ≠ quantity × price × (1 − discount) | yes, 39/39 rows | no |
+| genomics | Duplicate sample | yes | yes |
+| genomics | Contaminated samples | yes | no |
+| | **Issues named** | **12 of 12** | **2 of 12** |
+
+The comparison has a bias: these datasets were built together with NDUVEX, so they test the kinds of problems NDUVEX was designed to find. ydata-profiling aims at a descriptive report, not at these checks.
+
+On speed, ydata-profiling in minimal mode is faster: 2.6 s for the million-row benchmark against 6.5 s for NDUVEX. It needs much more memory, though: 847 MB peak against 116 MB. On the small datasets, both take between 0.1 and 1.3 s.
+

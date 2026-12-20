@@ -64,15 +64,20 @@ Each column carries a ranked list of `Candidate { kind, support, evidence }` (fo
 * **Deterministic**: seeded sampling, stable finding ids (hash of method and subject), so the same input gives byte-identical output.
 * **Adaptive by design**: methods declare `approximate: true` when they sample or sketch, and checks with quadratic cost declare caps (co-missingness compares at most 512 columns, and says so).
 
-Measured on the first benchmark (`benchmarks/run.sh`, 4 vCPU cloud container, 12-column mixed CSV, release build):
+Measured with `benchmarks/run.sh` (4 vCPU cloud container, 12-column mixed CSV, release build). Profiling alone (Phase 1) took 1.0 s for a million rows; the full run now also does discovery: relationships, row models and the anomaly forest, which stream over every row.
 
-| Rows | File | Time | Throughput | Peak memory |
-|---:|---:|---:|---:|---:|
-| 100,000 | 6.9 MB | 0.14 s | 50 MB/s | 44 MB |
-| 1,000,000 | 70 MB | 1.00 s | 70 MB/s | 90 MB |
-| 5,000,000 | 355 MB | 5.4 s | 66 MB/s | 249 MB |
+| Rows | File | Phase 1 profile only | Full run before Phase 7 | Full run after Phase 7 | Peak memory |
+|---:|---:|---:|---:|---:|---:|
+| 100,000 | 6.9 MB | 0.14 s | 3.4 s | 1.6 s | 77 MB |
+| 1,000,000 | 70 MB | 1.00 s | 29 s | 6.5 s | 116 MB |
 
-Memory grows with rows mainly through the duplicate index (about 8 bytes per distinct row plus hash-map overhead) and the missingness bitmaps (1 bit per cell). Next optimisations, to be justified by profiling: parallel CSV decoding by byte ranges, an external-memory duplicate index for very large inputs, and skipping per-token parsing for Parquet columns with known types.
+Phase 7 found by timing each method that scoring every row with the row models and the anomaly forest took over 90% of the run. Three changes, none of which changes a result (output checked identical on the million-row benchmark):
+
+* Row models compute each row's error first and make report text only for flagged values, with no allocation per row.
+* Prediction trees are packed into 12-byte nodes with leaf values in one array, so walking them touches less memory (twice as fast on one thread, which is what the browser has).
+* Rows are scored in parallel with Rayon where threads exist; counts, examples and suggestions are then gathered in row order, so the output does not depend on thread timing.
+
+In the browser (one thread), a 100,000-row file now takes about 3.2–4.0 s against 4.1–4.9 s before. Memory grows with rows mainly through the duplicate index (about 8 bytes per distinct row plus hash-map overhead) and the missingness bitmaps (1 bit per cell). Next optimisations, to be justified by profiling: parallel CSV decoding by byte ranges, an external-memory duplicate index for very large inputs, and skipping per-token parsing for Parquet columns with known types.
 
 ## 7. Answers to the critical architectural questions
 
@@ -126,7 +131,7 @@ The interface is to be built to the standard of a world-class senior front-end e
 | A2 | Regression: linear with classical or HC1 robust errors, logistic by IRLS with odds ratios, likelihood-ratio test and pseudo R²; label predictors as dummies against the most common level; complete cases with the count left out (`analyse/regress.rs`) | Done; more models follow the coverage tracker |
 | A3 | Chart studio: the engine summarises any variable pair (distributions with box, KDE and mean CI; counts; scatter with fits; series and epidemic curves; `analyse/chart.rs`); the app suggests figures for the data with the paper section they serve, and exports SVG or PNG at 300/600 dpi at journal column widths in colour-blind-safe or greyscale palettes | Done |
 | A4 | Paired tests (paired t, Wilcoxon signed-rank with SciPy's exact, permutation and normal methods, McNemar, Cohen's kappa), survival (Kaplan–Meier with Greenwood log-log bands, Brookmeyer–Crowley median intervals, log-rank across up to 8 groups, time from a column or two dates) and 2×2 epidemiology (risks, risk and odds ratios, risk difference, attributable fractions, Mantel–Haenszel with a confounding check, diagnostic accuracy with Wilson intervals) in `analyse/{paired,survival,epi}.rs` | Done |
-| 7 | Optimisation and comparative benchmarks | |
+| 7 | Optimisation and comparative benchmarks | Done: discovery 3–4× faster on 4 threads and about 20% faster in the browser with identical output (§6); `benchmarks/compare_tools.py` compares findings and time with ydata-profiling ([EVALUATION.md](EVALUATION.md#5-comparison-with-ydata-profiling)) |
 
 ## 12. Key technical risks
 
