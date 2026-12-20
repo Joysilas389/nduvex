@@ -77,6 +77,11 @@ export function ProfileView({ p, ms, file, onReset }: { p: DatasetProfile; ms: n
         <AiAssist studio="Clean" label="Explain this data with AI" task="explain profile" compact
           system="Explain this dataset profile to the researcher. First, in two or three sentences, what the data appears to hold. Then the data-quality problems that matter most for analysis, in order of importance, each with why it matters and a cleaning step the researcher could consider. Never advise deleting records without a stated reason, and say which steps need a check against source records."
           build={() => profileSummary(p)} />
+        <div className="mt-2">
+          <AiAssist studio="Clean" label="Suggest study questions and paper types with AI" task="suggest study" compact
+            system="From this dataset profile, suggest three to five research questions the data could answer, ordered from most to least feasible. For each: the question in one sentence; the study design it fits (cross-sectional, cohort, case-control, diagnostic accuracy, trial or qualitative) and the reporting guideline (STROBE, STARD, CONSORT or SRQR); the outcome and main exposure columns by name; the analysis to run; and one limitation the data imposes. Then say which question would make the strongest paper and why. Use only columns that appear in the profile; if a needed variable is missing, say so."
+            build={() => profileSummary(p)} />
+        </div>
       </div>
 
       <div className="row row-cols-2 row-cols-md-3 row-cols-xl-6 g-3 mb-4">
