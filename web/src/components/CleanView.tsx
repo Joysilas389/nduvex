@@ -58,7 +58,8 @@ export function suggest(p: DatasetProfile): Item[] {
       case "profile.whitespace":
         if (c) out.push(item({ op: "trim", columns: f.variables }, f.title, "finding"));
         break;
-      case "harmonize.label_variants": {
+      case "harmonize.label_variants":
+      case "harmonize.label_behaviour": {
         const groups = ev(f, "variant groups") as [string, number][][] | undefined;
         if (!c || !Array.isArray(groups)) break;
         const map: Record<string, string> = {};

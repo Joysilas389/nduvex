@@ -37,6 +37,7 @@ pub mod predict;
 pub mod reading;
 pub mod spikes;
 pub mod stats;
+pub mod variants;
 
 use std::collections::HashMap;
 
@@ -134,6 +135,9 @@ pub struct Discovery {
     /// Each column predicted from the rest of its row (self-supervised).
     #[serde(default)]
     pub models: Vec<predict::ColumnModel>,
+    /// Labels that look and behave like a more common label of their column.
+    #[serde(default)]
+    pub variants: Vec<variants::Variant>,
     /// Rows the models were fitted on.
     pub sample_rows: usize,
     pub rows: u64,
@@ -547,6 +551,8 @@ pub fn discover(
     if let Some(f) = groups::finding(&grp) {
         findings.push(f);
     }
+    let label_variants = variants::search(&cols, p, sample);
+    findings.extend(variants::findings(&label_variants, approximate));
     let mut pats = Vec::new();
     for c in text_cols {
         if let Some(col) = collectors.remove(&c) {
@@ -587,6 +593,7 @@ pub fn discover(
             separations,
             outside: outside_list,
             models,
+            variants: label_variants,
             sample_rows: sample.rows.len(),
             rows: p.rows,
         },
