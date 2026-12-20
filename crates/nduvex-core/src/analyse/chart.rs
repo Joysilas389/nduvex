@@ -412,13 +412,17 @@ pub fn chart(source: &Source, opts: &IngestOptions, spec: &ChartSpec) -> Result<
                 ("month", |d| civil_from_days(d)[..7].to_string())
             };
             let mut idx: HashMap<String, usize> = HashMap::new();
-            let mut keys: Vec<String> = days
-                .iter()
-                .map(|d| key(*d as i64))
-                .collect::<HashSet<_>>()
-                .into_iter()
-                .collect();
-            keys.sort();
+            // Every period from the first to the last, empty ones included:
+            // a time axis that skips quiet periods misleads.
+            let mut keys: Vec<String> = Vec::new();
+            if lo.is_finite() && hi.is_finite() {
+                for d in lo as i64..=hi as i64 {
+                    let kk = key(d);
+                    if keys.last() != Some(&kk) {
+                        keys.push(kk);
+                    }
+                }
+            }
             for (i, kk) in keys.iter().enumerate() {
                 idx.insert(kk.clone(), i);
             }
@@ -635,7 +639,9 @@ mod tests {
             panic!()
         };
         assert_eq!(period, "day");
-        assert_eq!(periods.len(), 4);
+        // 4 dates across 9 days: the quiet days stay on the axis as zeros.
+        assert_eq!(periods.len(), 9);
+        assert_eq!(values[0].iter().filter(|v| **v > 0.0).count(), 4);
         assert_eq!(values[0].iter().sum::<f64>(), 6.0);
         let c = chart(
             &src(D),
