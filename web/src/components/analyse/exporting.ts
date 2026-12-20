@@ -34,12 +34,56 @@ export function downloadCsv(name: string, header: string[], rows: TRow[]) {
   save(name, new Blob(["\ufeff" + csv], { type: "text/csv" }));
 }
 
+/** Theme values for print: charts always leave in the light theme. */
+function printVars(): CSSStyleDeclaration {
+  const probe = document.createElement("div");
+  probe.setAttribute("data-bs-theme", "light");
+  probe.style.display = "none";
+  document.body.appendChild(probe);
+  const css = getComputedStyle(probe);
+  setTimeout(() => probe.remove(), 0);
+  return css;
+}
+
+/** Serialise an SVG with its theme variables written in and a fixed size. */
+function standalone(svg: SVGSVGElement): string {
+  const css = printVars();
+  const vb = svg.viewBox.baseVal;
+  // Every chart animation ends at the element's natural state, so dropping
+  // motion's in-flight styles gives the finished figure even mid-animation.
+  const copy = svg.cloneNode(true) as SVGSVGElement;
+  copy.querySelectorAll<SVGElement>("*").forEach((el) => {
+    el.style.removeProperty("transform");
+    el.style.removeProperty("opacity");
+    if (el.hasAttribute("pathLength")) ["pathLength", "stroke-dasharray", "stroke-dashoffset"].forEach((a) => el.removeAttribute(a));
+  });
+  // Resolve twice: a variable can point at another variable.
+  let src = new XMLSerializer().serializeToString(copy);
+  for (let i = 0; i < 2; i++) src = src.replace(/var\((--[\w-]+)\)/g, (_, v: string) => css.getPropertyValue(v).trim() || "#888");
+  return src.replace(/^<svg([^>]*?) width="[^"]*"/, "<svg$1").replace(/^<svg/, `<svg width="${vb.width}" height="${vb.height}"`);
+}
+
 /** Save an SVG chart with its theme colours written in, so it opens anywhere. */
 export function downloadSvg(svg: SVGSVGElement, name: string) {
-  const css = getComputedStyle(document.documentElement);
-  let src = new XMLSerializer().serializeToString(svg);
-  src = src.replace(/var\((--[\w-]+)\)/g, (_, v: string) => css.getPropertyValue(v).trim() || "#888");
+  save(name, new Blob([`<?xml version="1.0" encoding="UTF-8"?>\n${standalone(svg)}`], { type: "image/svg+xml" }));
+}
+
+/** Save a chart as PNG at print resolution: `widthMm` wide at `dpi` dots per inch. */
+export async function downloadPng(svg: SVGSVGElement, name: string, dpi = 300, widthMm = 85) {
   const vb = svg.viewBox.baseVal;
-  src = src.replace(/^<svg([^>]*?) width="[^"]*"/, "<svg$1").replace(/^<svg/, `<svg width="${vb.width}" height="${vb.height}"`);
-  save(name, new Blob([`<?xml version="1.0" encoding="UTF-8"?>\n${src}`], { type: "image/svg+xml" }));
+  const src = standalone(svg);
+  const px = Math.round((widthMm / 25.4) * dpi);
+  const scale = px / vb.width;
+  const img = new Image();
+  // A data URL, not a blob: the page's security policy allows only 'self' and data: images.
+  img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(src)}`;
+  await img.decode();
+  const canvas = document.createElement("canvas");
+  canvas.width = px;
+  canvas.height = Math.round(vb.height * scale);
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  canvas.toBlob((b) => b && save(name, b), "image/png");
 }

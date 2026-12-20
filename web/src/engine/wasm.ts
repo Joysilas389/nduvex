@@ -7,6 +7,7 @@ export interface Exports {
   nduvex_alloc(len: number): number;
   nduvex_profile(data: number, len: number, name: number, nameLen: number): number;
   nduvex_compare(data: number, len: number, name: number, nameLen: number, spec: number, specLen: number): number;
+  nduvex_task(data: number, len: number, name: number, nameLen: number, spec: number, specLen: number): number;
   nduvex_sample_size(spec: number, specLen: number): number;
   nduvex_free_result(ptr: number): void;
 }

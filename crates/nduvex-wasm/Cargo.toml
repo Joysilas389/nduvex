@@ -13,5 +13,6 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 nduvex-core = { path = "../nduvex-core", default-features = false }
+serde.workspace = true
 serde_json.workspace = true
 bytes.workspace = true

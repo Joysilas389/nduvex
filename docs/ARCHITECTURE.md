@@ -123,6 +123,8 @@ The interface is to be built to the standard of a world-class senior front-end e
 | 5 | WebAssembly bindings and the GitHub Pages application with GlassBox | Done: profile, Data grid, Structure, column Gallery, findings inspector, missingness map, correlations |
 | 6 | Reports, readiness assessments | |
 | A1 | Analytics studio: group comparisons (Table 1) with Welch, rank, chi-square and Fisher tests, effect sizes and Holm correction; sample size for proportions and means with design effect and non-response (`nduvex-core/src/analyse`) | Started; see the product roadmap for the analytics and research studios |
+| A2 | Regression: linear with classical or HC1 robust errors, logistic by IRLS with odds ratios, likelihood-ratio test and pseudo R²; label predictors as dummies against the most common level; complete cases with the count left out (`analyse/regress.rs`) | Done; more models follow the coverage tracker |
+| A3 | Chart studio: the engine summarises any variable pair (distributions with box, KDE and mean CI; counts; scatter with fits; series and epidemic curves; `analyse/chart.rs`); the app suggests figures for the data with the paper section they serve, and exports SVG or PNG at 300/600 dpi at journal column widths in colour-blind-safe or greyscale palettes | Done |
 | 7 | Optimisation and comparative benchmarks | |
 
 ## 12. Key technical risks

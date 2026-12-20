@@ -137,6 +137,67 @@ pub fn compare_bytes(name: String, bytes: Vec<u8>, spec: &[u8]) -> String {
     }
 }
 
+/// Run an analysis task on a file held in linear memory. `spec` is JSON
+/// `{"task": "compare" | "regress" | "chart", "spec": {...}}`. Takes
+/// ownership of the data buffer, like [`nduvex_profile`].
+///
+/// # Safety
+/// As for [`nduvex_compare`].
+#[no_mangle]
+pub unsafe extern "C" fn nduvex_task(
+    data: *mut u8,
+    data_len: usize,
+    name: *const u8,
+    name_len: usize,
+    spec: *const u8,
+    spec_len: usize,
+) -> *mut u8 {
+    let bytes = Vec::from_raw_parts(data, data_len, data_len);
+    let name = String::from_utf8_lossy(std::slice::from_raw_parts(name, name_len)).into_owned();
+    to_result(task_bytes(
+        name,
+        bytes,
+        std::slice::from_raw_parts(spec, spec_len),
+    ))
+}
+
+#[derive(serde::Deserialize)]
+struct Task {
+    task: String,
+    spec: serde_json::Value,
+}
+
+/// Safe core of [`nduvex_task`].
+pub fn task_bytes(name: String, bytes: Vec<u8>, spec: &[u8]) -> String {
+    use nduvex_core::analyse as a;
+    let t: Task = match serde_json::from_slice(spec) {
+        Ok(t) => t,
+        Err(e) => return error_json(&format!("bad request: {e}")),
+    };
+    let src = Source::bytes(name, bytes::Bytes::from(bytes));
+    let o = IngestOptions::default();
+    fn out<T: serde::Serialize>(r: nduvex_core::Result<T>) -> String {
+        match r {
+            Ok(v) => serde_json::to_string(&v).unwrap_or_else(|e| error_json(&e.to_string())),
+            Err(e) => error_json(&e.to_string()),
+        }
+    }
+    macro_rules! run {
+        ($f:path, $ty:ty) => {
+            match serde_json::from_value::<$ty>(t.spec) {
+                Ok(s) => out($f(&src, &o, &s)),
+                Err(e) => error_json(&format!("bad request: {e}")),
+            }
+        };
+    }
+    match t.task.as_str() {
+        "compare" => run!(a::compare, a::CompareSpec),
+        "regress" => run!(a::regress, a::RegressSpec),
+        "chart" => run!(a::chart, a::ChartSpec),
+        other => error_json(&format!("unknown task '{other}'")),
+    }
+}
+
 /// Sample size from a JSON [`nduvex_core::analyse::SampleSizeSpec`].
 ///
 /// # Safety
@@ -170,6 +231,19 @@ mod tests {
         assert_eq!(v["rows"], 3);
         let e = super::profile_bytes("t.parquet".into(), b"nope".to_vec());
         assert!(e.contains("error"));
+    }
+
+    #[test]
+    fn runs_tasks() {
+        let csv = b"g,x,y\na,1,2\na,2,4.2\na,3,5.9\nb,4,8.1\nb,5,10\nb,6,12.2\n".to_vec();
+        let j = super::task_bytes("t.csv".into(), csv.clone(), br#"{"task":"regress","spec":{"model":"linear","outcome":"y","predictors":[{"name":"x","kind":"number"}]}}"#);
+        assert!(j.contains("\"terms\""), "{j}");
+        let j = super::task_bytes(
+            "t.csv".into(),
+            csv,
+            br#"{"task":"chart","spec":{"x":{"name":"x","kind":"number"},"group":"g"}}"#,
+        );
+        assert!(j.contains("\"shape\":\"numbers\""), "{j}");
     }
 
     #[test]

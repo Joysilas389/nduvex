@@ -40,3 +40,5 @@ function call<T>(msg: Request): Promise<T> {
 export const compareGroups = <T,>(file: File, spec: unknown) => call<T>({ kind: "compare", file, spec });
 /** Sample size for a study design. */
 export const sampleSize = <T,>(spec: unknown) => call<T>({ kind: "sample_size", spec });
+/** Run an analysis task ("regress", "chart", ...) on a file, on this device. */
+export const runTask = <T,>(file: File, task: string, spec: unknown) => call<T>({ kind: "task", file, spec: { task, spec } });
