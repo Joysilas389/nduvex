@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from "motion/react";
 import { useRef, useState } from "react";
 import { AiAssist } from "../../ai/AiAssist";
+import { PROXY } from "../../ai/client";
 import { resultsSummary } from "../../ai/payloads";
 import { appendToManuscript } from "../research/ManuscriptWriter";
 import type { DatasetProfile } from "../../types";
@@ -55,7 +56,7 @@ export function AnalyseStudio({ p, file, onFile }: { p: DatasetProfile | null; f
         <p className="small text-body-secondary mt-3 mb-0"><i className="bi bi-lock-fill me-1" />Every calculation runs in the NDUVEX engine on this device.</p>
       </div>
       <div className="col-lg-9 min-w-0">
-        {p && tool !== "sample" && tool !== "charts" && <AnalysisPlanner p={p} onApply={apply} />}
+        {p && PROXY && tool !== "sample" && tool !== "charts" && <AnalysisPlanner p={p} onApply={apply} />}
         <AnimatePresence mode="wait">
           <motion.div key={pkey} ref={out} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.2 }}>
             {tool === "sample" ? <SampleSizeTool /> : !p ? <NeedData tool={TOOLS.find((t) => t.key === tool)!.label} onFile={onFile} /> : tool === "compare" ? <CompareGroups p={p} file={file} preset={preset} /> : tool === "regress" ? <RegressionTool p={p} file={file} preset={preset} /> : tool === "paired" ? <PairedTool p={p} file={file} preset={preset} /> : tool === "survival" ? <SurvivalTool p={p} file={file} preset={preset} /> : tool === "epi" ? <EpiTool p={p} file={file} preset={preset} /> : tool === "charts" ? <ChartStudio p={p} file={file} /> : null}

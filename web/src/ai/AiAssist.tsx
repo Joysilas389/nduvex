@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
-import { AiError, MODELS, PROXY, ask, getKey, loadPrefs, savePrefs, setKey, type Model, type Prefs } from "./client";
+import { AiError, MODELS, PROXY, ask, loadPrefs, savePrefs, type Model, type Prefs } from "./client";
 import { personalHints } from "./privacy";
 
 // The AI assistant, with a person in charge at every step:
@@ -49,8 +49,6 @@ Voice:
 export function AiAssist({ studio, label, task, system, build, uses = [], compact = false, check }: Props) {
   const [open, setOpen] = useState(false);
   const [prefs, setPrefs] = useState<Prefs>(loadPrefs);
-  const [key, setKeyText] = useState(getKey);
-  const [remember, setRemember] = useState(() => !!localStorage.getItem("nduvex-ai-key"));
   const [payload, setPayload] = useState("");
   const [checked, setChecked] = useState(false);
   const [state, setState] = useState<"review" | "running" | "done" | "error">("review");
@@ -60,14 +58,12 @@ export function AiAssist({ studio, label, task, system, build, uses = [], compac
   const stop = useRef<AbortController | null>(null);
   useEffect(() => () => stop.current?.abort(), []);
 
-  const viaProxy = !!PROXY && !prefs.ownKey;
-  const ready = prefs.consent && (viaProxy || !!key.trim());
+  const ready = prefs.consent;
   const hints = personalHints(payload);
   const update = (p: Partial<Prefs>) => setPrefs((x) => { const n = { ...x, ...p }; savePrefs(n); return n; });
 
   const start = () => { setPayload(build()); setChecked(false); setState("review"); setReply(""); setErr(""); setOpen(true); };
   const send = async () => {
-    if (!viaProxy) setKey(key, remember);
     stop.current = new AbortController();
     setState("running"); setReply(""); setErr("");
     try {
@@ -85,6 +81,8 @@ export function AiAssist({ studio, label, task, system, build, uses = [], compac
     setTimeout(() => setNote(""), 2400);
   };
 
+  // The assistant appears only where the project's proxy is set up; nobody ever pastes a key.
+  if (!PROXY) return null;
   return (
     <div className={compact ? "" : "mt-3"}>
       {!open && (
@@ -106,20 +104,6 @@ export function AiAssist({ studio, label, task, system, build, uses = [], compac
               {!ready && (
                 <div className="ai-setup mb-3">
                   <div className="small fw-semibold mb-2">Before the first request</div>
-                  {PROXY && (
-                    <div className="mb-2">
-                      <div className="form-check"><input className="form-check-input" type="radio" id="ai-m1" checked={viaProxy} onChange={() => update({ ownKey: false })} /><label className="form-check-label small" htmlFor="ai-m1">Use NDUVEX AI (no key needed, daily limit)</label></div>
-                      <div className="form-check"><input className="form-check-input" type="radio" id="ai-m2" checked={!viaProxy} onChange={() => update({ ownKey: true })} /><label className="form-check-label small" htmlFor="ai-m2">Use my own API key</label></div>
-                    </div>
-                  )}
-                  {!viaProxy && (
-                    <div className="mb-2">
-                      <label className="form-label small mb-1" htmlFor="ai-key">Your API key</label>
-                      <input id="ai-key" className="form-control form-control-sm font-monospace" type="password" autoComplete="off" spellCheck={false} value={key} onChange={(e) => setKeyText(e.target.value)} placeholder="sk-…" />
-                      <div className="form-check mt-1"><input className="form-check-input" type="checkbox" id="ai-rem" checked={remember} onChange={(e) => setRemember(e.target.checked)} /><label className="form-check-label small" htmlFor="ai-rem">Remember on this device (otherwise it is forgotten when the tab closes)</label></div>
-                      <div className="form-text">The key goes only to the AI provider, never to NDUVEX. Anyone using this browser profile could use a remembered key.</div>
-                    </div>
-                  )}
                   <div className="form-check">
                     <input className="form-check-input" type="checkbox" id="ai-ok" checked={prefs.consent} onChange={(e) => update({ consent: e.target.checked })} />
                     <label className="form-check-label small" htmlFor="ai-ok">I understand that the text I approve is sent to NDUVEX AI’s outside provider, DeepSeek (servers in China), and handled under its terms. I will not send names, contacts or other identifiers, and I will check what my ethics approval and data protection law allow.</label>
