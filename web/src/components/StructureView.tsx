@@ -116,11 +116,13 @@ function AnomalyCard({ a, p, openFinding }: { a: AnomalyReport; p: DatasetProfil
   const { show, hide, node } = useTooltip();
   const f = p.findings.find((x) => x.method.id === "anomaly.isolation_forest");
   const bins = a.histogram.length;
-  let lo = a.histogram.findIndex((c) => c > 0);
-  let hi = bins - 1 - [...a.histogram].reverse().findIndex((c) => c > 0);
+  const firstPos = a.histogram.findIndex((c) => c > 0);
+  const lastRevPos = [...a.histogram].reverse().findIndex((c) => c > 0);
+  let lo = firstPos === -1 ? 0 : firstPos;
+  let hi = lastRevPos === -1 ? Math.max(0, bins - 1) : bins - 1 - lastRevPos;
   const tbin = Math.floor(a.threshold * bins);
   lo = Math.max(0, Math.min(lo, tbin) - 1);
-  hi = Math.min(bins - 1, Math.max(hi, tbin) + 1);
+  hi = Math.min(Math.max(0, bins - 1), Math.max(hi, tbin) + 1);
   const shown = a.histogram.slice(lo, hi + 1);
   const max = Math.max(...shown, 1);
   const H = 170, padL = 44, padB = 26, padT = 10;

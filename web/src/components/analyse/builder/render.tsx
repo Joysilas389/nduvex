@@ -3,9 +3,21 @@ import type { ReactNode } from "react";
 import type { CatData, ChartData, DistData, XYData } from "../../../engine/chartWorker";
 import { int, num } from "../../../format";
 import { TipRows, ticks, useTooltip } from "../../charts/Tooltip";
+import { getJournalTheme, inkFor, type JournalTheme } from "../../../viz/theme";
 import type { ChartKind } from "./catalogue";
 
-export type Opts = { title: string; xLabel: string; yLabel: string; colors: string[]; widthMm: number; labels: boolean; valueName: string };
+export type Opts = {
+  title: string;
+  subtitle?: string;
+  source?: string;
+  theme?: JournalTheme;
+  xLabel: string;
+  yLabel: string;
+  colors: string[];
+  widthMm: number;
+  labels: boolean;
+  valueName: string;
+};
 
 const F = 11;
 const charW = 6.2;
@@ -20,7 +32,7 @@ function quant(sorted: number[], p: number) {
   const lo = Math.floor(h);
   return sorted[lo] + (h - lo) * ((sorted[Math.min(lo + 1, sorted.length - 1)] ?? sorted[lo]) - sorted[lo]);
 }
-function sd(v: number[]) { const m = mean(v); return Math.sqrt(sum(v.map((x) => (x - m) ** 2)) / (v.length - 1)); }
+function sd(v: number[]) { if (v.length <= 1) return 0; const m = mean(v); return Math.sqrt(sum(v.map((x) => (x - m) ** 2)) / (v.length - 1)); }
 /** Inverse standard normal (Acklam's rational approximation). */
 function qnorm(p: number) {
   const a = [-39.69683028665376, 220.9460984245205, -275.9285104469687, 138.357751867269, -30.66479806614716, 2.506628277459239];
@@ -83,19 +95,21 @@ export function BuilderSVG({ kind, data, o, svgRef }: { kind: ChartKind; data: C
     lx += w;
   }
   const legendH = legend.length ? legendRows.length * 16 + 4 : 0;
-  const titleH = o.title ? 24 : 6;
-  const top = titleH + legendH + 6;
+  const theme = o.theme ?? getJournalTheme("editorial");
+  const titleH = o.title ? (o.subtitle ? 44 : 28) : o.subtitle ? 22 : 12;
+  const footH = o.source ? 18 : 0;
+  const top = titleH + legendH + 8;
 
   const horizontal = ["bar", "grouped_bar", "stacked_bar", "percent_bar", "dot", "lollipop", "pyramid", "funnel"].includes(kind.id);
   const catCount = data.shape === "cat" || data.shape === "time" ? data.cats.length : data.shape === "dist" ? data.groups.length : 0;
   const polar = ["pie", "donut", "rose", "radar"].includes(kind.id);
-  let H = Math.round(Math.max(240, W * 0.62));
-  if (horizontal) H = Math.max(200, top + 46 + catCount * (kind.id.startsWith("grouped") ? Math.max(22, (data as CatData).series.length * 9 + 8) : 24));
-  if (polar) H = Math.round(Math.max(260, W * 0.7)) + legendH;
-  if (kind.id === "heatmap") H = Math.max(220, top + 60 + catCount * 22);
+  let H = Math.round(Math.max(250, W * 0.62)) + footH;
+  if (horizontal) H = Math.max(210, top + 46 + footH + catCount * (kind.id.startsWith("grouped") ? Math.max(22, (data as CatData).series.length * 9 + 8) : 24));
+  if (polar) H = Math.round(Math.max(260, W * 0.7)) + legendH + footH;
+  if (kind.id === "heatmap") H = Math.max(220, top + 60 + footH + catCount * 22);
 
   const labelW = horizontal ? Math.min(W * 0.36, 16 + charW * Math.max(4, ...((data as CatData).cats ?? []).map((c) => clip(c).length))) : 56;
-  const M = { t: top, r: kind.id === "pyramid" ? 16 : 16, b: kind.id === "heatmap" ? 60 : 44, l: kind.id === "pyramid" ? 16 : labelW };
+  const M = { t: top, r: kind.id === "pyramid" ? 16 : 20, b: (kind.id === "heatmap" ? 60 : 44) + footH, l: kind.id === "pyramid" ? 16 : labelW };
   const pw = W - M.l - M.r, ph = H - M.t - M.b;
 
   let body: ReactNode = null;
@@ -183,7 +197,7 @@ export function BuilderSVG({ kind, data, o, svgRef }: { kind: ChartKind; data: C
               : <text key={`t${key}`} x={rect.x + rect.width + 4} y={rect.y + rect.height / 2} dy="0.32em" fontSize={10} fill="var(--text-primary)">{num(val)}</text>);
           }
           if (o.labels && isStack && (vert ? rect.height : rect.width) > 22 && (vert ? rect.width : rect.height) > 14) {
-            marks.push(<text key={`t${key}`} x={rect.x + rect.width / 2} y={rect.y + rect.height / 2} dy="0.32em" textAnchor="middle" fontSize={9.5} fill="#fff">{isPct ? `${val.toFixed(0)}%` : num(val)}</text>);
+            marks.push(<text key={`t${key}`} x={rect.x + rect.width / 2} y={rect.y + rect.height / 2} dy="0.32em" textAnchor="middle" fontSize={9.5} fill={inkFor(col(g))}>{isPct ? `${val.toFixed(0)}%` : num(val)}</text>);
           }
         });
       });
@@ -309,7 +323,7 @@ export function BuilderSVG({ kind, data, o, svgRef }: { kind: ChartKind; data: C
         const el = (
           <g key={i}>
             <motion.path d={vals.length === 1 && !inner ? `M${cx - r},${cy}a${r},${r} 0 1,0 ${2 * r},0a${r},${r} 0 1,0 ${-2 * r},0` : path} fill={col(i)} stroke="var(--bs-body-bg)" strokeWidth={2} {...anim(i)} onPointerMove={(e) => show(e, <TipRows title={d.cats[i]} rows={[[o.valueName, num(x)], ["Share", `${share.toFixed(1)}%`]]} />)} onPointerLeave={hide} />
-            {o.labels && share >= 4 && <text x={cx + (inner ? (R + inner) / 2 : r * 0.62) * Math.sin(mid)} y={cy - (inner ? (R + inner) / 2 : r * 0.62) * Math.cos(mid)} dy="0.32em" textAnchor="middle" fontSize={10} fill="#fff" fontWeight={600}>{share.toFixed(0)}%</text>}
+            {o.labels && share >= 4 && <text x={cx + (inner ? (R + inner) / 2 : r * 0.62) * Math.sin(mid)} y={cy - (inner ? (R + inner) / 2 : r * 0.62) * Math.cos(mid)} dy="0.32em" textAnchor="middle" fontSize={10} fill={inkFor(col(i))} fontWeight={600}>{share.toFixed(0)}%</text>}
           </g>
         );
         a0 = a1;
@@ -359,7 +373,7 @@ export function BuilderSVG({ kind, data, o, svgRef }: { kind: ChartKind; data: C
       body = rects.map((r, k) => (
         <g key={r.c}>
           <motion.rect x={r.x + 1} y={r.y + 1} width={Math.max(0, r.w - 2)} height={Math.max(0, r.h - 2)} rx={3} fill={col(k)} {...anim(k)} onPointerMove={(e) => show(e, <TipRows title={r.c} rows={[[o.valueName, num(r.v)], ["Share", `${((r.v / tot) * 100).toFixed(1)}%`]]} />)} onPointerLeave={hide} />
-          {o.labels && r.w > 50 && r.h > 28 && <text x={r.x + 7} y={r.y + 17} fontSize={10.5} fill="#fff" fontWeight={600}>{clip(r.c, Math.floor(r.w / 6.5))}<tspan x={r.x + 7} dy={13} fontWeight={400}>{((r.v / tot) * 100).toFixed(1)}%</tspan></text>}
+          {o.labels && r.w > 50 && r.h > 28 && <text x={r.x + 7} y={r.y + 17} fontSize={10.5} fill={inkFor(col(k))} fontWeight={600}>{clip(r.c, Math.floor(r.w / 6.5))}<tspan x={r.x + 7} dy={13} fontWeight={400}>{((r.v / tot) * 100).toFixed(1)}%</tspan></text>}
         </g>
       ));
     } else if (kind.id === "waffle") {
@@ -545,18 +559,21 @@ export function BuilderSVG({ kind, data, o, svgRef }: { kind: ChartKind; data: C
   const showAxisTitles = !polar && !["treemap", "waffle", "funnel", "pyramid", "heatmap"].includes(kind.id);
   return (
     <div className="chart position-relative">
-      <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} width="100%" style={{ maxWidth: W, display: "block", fontFamily: "Inter, Arial, sans-serif" }} role="img" aria-label={`${kind.name}${o.title ? `: ${o.title}` : ""}`} onPointerLeave={hide}>
-        <rect width={W} height={H} fill="var(--bs-body-bg)" />
-        {o.title && <text x={8} y={17} fontSize={13.5} fontWeight={700} fill="var(--text-primary)">{o.title}</text>}
+      <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} width="100%" style={{ maxWidth: W, display: "block", fontFamily: theme.font, fontVariantNumeric: "tabular-nums" }} role="img" aria-label={`${kind.name}${o.title ? `: ${o.title}` : ""}`} onPointerLeave={hide}>
+        <rect width={W} height={H} fill={theme.bg} />
+        {(o.title || o.subtitle) && <rect x={12} y={4} width={38} height={3} fill={theme.accent} rx={1} />}
+        {o.title && <text x={12} y={24} fontSize={14.5} fontWeight={700} fill={theme.ink}>{o.title}</text>}
+        {o.subtitle && <text x={12} y={o.title ? 40 : 22} fontSize={11} fontWeight={400} fill={theme.muted}>{o.subtitle}</text>}
         {legendRows.map((row, r) => row.map((it, k) => (
-          <g key={`${r}-${k}`} transform={`translate(${it.x},${titleH + r * 16 + 6})`}>
-            <rect width={11} height={11} rx={2} fill={it.color} />
-            <text x={16} y={9.5} fontSize={F} fill="var(--text-primary)">{it.label}</text>
+          <g key={`${r}-${k}`} transform={`translate(${it.x + 4},${titleH + r * 16 + 6})`}>
+            <rect width={10} height={10} rx={2} fill={it.color} />
+            <text x={15} y={9} fontSize={F} fill={theme.ink}>{it.label}</text>
           </g>
         )))}
         {body}
-        {showAxisTitles && o.xLabel && <text x={M.l + pw / 2} y={H - 6} textAnchor="middle" fontSize={F} fill="var(--text-primary)">{o.xLabel}</text>}
-        {showAxisTitles && !horizontal && o.yLabel && <text transform={`translate(12,${M.t + ph / 2}) rotate(-90)`} textAnchor="middle" fontSize={F} fill="var(--text-primary)">{o.yLabel}</text>}
+        {showAxisTitles && o.xLabel && <text x={M.l + pw / 2} y={H - footH - 8} textAnchor="middle" fontSize={F} fill={theme.ink} fontWeight={500}>{o.xLabel}</text>}
+        {showAxisTitles && !horizontal && o.yLabel && <text transform={`translate(14,${M.t + ph / 2}) rotate(-90)`} textAnchor="middle" fontSize={F} fill={theme.ink} fontWeight={500}>{o.yLabel}</text>}
+        {o.source && <text x={12} y={H - 6} fontSize={9.5} fill={theme.muted}>{o.source}</text>}
       </svg>
       {node}
       {note && <div className="small text-body-secondary mt-1">{note}</div>}

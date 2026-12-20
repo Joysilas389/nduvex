@@ -1,7 +1,9 @@
 import { useState, type RefObject } from "react";
+import { useProject } from "../../project/store";
 import type { PTest } from "../../types";
-import { downloadPng, downloadSvg } from "./exporting";
+import { svgToPngDataUrl } from "../../viz/theme";
 import { fmtP } from "./CompareGroups";
+import { downloadPng, downloadSvg } from "./exporting";
 
 export const fx = (v: number | null | undefined, d = 2) => {
   if (v === null || v === undefined || !Number.isFinite(v)) return "–";
@@ -11,13 +13,40 @@ export const fx = (v: number | null | undefined, d = 2) => {
 export const pct = (v: number, d = 1) => (Number.isFinite(v) ? `${fx(v * 100, d)}%` : "–");
 export const pText = (p: number) => (p < 0.001 ? "p < 0.001" : `p = ${p.toFixed(3)}`);
 
-/** SVG and print PNG export for a figure. */
-export function FigureExport({ svg, name, widthMm = 120 }: { svg: RefObject<SVGSVGElement | null>; name: string; widthMm?: number }) {
+/** SVG, print PNG export, and one-click Agent "Send to Paper" for any figure. */
+export function FigureExport({ svg, name, widthMm = 120, caption }: { svg: RefObject<SVGSVGElement | null>; name: string; widthMm?: number; caption?: string }) {
+  const { publishAsset, sendAssetToPaper } = useProject();
+  const [sending, setSending] = useState(false);
+
+  const sendToPaper = async () => {
+    if (!svg.current || sending) return;
+    setSending(true);
+    try {
+      const dataUrl = await svgToPngDataUrl(svg.current, 3);
+      const title = caption || name.replace(/[-_]+/g, " ");
+      const asset = publishAsset({
+        kind: "figure",
+        title,
+        caption: caption || `${title}.`,
+        sourceStudio: "analyse",
+        targetSection: "Results",
+        imageDataUrl: dataUrl,
+        widthMm,
+      });
+      if (asset) sendAssetToPaper(asset.id, "Results", asset.caption);
+    } finally {
+      setSending(false);
+    }
+  };
+
   return (
-    <div className="d-flex gap-2">
+    <div className="d-flex flex-wrap align-items-center gap-2">
       <button type="button" className="btn btn-sm btn-link p-0" onClick={() => svg.current && downloadSvg(svg.current, `${name}.svg`)}>SVG</button>
       <button type="button" className="btn btn-sm btn-link p-0" onClick={() => svg.current && downloadPng(svg.current, `${name}.png`, 300, widthMm)}>PNG 300 dpi</button>
       <button type="button" className="btn btn-sm btn-link p-0" onClick={() => svg.current && downloadPng(svg.current, `${name}.png`, 600, widthMm)}>600 dpi</button>
+      <button type="button" className="btn btn-sm btn-outline-primary py-0 px-2" disabled={sending} onClick={sendToPaper}>
+        <i className="bi bi-robot me-1" />{sending ? "Copying…" : "Send to Paper"}
+      </button>
     </div>
   );
 }
@@ -36,16 +65,36 @@ export function TestLine({ t, lead }: { t: PTest; lead?: boolean }) {
   );
 }
 
-/** Draft Results text with a copy button and the own-words reminder. */
+/** Draft Results text with copy and Send to Paper actions. */
 export function DraftText({ lines }: { lines: string[] }) {
+  const { publishAsset, sendAssetToPaper } = useProject();
   const [copied, setCopied] = useState(false);
+
+  const send = () => {
+    const text = lines.join(" ");
+    const asset = publishAsset({
+      kind: "stat_snippet",
+      title: "Results summary sentence",
+      caption: text.slice(0, 120),
+      sourceStudio: "analyse",
+      targetSection: "Results",
+      text,
+    });
+    if (asset) sendAssetToPaper(asset.id, "Results", asset.caption);
+  };
+
   return (
     <div className="card shadow-sm">
-      <div className="card-header bg-body d-flex justify-content-between align-items-center">
+      <div className="card-header bg-body d-flex flex-wrap gap-2 justify-content-between align-items-center">
         <h3 className="h6 mb-0 fw-semibold"><i className="bi bi-pencil-square me-1" />Draft sentences for the Results section</h3>
-        <button type="button" className="btn btn-sm btn-outline-secondary" onClick={async () => { await navigator.clipboard.writeText(lines.join(" ")); setCopied(true); setTimeout(() => setCopied(false), 1600); }}>
-          <i className={`bi ${copied ? "bi-check2" : "bi-clipboard"} me-1`} />{copied ? "Copied" : "Copy"}
-        </button>
+        <div className="d-flex gap-2">
+          <button type="button" className="btn btn-sm btn-outline-primary" onClick={send}>
+            <i className="bi bi-robot me-1" />Send to Paper
+          </button>
+          <button type="button" className="btn btn-sm btn-outline-secondary" onClick={async () => { await navigator.clipboard.writeText(lines.join(" ")); setCopied(true); setTimeout(() => setCopied(false), 1600); }}>
+            <i className={`bi ${copied ? "bi-check2" : "bi-clipboard"} me-1`} />{copied ? "Copied" : "Copy"}
+          </button>
+        </div>
       </div>
       <ul className="list-group list-group-flush small" data-ai-result>{lines.map((l) => <li key={l} className="list-group-item">{l}</li>)}</ul>
       <div className="card-footer bg-body small text-body-secondary">Templates filled from the results; rewrite them in your own words.</div>

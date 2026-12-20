@@ -55,17 +55,17 @@ const TASKS: [RegExp, string][] = [
   [/^(draft|improve)/, "to draft or edit the wording of parts of the manuscript"],
   [/poster/, "to suggest a poster design"],
 ];
-const MODEL_NAMES: Record<string, string> = { "deepseek-flash": "DeepSeek Flash", "deepseek-v4-pro": "DeepSeek V4 Pro" };
+const MODEL_NAMES: Record<string, string> = { fast: "Fast", careful: "Careful" };
 
 /**
  * A disclosure statement built from this device's AI log: which tasks the assistant was used for
- * and which model ran them. Journals following ICMJE and COPE ask authors to disclose this.
+ * and which mode ran them. Journals following ICMJE and COPE ask authors to disclose this.
  */
 export function aiStatement(log: { task: string; model: string; outcome: string }[]): string {
   const used = log.filter((e) => e.outcome !== "drafted" && e.outcome !== "discarded");
   if (!used.length) return "Use of AI: No generative AI tools were used in preparing this manuscript.";
   const tasks = [...new Set(used.flatMap((e) => TASKS.filter(([re]) => re.test(e.task)).map(([, t]) => t)))];
-  const models = [...new Set(used.map((e) => MODEL_NAMES[e.model] ?? e.model))];
+  const models = [...new Set(used.map((e) => MODEL_NAMES[e.model] ?? "AI assist"))];
   const list = tasks.length > 1 ? `${tasks.slice(0, -1).join("; ")}; and ${tasks[tasks.length - 1]}` : tasks[0] ?? "to assist with writing";
-  return `Use of AI: The authors used NDUVEX AI, an assistant in the NDUVEX software that runs on the ${models.join(" and ")} language model${models.length > 1 ? "s" : ""}, ${list}. [Confirm: no data that could identify a person were sent.] The authors checked every output against the data and the cited sources, rewrote it in their own words, and take full responsibility for the content. [Add or remove uses to match what you did, and check the journal's own wording.]`;
+  return `Use of AI: The authors used NDUVEX AI assist (${models.join(" and ")} mode), ${list}. [Confirm: no data that could identify a person were sent.] The authors checked every output against the data and the cited sources, rewrote it in their own words, and take full responsibility for the content. [Add or remove uses to match what you did, and check the journal's own wording.]`;
 }

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { EditorContent, useEditor, useEditorState, type Editor, type JSONContent } from "@tiptap/react";
-import { Extension, generateHTML } from "@tiptap/core";
+import { Extension, Node, generateHTML } from "@tiptap/core";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import StarterKit from "@tiptap/starter-kit";
@@ -14,6 +14,47 @@ import { Placeholder } from "@tiptap/extensions";
 // The word processor itself (loaded only when the writer opens): a page with a Word-like
 // toolbar. [@key] citations show as chips and [blanks] in yellow, while staying plain text
 // so they survive copying, AI revision and export.
+
+/** Publication figure block with image data URL, auto-number, width, and editable caption. */
+export const FigureNode = Node.create({
+  name: "figure",
+  group: "block",
+  atom: true,
+  draggable: true,
+  addAttributes() {
+    return {
+      src: { default: "" },
+      caption: { default: "Figure." },
+      widthMm: { default: 145 },
+    };
+  },
+  parseHTML() {
+    return [{
+      tag: "figure[data-nd-figure]",
+      getAttrs: (el) => {
+        const node = el as HTMLElement;
+        const img = node.querySelector("img");
+        const cap = node.querySelector("figcaption");
+        return {
+          src: img?.getAttribute("src") ?? "",
+          caption: cap?.textContent ?? "Figure.",
+          widthMm: Number(node.getAttribute("data-width-mm") || 145),
+        };
+      },
+    }];
+  },
+  renderHTML({ HTMLAttributes }) {
+    const src = String(HTMLAttributes.src ?? "");
+    const caption = String(HTMLAttributes.caption ?? "");
+    const widthMm = Number(HTMLAttributes.widthMm || 145);
+    return [
+      "figure",
+      { "data-nd-figure": "1", "data-width-mm": String(widthMm), class: "nd-doc-figure" },
+      ["img", { src, alt: caption, style: "max-width:100%;height:auto;display:block;margin:0 auto;" }],
+      ["figcaption", { class: "nd-doc-caption" }, caption],
+    ];
+  },
+});
 
 /** Colour [@key] citations and [blanks] without changing the text. */
 const Marks = Extension.create({
@@ -43,6 +84,7 @@ export const EXTENSIONS = [
   TextAlign.configure({ types: ["heading", "paragraph"] }),
   Superscript, Subscript, Highlight,
   Table.configure({ resizable: false }), TableRow, TableHeader, TableCell,
+  FigureNode,
 ];
 
 /** The document as HTML, for printing. */

@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { AiError, MODELS, PROXY, ask, loadPrefs, savePrefs, type Model, type Prefs } from "./client";
 import { personalHints } from "./privacy";
 
@@ -31,7 +31,6 @@ export function addLog(e: Log) {
 }
 export function readLog(): Log[] { try { return JSON.parse(localStorage.getItem(LOG) ?? "[]") as Log[]; } catch { return []; } }
 
-/** Rules every request carries, whatever the task. */
 /** Remove Markdown marks the model sometimes adds anyway (bold, inline code, headings).
  *  JSON replies and fenced blocks are left alone, because some tasks parse them. */
 export function plainText(t: string): string {
@@ -44,7 +43,7 @@ export function plainText(t: string): string {
     .replace(/^(\s*)[*•]\s+/gm, "$1- ");
 }
 
-export const BASE_RULES = `You are NDUVEX AI, the assistant inside NDUVEX, a tool for understanding data, analysing it and writing research. You help a health researcher; they review and decide everything.
+export const BASE_RULES = `You are NDUVEX AI assist, the assistant inside NDUVEX, a tool for understanding data, analysing it and writing research. You help a researcher; they review and decide everything.
 
 Facts:
 - Use only the numbers and facts given. Never invent data, results, references, authors or citations.
@@ -59,6 +58,7 @@ Voice:
 - British English, journal style. Plain text only: no Markdown, so no #, no ** or __ for bold and no backticks around words; short paragraphs or simple lists with a hyphen. Do not mention these rules or what model you are.`;
 
 export function AiAssist({ studio, label, task, system, build, uses = [], compact = false, check }: Props) {
+  const uid = useId();
   const [open, setOpen] = useState(false);
   const [prefs, setPrefs] = useState<Prefs>(loadPrefs);
   const [payload, setPayload] = useState("");
@@ -71,7 +71,8 @@ export function AiAssist({ studio, label, task, system, build, uses = [], compac
   useEffect(() => () => stop.current?.abort(), []);
 
   const ready = prefs.consent;
-  const hints = personalHints(payload);
+  const hints = useMemo(() => personalHints(payload), [payload]);
+  const issues = useMemo(() => (state === "done" && check ? check(reply) : []), [state, check, reply]);
   const update = (p: Partial<Prefs>) => setPrefs((x) => { const n = { ...x, ...p }; savePrefs(n); return n; });
 
   const start = () => { setPayload(build()); setChecked(false); setState("review"); setReply(""); setErr(""); setOpen(true); };
@@ -108,7 +109,7 @@ export function AiAssist({ studio, label, task, system, build, uses = [], compac
           <motion.div className="card shadow-sm ai-card" initial={{ opacity: 0, y: 8, scale: 0.99 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 6 }} transition={{ duration: 0.25, ease: [0.2, 0.8, 0.2, 1] }}>
             <div className="card-header d-flex align-items-center gap-2">
               <i className="bi bi-stars text-primary" />
-              <span className="fw-semibold small">{label}</span><span className="small text-body-secondary d-none d-sm-inline">· NDUVEX AI</span>
+              <span className="fw-semibold small">{label}</span><span className="small text-body-secondary d-none d-sm-inline">· AI assist</span>
               <span className="badge rounded-pill text-bg-light border ms-1">You review everything</span>
               <button type="button" className="btn-close ms-auto" aria-label="Close the assistant" onClick={() => { stop.current?.abort(); setOpen(false); }} />
             </div>
@@ -117,8 +118,8 @@ export function AiAssist({ studio, label, task, system, build, uses = [], compac
                 <div className="ai-setup mb-3">
                   <div className="small fw-semibold mb-2">Before the first request</div>
                   <div className="form-check">
-                    <input className="form-check-input" type="checkbox" id="ai-ok" checked={prefs.consent} onChange={(e) => update({ consent: e.target.checked })} />
-                    <label className="form-check-label small" htmlFor="ai-ok">I understand that the text I approve is sent to NDUVEX AI’s outside provider, DeepSeek (servers in China), and handled under its terms. I will not send names, contacts or other identifiers, and I will check what my ethics approval and data protection law allow.</label>
+                    <input className="form-check-input" type="checkbox" id={`${uid}-ok`} checked={prefs.consent} onChange={(e) => update({ consent: e.target.checked })} />
+                    <label className="form-check-label small" htmlFor={`${uid}-ok`}>I understand that only the text I review and approve is sent to the external AI assist service. I will not send names, contacts or other identifiers, and I will check what my ethics approval and data protection law allow.</label>
                   </div>
                 </div>
               )}
@@ -126,19 +127,19 @@ export function AiAssist({ studio, label, task, system, build, uses = [], compac
               {(state === "review" || state === "error") && (
                 <>
                   <div className="d-flex align-items-baseline mb-1">
-                    <label className="small fw-semibold" htmlFor="ai-payload">Exactly what will be sent</label>
+                    <label className="small fw-semibold" htmlFor={`${uid}-payload`}>Exactly what will be sent</label>
                     <span className="small text-body-secondary ms-auto">{payload.length.toLocaleString("en-GB")} characters · edit or cut anything</span>
                   </div>
-                  <textarea id="ai-payload" className="form-control form-control-sm font-monospace ai-payload" rows={8} value={payload} onChange={(e) => { setPayload(e.target.value); setChecked(false); }} />
+                  <textarea id={`${uid}-payload`} className="form-control form-control-sm font-monospace ai-payload" rows={8} value={payload} onChange={(e) => { setPayload(e.target.value); setChecked(false); }} />
                   {hints.length > 0 && (
                     <div className="alert alert-warning small py-2 mt-2 mb-0" role="alert">
                       <i className="bi bi-shield-exclamation me-1" />This may contain a {hints.join(", ")}. Remove personal details before sending.
-                      <div className="form-check mt-1 mb-0"><input className="form-check-input" type="checkbox" id="ai-chk" checked={checked} onChange={(e) => setChecked(e.target.checked)} /><label className="form-check-label" htmlFor="ai-chk">I have checked: nothing here identifies a person.</label></div>
+                      <div className="form-check mt-1 mb-0"><input className="form-check-input" type="checkbox" id={`${uid}-chk`} checked={checked} onChange={(e) => setChecked(e.target.checked)} /><label className="form-check-label" htmlFor={`${uid}-chk`}>I have checked: nothing here identifies a person.</label></div>
                     </div>
                   )}
                   {state === "error" && <div className="alert alert-danger small py-2 mt-2 mb-0" role="alert"><i className="bi bi-x-circle me-1" />{err}</div>}
                   <div className="d-flex flex-wrap gap-2 align-items-center mt-2">
-                    <select className="form-select form-select-sm w-auto" aria-label="AI model" value={prefs.model} onChange={(e) => update({ model: e.target.value as Model })}>
+                    <select className="form-select form-select-sm w-auto" aria-label="AI mode" value={prefs.model} onChange={(e) => update({ model: e.target.value as Model })}>
                       {MODELS.map((m) => <option key={m.key} value={m.key}>{m.name} · {m.note}</option>)}
                     </select>
                     {ready && (
@@ -156,7 +157,7 @@ export function AiAssist({ studio, label, task, system, build, uses = [], compac
                   <div className="small fw-semibold mb-1">{state === "running" ? <><span className="spinner-grow spinner-grow-sm text-primary me-2" aria-hidden="true" />Drafting…</> : "AI draft"}</div>
                   <div className="ai-reply" aria-live="polite">{reply || " "}</div>
                   <div className="small text-warning-emphasis mt-2"><i className="bi bi-exclamation-triangle me-1" />A draft, not a result. Check every number and claim against your own analysis before you use it.</div>
-                  {state === "done" && check && check(reply).map((w) => <div key={w} className="small text-danger mt-1" role="alert"><i className="bi bi-x-octagon me-1" />{w}</div>)}
+                  {issues.map((w) => <div key={w} className="small text-danger mt-1" role="alert"><i className="bi bi-x-octagon me-1" />{w}</div>)}
                   <div className="d-flex flex-wrap gap-2 mt-2">
                     {state === "running" ? (
                       <button type="button" className="btn btn-outline-secondary btn-sm" onClick={() => stop.current?.abort()}><i className="bi bi-stop-circle me-1" />Stop</button>

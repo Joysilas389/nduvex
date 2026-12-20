@@ -5,6 +5,8 @@ import type { Agg, ChartData, ChartSpec, Period, XYData } from "../../../engine/
 import { int, num } from "../../../format";
 import { downloadPng, downloadSvg } from "../exporting";
 import { analysisVars, missingTokens } from "../vars";
+import { useProject } from "../../../project/store";
+import { JOURNAL_THEMES, getJournalTheme, svgToPngDataUrl } from "../../../viz/theme";
 import { PALETTES, SIZES } from "../charts/suggest";
 import { GROUPS, KINDS, type ChartKind } from "./catalogue";
 import { BuilderSVG } from "./render";
@@ -19,6 +21,13 @@ function chartData(file: File, delimiter: string, spec: ChartSpec): Promise<{ da
   if (!worker) {
     worker = new Worker(new URL("../../../engine/chartWorker.ts", import.meta.url), { type: "module" });
     worker.onmessage = (e: MessageEvent<{ id: number; data?: ChartData; error?: string }>) => { pending.get(e.data.id)?.(e.data); pending.delete(e.data.id); };
+    worker.onerror = (ev) => {
+      const err = ev.message || "Chart worker encountered an unexpected error.";
+      pending.forEach((cb) => cb({ error: err }));
+      pending.clear();
+      worker?.terminate();
+      worker = null;
+    };
   }
   const id = ++seq;
   return new Promise((ok) => { pending.set(id, ok); worker!.postMessage({ id, file, delimiter, spec }); });
@@ -34,6 +43,8 @@ export function ChartBuilder({ p, file }: { p: DatasetProfile; file: File | null
   const cats = useMemo(() => [...vars.filter((v) => v.kind === "label").map((v) => v.name), ...p.columns.filter((c) => c.numeric && c.distinct <= 20 && !vars.some((v) => v.name === c.name && v.kind === "label")).map((c) => c.name)], [vars, p]);
   const seriesCols = useMemo(() => p.columns.filter((c) => c.distinct >= 2 && c.distinct <= 15).map((c) => c.name), [p]);
 
+  const { publishAsset, sendAssetToPaper } = useProject();
+  const [group, setGroup] = useState<string>(GROUPS[0]);
   const [kind, setKind] = useState<ChartKind>(KINDS[0]);
   const [x, setX] = useState("");
   const [y, setY] = useState("");
@@ -44,6 +55,9 @@ export function ChartBuilder({ p, file }: { p: DatasetProfile; file: File | null
   const [sort, setSort] = useState<"value" | "label" | "none">("value");
   const [maxCats, setMaxCats] = useState(15);
   const [title, setTitle] = useState("");
+  const [subtitle, setSubtitle] = useState("");
+  const [source, setSource] = useState(() => `Source: ${p.source.name} · NDUVEX`);
+  const [themeId, setThemeId] = useState("editorial");
   const [xl, setXl] = useState<string | null>(null);
   const [yl, setYl] = useState<string | null>(null);
   const [palette, setPalette] = useState("default");
@@ -53,6 +67,7 @@ export function ChartBuilder({ p, file }: { p: DatasetProfile; file: File | null
   const [data, setData] = useState<ChartData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [sending, setSending] = useState(false);
   const svg = useRef<SVGSVGElement>(null);
 
   const xOptions = kind.x === "num" ? numeric : kind.x === "date" ? (dates.length ? dates : p.columns.map((c) => c.name)) : cats;
@@ -91,8 +106,41 @@ export function ChartBuilder({ p, file }: { p: DatasetProfile; file: File | null
   const valueName = y ? `${AGGS.find(([a]) => a === effAgg)![1]} of ${y}` : "Count";
   const defX = kind.shape === "xy" || kind.shape === "dist" ? x : kind.id === "bar" || kind.id.endsWith("_bar") ? valueName : x;
   const defY = kind.shape === "xy" ? y : kind.shape === "dist" ? (["histogram", "freqpoly"].includes(kind.id) ? "Count" : kind.id === "density" ? "Density" : kind.id === "ecdf" ? "Cumulative share" : kind.id === "qq" ? x : x) : kind.id === "bar" || kind.id.endsWith("_bar") ? "" : kind.id.startsWith("percent") ? "Percent" : valueName;
-  const opts = { title, xLabel: xl ?? (kind.id === "qq" ? "Theoretical normal quantiles" : defX), yLabel: yl ?? defY, colors: PALETTES[palette].colors, widthMm: SIZES[width].mm, labels, valueName };
+  const activeTheme = getJournalTheme(themeId);
+  const opts = {
+    title,
+    subtitle: subtitle || undefined,
+    source: source || undefined,
+    theme: activeTheme,
+    xLabel: xl ?? (kind.id === "qq" ? "Theoretical normal quantiles" : defX),
+    yLabel: yl ?? defY,
+    colors: palette === "default" ? activeTheme.series : PALETTES[palette].colors,
+    widthMm: SIZES[width].mm,
+    labels,
+    valueName,
+  };
   const fname = `${(title || `${kind.name} ${x}`).replace(/[^\w-]+/g, "_").slice(0, 60)}`;
+  const sendToPaper = async () => {
+    if (!svg.current || sending) return;
+    setSending(true);
+    try {
+      const dataUrl = await svgToPngDataUrl(svg.current, 3, activeTheme.bg);
+      const t = title || `${kind.name}: ${valueName}${x ? ` by ${x}` : ""}`;
+      const asset = publishAsset({
+        kind: "figure",
+        title: t,
+        caption: subtitle || `${t}.`,
+        footnote: source || undefined,
+        sourceStudio: "analyse",
+        targetSection: "Results",
+        imageDataUrl: dataUrl,
+        widthMm: SIZES[width].mm,
+      });
+      if (asset) sendAssetToPaper(asset.id, "Results", asset.caption);
+    } finally {
+      setSending(false);
+    }
+  };
 
   const sel = (id: string, label: string, value: string, set: (v: string) => void, options: string[], optional = false) => (
     <div className="col-sm-6 col-lg-4">
@@ -107,31 +155,33 @@ export function ChartBuilder({ p, file }: { p: DatasetProfile; file: File | null
 
   return (
     <div>
-      <div className="card shadow-sm mb-3">
+      <div className="card nd-card mb-3">
         <div className="card-body">
-          <div className="d-flex flex-wrap align-items-baseline gap-2 mb-2">
-            <h2 className="h5 mb-0 me-auto">Chart builder</h2>
+          <div className="d-flex flex-wrap align-items-center gap-2 mb-2">
+            <h2 className="h5 mb-0 me-auto fw-bold">Chart builder</h2>
             <span className="small text-body-secondary">{KINDS.length} chart types</span>
           </div>
-          <div className="chart-gallery">
+          <ul className="nav nav-pills nav-fill flex-nowrap tabs-scroll gap-1 mb-2" role="tablist" aria-label="Chart categories">
             {GROUPS.map((g) => (
-              <div key={g} className="mb-2">
-                <div className="small fw-semibold text-body-secondary mb-1">{g}</div>
-                <div className="d-flex flex-wrap gap-1">
-                  {KINDS.filter((k) => k.group === g).map((k) => (
-                    <button key={k.id} type="button" className={`btn btn-sm chart-kind ${k.id === kind.id ? "btn-primary" : "btn-outline-secondary"}`} aria-pressed={k.id === kind.id} onClick={() => { setKind(k); setXl(null); setYl(null); }} title={k.use}>
-                      <i className={`bi ${k.icon} me-1`} />{k.name}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <li key={g} className="nav-item" role="presentation">
+                <button type="button" role="tab" aria-selected={group === g} className={`nav-link btn-sm py-1 px-2 ${group === g ? "active" : ""}`} style={{ fontSize: ".8rem" }} onClick={() => setGroup(g)}>
+                  {g}
+                </button>
+              </li>
+            ))}
+          </ul>
+          <div className="d-flex flex-wrap gap-1">
+            {KINDS.filter((k) => k.group === group).map((k) => (
+              <button key={k.id} type="button" className={`btn btn-sm chart-kind ${k.id === kind.id ? "btn-primary" : "btn-outline-secondary"}`} aria-pressed={k.id === kind.id} onClick={() => { setKind(k); setXl(null); setYl(null); }} title={k.use}>
+                <i className={`bi ${k.icon} me-1`} />{k.name}
+              </button>
             ))}
           </div>
-          <p className="small text-body-secondary mb-0 mt-1"><i className="bi bi-info-circle me-1" />{kind.name}: {kind.use}</p>
+          <p className="small text-body-secondary mb-0 mt-2"><i className="bi bi-info-circle me-1" /><strong>{kind.name}:</strong> {kind.use}</p>
         </div>
       </div>
 
-      <div className="card shadow-sm mb-3">
+      <div className="card nd-card mb-3">
         <div className="card-body">
           <div className="row g-2">
             {sel("cb-x", kind.xLabel, x, setX, xOptions)}
@@ -164,21 +214,36 @@ export function ChartBuilder({ p, file }: { p: DatasetProfile; file: File | null
             )}
           </div>
           <details className="mt-3">
-            <summary className="small fw-semibold">Titles, colours and size</summary>
+            <summary className="small fw-semibold">Axes, colour override & print width</summary>
             <div className="row g-2 mt-1">
-              <div className="col-12 col-lg-4"><label htmlFor="cb-title" className="form-label small mb-1">Title</label><input id="cb-title" className="form-control form-control-sm" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Figure 1. …" /></div>
-              <div className="col-6 col-lg-4"><label htmlFor="cb-xl" className="form-label small mb-1">X-axis title</label><input id="cb-xl" className="form-control form-control-sm" value={opts.xLabel} onChange={(e) => setXl(e.target.value)} /></div>
-              <div className="col-6 col-lg-4"><label htmlFor="cb-yl" className="form-label small mb-1">Y-axis title</label><input id="cb-yl" className="form-control form-control-sm" value={opts.yLabel} onChange={(e) => setYl(e.target.value)} /></div>
-              <div className="col-6 col-lg-4"><label htmlFor="cb-pal" className="form-label small mb-1">Colours</label><select id="cb-pal" className="form-select form-select-sm" value={palette} onChange={(e) => setPalette(e.target.value)}>{Object.entries(PALETTES).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select></div>
-              <div className="col-6 col-lg-4"><label htmlFor="cb-w" className="form-label small mb-1">Width</label><select id="cb-w" className="form-select form-select-sm" value={width} onChange={(e) => setWidth(e.target.value)}>{Object.entries(SIZES).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select></div>
-              <div className="col-12 col-lg-4 d-flex align-items-end"><div className="form-check"><input id="cb-lab" type="checkbox" className="form-check-input" checked={labels} onChange={(e) => setLabels(e.target.checked)} /><label htmlFor="cb-lab" className="form-check-label small">Value labels</label></div></div>
+              <div className="col-12 col-sm-6 col-lg-3"><label htmlFor="cb-xl" className="form-label small mb-1">X-axis title</label><input id="cb-xl" className="form-control form-control-sm" value={opts.xLabel} onChange={(e) => setXl(e.target.value)} /></div>
+              <div className="col-12 col-sm-6 col-lg-3"><label htmlFor="cb-yl" className="form-label small mb-1">Y-axis title</label><input id="cb-yl" className="form-control form-control-sm" value={opts.yLabel} onChange={(e) => setYl(e.target.value)} /></div>
+              <div className="col-6 col-lg-3"><label htmlFor="cb-pal" className="form-label small mb-1">Palette override</label><select id="cb-pal" className="form-select form-select-sm" value={palette} onChange={(e) => setPalette(e.target.value)}>{Object.entries(PALETTES).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select></div>
+              <div className="col-6 col-lg-3"><label htmlFor="cb-w" className="form-label small mb-1">Print width</label><select id="cb-w" className="form-select form-select-sm" value={width} onChange={(e) => setWidth(e.target.value)}>{Object.entries(SIZES).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select></div>
+              <div className="col-12 d-flex align-items-center"><div className="form-check"><input id="cb-lab" type="checkbox" className="form-check-input" checked={labels} onChange={(e) => setLabels(e.target.checked)} /><label htmlFor="cb-lab" className="form-check-label small">Show value labels</label></div></div>
             </div>
           </details>
         </div>
       </div>
 
-      <div className="card shadow-sm mb-3">
+      <div className="card nd-card mb-3">
+        <div className="card-header bg-transparent d-flex flex-wrap gap-2 align-items-center">
+          <span className="small fw-semibold text-body-secondary">Style:</span>
+          {JOURNAL_THEMES.map((t) => (
+            <button key={t.id} type="button" className={`nd-theme-pill${themeId === t.id ? " on" : ""}`} onClick={() => { setThemeId(t.id); setPalette("default"); }} title={t.note}>
+              <span className="nd-dots">{t.series.slice(0, 3).map((c) => <i key={c} style={{ background: c }} />)}</span>
+              {t.name.split(" ")[0]}
+            </button>
+          ))}
+        </div>
         <div className="card-body">
+          {/* Always-visible inline copy fields baked straight into SVG/PNG/Word/Poster exports */}
+          <div className="row g-2 mb-3">
+            <div className="col-12 col-md-4"><input className="form-control form-control-sm" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Figure 1. Chart headline" aria-label="Chart title" /></div>
+            <div className="col-12 col-md-4"><input className="form-control form-control-sm" value={subtitle} onChange={(e) => setSubtitle(e.target.value)} placeholder="Subtitle / units (optional)" aria-label="Chart subtitle" /></div>
+            <div className="col-12 col-md-4"><input className="form-control form-control-sm" value={source} onChange={(e) => setSource(e.target.value)} placeholder="Source / footnote" aria-label="Chart source" /></div>
+          </div>
+
           <AnimatePresence mode="wait">
             <motion.div key={kind.id} initial={{ opacity: 0 }} animate={{ opacity: busy ? 0.6 : 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>
               {error ? <div className="alert alert-warning small mb-0">{error}</div>
@@ -187,11 +252,14 @@ export function ChartBuilder({ p, file }: { p: DatasetProfile; file: File | null
             </motion.div>
           </AnimatePresence>
           {data && (
-            <div className="d-flex flex-wrap gap-2 align-items-center mt-3">
+            <div className="d-flex flex-wrap gap-2 align-items-center mt-3 pt-2 border-top">
               <span className="small text-body-secondary me-auto">{int(data.total - data.dropped)} of {int(data.total)} rows used{data.dropped ? ` (${int(data.dropped)} without a usable value)` : ""}</span>
+              <button className="btn btn-sm btn-primary" disabled={sending} onClick={sendToPaper}>
+                <i className="bi bi-robot me-1" />{sending ? "Copying…" : "Send to Paper / Poster"}
+              </button>
               <button className="btn btn-sm btn-outline-secondary" onClick={() => setTable((t) => !t)} aria-expanded={table}><i className="bi bi-table me-1" />{table ? "Hide" : "Show"} data</button>
               <button className="btn btn-sm btn-outline-secondary" onClick={() => svg.current && downloadSvg(svg.current, `${fname}.svg`)}><i className="bi bi-filetype-svg me-1" />SVG</button>
-              <button className="btn btn-sm btn-outline-secondary" onClick={() => svg.current && downloadPng(svg.current, `${fname}.png`, 300, SIZES[width].mm)}><i className="bi bi-filetype-png me-1" />PNG 300 dpi</button>
+              <button className="btn btn-sm btn-outline-secondary" onClick={() => svg.current && downloadPng(svg.current, `${fname}.png`, 300, SIZES[width].mm)}><i className="bi bi-filetype-png me-1" />300 dpi</button>
               <button className="btn btn-sm btn-outline-secondary" onClick={() => svg.current && downloadPng(svg.current, `${fname}-600dpi.png`, 600, SIZES[width].mm)}>600 dpi</button>
             </div>
           )}

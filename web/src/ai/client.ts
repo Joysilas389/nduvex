@@ -2,10 +2,10 @@
 // holds the API key as an encrypted server secret. No key is ever typed into, or stored by, this app.
 // Requests carry only the text the researcher has reviewed and approved in the panel.
 
-export type Model = "deepseek-flash" | "deepseek-v4-pro";
+export type Model = "fast" | "careful";
 export const MODELS: { key: Model; name: string; note: string }[] = [
-  { key: "deepseek-flash", name: "Fast", note: "quick drafts and explanations" },
-  { key: "deepseek-v4-pro", name: "Careful", note: "slower, for harder questions" },
+  { key: "fast", name: "Fast", note: "quick drafts and explanations" },
+  { key: "careful", name: "Careful", note: "deeper reasoning for harder questions" },
 ];
 
 export const PROXY: string = (import.meta.env.VITE_AI_PROXY as string | undefined)?.trim() ?? "";
@@ -18,9 +18,10 @@ const PREFS = "nduvex-ai-prefs";
 export type Prefs = { model: Model; consent: boolean };
 export function loadPrefs(): Prefs {
   try {
-    const v = JSON.parse(localStorage.getItem(PREFS) ?? "{}") as Partial<Prefs>;
-    return { model: MODELS.some((m) => m.key === v.model) ? (v.model as Model) : "deepseek-flash", consent: v.consent === true };
-  } catch { return { model: "deepseek-flash", consent: false }; }
+    const v = JSON.parse(localStorage.getItem(PREFS) ?? "{}") as { model?: string; consent?: boolean };
+    const model: Model = v.model === "careful" ? "careful" : "fast";
+    return { model, consent: v.consent === true };
+  } catch { return { model: "fast", consent: false }; }
 }
 export const savePrefs = (p: Prefs) => { try { localStorage.setItem(PREFS, JSON.stringify(p)); } catch { /* blocked */ } };
 
@@ -34,8 +35,7 @@ export async function ask(o: { system: string; user: string; prefs: Prefs; signa
     messages: [{ role: "system", content: o.system }, { role: "user", content: o.user }],
     stream: true,
     max_tokens: 4000,
-    // Flash answers directly; Pro thinks first, which costs more but is more careful.
-    thinking: { type: o.prefs.model === "deepseek-flash" ? "disabled" : "enabled" },
+    thinking: { type: o.prefs.model === "fast" ? "disabled" : "enabled" },
   };
   let res: Response;
   try {

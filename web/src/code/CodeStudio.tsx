@@ -40,12 +40,26 @@ function loadCells(): Cell[] {
   return [{ id: 1, lang: "sql", code: STARTERS.sql }, { id: 2, lang: "python", code: STARTERS.python }, { id: 3, lang: "r", code: STARTERS.r }];
 }
 
+import { useProject } from "../project/store";
+
 export function CodeStudio({ p, file, onFile, onApply }: { p: DatasetProfile | null; file: File | null; onFile: (f: File) => void; onApply: (f: File, log: CleanLog) => void }) {
+  const { pendingCodeCell, consumePendingCodeCell } = useProject();
   const [cells, setCells] = useState<Cell[]>(loadCells);
   const [runs, setRuns] = useState<Record<number, Run>>({});
   const [started, setStarted] = useState<Partial<Record<Lang, boolean>>>({});
   const [lastLang, setLastLang] = useState<Lang>("python");
-  useEffect(() => { try { localStorage.setItem(STORE, JSON.stringify(cells)); } catch { /* full or blocked */ } }, [cells]);
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      try { localStorage.setItem(STORE, JSON.stringify(cells)); } catch { /* full or blocked */ }
+    }, 400);
+    return () => window.clearTimeout(t);
+  }, [cells]);
+  useEffect(() => {
+    if (!pendingCodeCell) return;
+    setLastLang(pendingCodeCell.lang);
+    setCells((cs) => [...cs, { id: Math.max(0, ...cs.map((c) => c.id)) + 1, lang: pendingCodeCell.lang, code: pendingCodeCell.code }]);
+    consumePendingCodeCell();
+  }, [pendingCodeCell, consumePendingCodeCell]);
 
   const data: Data | null = useMemo(() => (file ? { key: `${file.name}|${file.size}|${file.lastModified}`, file } : null), [file]);
   const nextId = () => Math.max(0, ...cells.map((c) => c.id)) + 1;
