@@ -5,6 +5,7 @@ import { int, num } from "../../format";
 import { runTask } from "../../engine/analyse";
 import { copyTable, downloadPng, downloadSvg } from "./exporting";
 import { fmtP } from "./CompareGroups";
+import { presetName, presetNames, type Preset } from "./preset";
 import { analysisVars, missingTokens } from "./vars";
 
 const fx = (v: number, d = 2) => {
@@ -27,15 +28,15 @@ function sentence(r: Regression, t: RegTerm): string {
   return `${what[0].toUpperCase() + what.slice(1)} was associated with a ${t.estimate >= 0 ? "higher" : "lower"} ${r.outcome} by ${fe(Math.abs(t.estimate))} (95% CI ${fe(t.low)} to ${fe(t.high)}; ${pv}).`;
 }
 
-export function RegressionTool({ p, file }: { p: DatasetProfile; file: File | null }) {
+export function RegressionTool({ p, file, preset }: { p: DatasetProfile; file: File | null; preset?: Preset }) {
   const vars = useMemo(() => analysisVars(p).filter((v) => v.kind !== "date"), [p]);
   const outcomes = vars.filter((v) => v.kind === "number" || v.distinct === 2);
   // Default to a well-filled outcome; a sparsely recorded column usually applies only to a subgroup.
-  const [outcome, setOutcome] = useState(() => (outcomes.find((v) => v.distinct === 2 && v.filled >= 0.8) ?? outcomes.find((v) => v.filled >= 0.8) ?? outcomes[0])?.name ?? "");
+  const [outcome, setOutcome] = useState(() => presetName(preset?.outcome, outcomes) ?? (outcomes.find((v) => v.distinct === 2 && v.filled >= 0.8) ?? outcomes.find((v) => v.filled >= 0.8) ?? outcomes[0])?.name ?? "");
   const ov = vars.find((v) => v.name === outcome);
   const model = ov?.kind === "number" ? "linear" : "logistic";
-  const [preds, setPreds] = useState<Set<string>>(() => new Set(vars.filter((v) => v.name !== outcome && v.filled >= 0.8 && (v.kind === "number" || v.distinct <= 6)).slice(0, 4).map((v) => v.name)));
-  const [robust, setRobust] = useState(true);
+  const [preds, setPreds] = useState<Set<string>>(() => new Set(presetNames(preset?.predictors, vars) ?? vars.filter((v) => v.name !== outcome && v.filled >= 0.8 && (v.kind === "number" || v.distinct <= 6)).slice(0, 4).map((v) => v.name)));
+  const [robust, setRobust] = useState(preset?.robust !== false);
   const [res, setRes] = useState<Regression | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

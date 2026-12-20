@@ -4,6 +4,7 @@ import type { DatasetProfile, Paired } from "../../types";
 import { int, num } from "../../format";
 import { DraftText, FigureExport, TestLine, fx, pText, pct } from "./bits";
 import { useTask } from "./useTask";
+import { presetName, type Preset } from "./preset";
 import { analysisVars, missingTokens } from "./vars";
 
 /** Each pair as a line from the first to the second measurement; rises and falls in two colours. */
@@ -61,13 +62,13 @@ function sentences(r: Paired): string[] {
 
 const kappaWord = (k: number) => (k < 0.2 ? "slight" : k < 0.4 ? "fair" : k < 0.6 ? "moderate" : k < 0.8 ? "substantial" : "almost perfect");
 
-export function PairedTool({ p, file }: { p: DatasetProfile; file: File | null }) {
+export function PairedTool({ p, file, preset }: { p: DatasetProfile; file: File | null; preset?: Preset }) {
   const vars = useMemo(() => analysisVars(p).filter((v) => v.kind !== "date"), [p]);
-  const [first, setFirst] = useState(() => vars.find((v) => v.kind === "number")?.name ?? vars[0]?.name ?? "");
+  const [first, setFirst] = useState(() => presetName(preset?.first, vars) ?? vars.find((v) => v.kind === "number")?.name ?? vars[0]?.name ?? "");
   const fv = vars.find((v) => v.name === first);
   const kind = fv?.kind === "number" ? "number" : "label";
   const partners = vars.filter((v) => v.name !== first && v.kind === fv?.kind);
-  const [second, setSecond] = useState("");
+  const [second, setSecond] = useState(() => presetName(preset?.second, vars) ?? "");
   // Default partner: the column whose name shares the longest start with the first (bp_1 and bp_2, hb_pre and hb_post).
   const common = (a: string, b: string) => { let i = 0; while (i < a.length && i < b.length && a[i].toLowerCase() === b[i].toLowerCase()) i++; return i; };
   const best = [...partners].sort((a, b) => common(b.name, first) - common(a.name, first))[0];

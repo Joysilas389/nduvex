@@ -5,6 +5,7 @@ import { family, int, num } from "../../format";
 import { compareGroups } from "../../engine/analyse";
 import { familyColor } from "../charts/KindsBar";
 import { TipRows, ticks, useTooltip } from "../charts/Tooltip";
+import { presetName, presetNames, type Preset } from "./preset";
 import { copyTable, downloadCsv, downloadSvg } from "./exporting";
 
 const MAX_GROUPS = 12;
@@ -53,7 +54,7 @@ export function tableRows(c: Comparison, dec: (col: string) => number): { cells:
   return out;
 }
 
-export function CompareGroups({ p, file }: { p: DatasetProfile; file: File | null }) {
+export function CompareGroups({ p, file, preset }: { p: DatasetProfile; file: File | null; preset?: Preset }) {
   const beh = p.discovery?.behaviour ?? [];
   const groupCols = useMemo(() => p.columns.filter((c) => beh[c.index]?.grouping && c.distinct >= 2 && c.distinct <= MAX_GROUPS), [p, beh]);
   const varCols = useMemo(
@@ -68,8 +69,8 @@ export function CompareGroups({ p, file }: { p: DatasetProfile; file: File | nul
     const by = [...groupCols].sort((a, b) => a.missing - b.missing || Math.abs(a.distinct - 3) - Math.abs(b.distinct - 3));
     return by[0]?.name ?? "";
   }, [groupCols]);
-  const [group, setGroup] = useState(defaultGroup);
-  const [chosen, setChosen] = useState<Set<string>>(() => new Set(varCols.slice(0, DEFAULT_VARS + 1).map((v) => v.name)));
+  const [group, setGroup] = useState(() => presetName(preset?.group, groupCols) ?? defaultGroup);
+  const [chosen, setChosen] = useState<Set<string>>(() => new Set(presetNames(preset?.variables, varCols) ?? varCols.slice(0, DEFAULT_VARS + 1).map((v) => v.name)));
   const [picker, setPicker] = useState(false);
   const [q, setQ] = useState("");
   const [res, setRes] = useState<{ c: Comparison; ms: number } | null>(null);
