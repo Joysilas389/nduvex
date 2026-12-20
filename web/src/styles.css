@@ -170,6 +170,11 @@ td.missing { color: var(--bs-secondary-color) !important; font-style: italic; ba
 .studio-label { position: relative; display: flex; align-items: center; gap: 10px; }
 .studio-label > i { font-size: 1.15rem; color: var(--bs-primary); }
 .studio-label small { color: var(--text-secondary); font-size: 11.5px; }
+@media (max-width: 575.98px) {
+  .studio-switch { display: flex; }
+  .studio-btn { flex: 1 1 0; min-width: 0; padding: 8px 4px; text-align: center; }
+  .studio-label { flex-direction: column; gap: 2px; font-size: 13px; }
+}
 
 /* Analytics studio */
 .tool-rail .list-group-item.active small { color: rgba(255,255,255,.8); }
@@ -453,3 +458,15 @@ td.missing { color: var(--bs-secondary-color) !important; font-style: italic; ba
 .ms-orig-list { max-height: 320px; overflow: auto; }
 .readiness-ring { --p: 0; width: 84px; height: 84px; flex: 0 0 84px; border-radius: 50%; display: grid; place-items: center;
   background: radial-gradient(closest-side, var(--bs-body-bg) 78%, transparent 79%), conic-gradient(currentColor calc(var(--p) * 1%), var(--bs-secondary-bg) 0); }
+
+/* Code studio */
+.code-input { font-family: var(--bs-font-monospace); font-size: .875rem; line-height: 1.5; resize: vertical; min-height: 76px; tab-size: 4; white-space: pre; overflow-x: auto; background: var(--bs-tertiary-bg); }
+.code-input:focus { box-shadow: inset 0 0 0 2px rgba(var(--bs-primary-rgb), .35); }
+.code-cell.busy { border-color: rgba(var(--bs-primary-rgb), .6); }
+.code-text { font-size: .8125rem; white-space: pre-wrap; word-break: break-word; max-height: 24rem; overflow: auto; margin: 0; }
+.code-error { color: var(--bs-danger-text-emphasis); background: var(--bs-danger-bg-subtle); padding: .5rem .75rem; border-radius: var(--bs-border-radius); }
+.code-table { max-height: 22rem; overflow: auto; border: 1px solid var(--bs-border-color); border-radius: var(--bs-border-radius); }
+.code-table thead th { position: sticky; top: 0; background: var(--bs-body-bg); white-space: nowrap; }
+.code-table td { white-space: nowrap; max-width: 18rem; overflow: hidden; text-overflow: ellipsis; }
+.code-cols summary { cursor: pointer; list-style: none; }
+.code-cols ul { max-height: 16rem; overflow: auto; }

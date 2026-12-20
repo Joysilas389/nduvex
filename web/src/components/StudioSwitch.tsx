@@ -1,10 +1,11 @@
 import { motion } from "motion/react";
 
-export type Studio = "clean" | "analyse" | "research";
+export type Studio = "clean" | "analyse" | "code" | "research";
 
 const STUDIOS: { key: Studio; label: string; note: string; icon: string }[] = [
   { key: "clean", label: "Clean", note: "Understand the data", icon: "bi-stars" },
   { key: "analyse", label: "Analyse", note: "Tests, tables, sample size", icon: "bi-graph-up-arrow" },
+  { key: "code", label: "Code", note: "Python, R and SQL", icon: "bi-code-square" },
   { key: "research", label: "Research", note: "Papers and posters", icon: "bi-journal-text" },
 ];
 

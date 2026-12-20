@@ -10,6 +10,7 @@ import { ProfileView, type Version } from "./components/ProfileView";
 import { StudioSwitch, type Studio } from "./components/StudioSwitch";
 import { AnalyseStudio } from "./components/analyse/AnalyseStudio";
 import { ResearchStudio } from "./components/research/ResearchStudio";
+import { CodeStudio } from "./code/CodeStudio";
 
 type View =
   | { kind: "landing" }
@@ -98,7 +99,7 @@ export default function App() {
       <main className="container-xl py-4 flex-grow-1">
         <StudioSwitch value={studio} onChange={setStudio} />
         <AnimatePresence mode="wait">
-          <motion.div key={studio === "clean" ? view.kind : studio === "analyse" && view.kind === "working" ? "working" : studio} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}>
+          <motion.div key={studio === "clean" ? view.kind : (studio === "analyse" || studio === "code") && view.kind === "working" ? "working" : studio} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}>
             {studio === "research" ? <ResearchStudio /> : view.kind === "working" ? <ProgressView p={view.p} /> : view.kind === "error" ? (
               <div className="row justify-content-center"><div className="col-md-8 col-lg-6">
                 <div className="alert alert-danger">
@@ -109,6 +110,9 @@ export default function App() {
               </div></div>
             ) : studio === "analyse" ? (
               <AnalyseStudio p={view.kind === "done" ? view.profile : null} file={view.kind === "done" ? view.file : null} onFile={run} />
+            ) : studio === "code" ? (
+              <CodeStudio p={view.kind === "done" ? view.profile : null} file={view.kind === "done" ? view.file : null} onFile={run}
+                onApply={(f, log) => { setVersions((v) => [...v, { file: f, log }]); profile(f); }} />
             ) : view.kind === "done" ? (
               <ProfileView p={view.profile} ms={view.ms} file={view.file} onReset={() => setView({ kind: "landing" })} versions={versions}
                 onApply={(f, log) => { setVersions((v) => [...v, { file: f, log }]); profile(f); }}

@@ -11,7 +11,7 @@ import { personalHints } from "./privacy";
 
 export type Use = { label: string; icon: string; run: (text: string) => void };
 type Props = {
-  studio: "Clean" | "Analyse" | "Research";
+  studio: "Clean" | "Analyse" | "Research" | "Code";
   label: string;
   task: string;
   system: string;
