@@ -8,3 +8,4 @@
 *.swp
 .DS_Store
 /web/public/runtimes/
+__pycache__/

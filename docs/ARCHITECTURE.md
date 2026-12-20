@@ -121,6 +121,10 @@ The interface is to be built to the standard of a world-class senior front-end e
 
 `web/src/code/` adds a notebook with Python (Pyodide), R (webR) and SQL (DuckDB-WASM) cells. Each runtime lives in its own worker, starts on first use and is served from `public/runtimes` (built by `web/scripts/runtimes.mjs`; Python wheels are verified against Pyodide's lock file). The working dataset is loaded as `df` (Python, R) or `data` (SQL) and reloaded when the working version changes. Data frames a cell shows appear as tables (Python: the last expression or `display()`; R: printed data frames, through a registered `print.data.frame`; SQL: the last statement). R plots come from webR's canvas device; Python figures from matplotlib (Agg). "Use as working data" turns a table into a new version with the code in the cleaning log. Stop terminates the runtime, which clears its variables.
 
+### Statistics procedures
+
+`web/src/components/analyse/procedures.ts` lists each procedure (its form fields and its SPSS and Stata equivalents) and turns a filled form into one call to `web/src/code/nd_stats.py`. That module wraps SciPy and statsmodels, uses complete cases and reports how many rows that left, sets the file's learned missing-value codes to missing (`prepare`), and returns a `Report` of titled tables, notes, sentences and warnings; the Python worker serialises it and `ReportBlocks` renders it as journal-style tables with copy-for-Word and CSV. Results were cross-checked against pingouin (ICC, alpha, partial correlation, Welch ANOVA, Kruskal–Wallis, Tukey, Friedman, Hedges' g) and lifelines (Cox). Cox models fall back to BFGS when Newton's first step overflows.
+
 ## 11. Initial release scope and implementation sequence
 
 | Phase | Content | State |

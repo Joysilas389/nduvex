@@ -9,6 +9,7 @@ import { profileSummary } from "../ai/payloads";
 import { int } from "../format";
 import { runtime, type Data } from "./runtimes";
 import type { CellResult, Lang, Table } from "./types";
+import { ReportBlocks } from "./ReportBlocks";
 
 // The Code studio: a notebook of Python, R and SQL cells that all work on the working dataset,
 // in this browser. A table a cell makes can become the new working data for every studio, with
@@ -241,6 +242,7 @@ function Output({ r, onUse, onDownload }: { r: CellResult; onUse: (t: Table) => 
     <div className="card-footer bg-body code-out">
       {r.text && <pre className="code-text mb-2">{r.text}</pre>}
       {r.error && <pre className="code-text code-error mb-2" role="alert">{r.error}</pre>}
+      {r.reports?.map((x, i) => <ReportBlocks key={i} r={x} name="result" />)}
       {r.tables.map((t, i) => (
         <div key={i} className="mb-2">
           <div className="table-responsive code-table">
