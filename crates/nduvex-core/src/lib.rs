@@ -22,6 +22,7 @@ pub mod error;
 pub mod findings;
 pub mod ingest;
 pub mod profile;
+pub mod typed;
 
 pub use error::{NduError, Result};
 pub use findings::{Category, Finding, Status, Support};
