@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AiAssist } from "../../ai/AiAssist";
+import { PROXY } from "../../ai/client";
 import { appendToManuscript } from "./ManuscriptWriter";
 import { SOURCES, STYLES, addPapers, forAi, formatRef, fromRis, keysIn, loadLibrary, lookup, saveLibrary, search, toRis, type Paper, type Source, type Style } from "./library";
 
@@ -222,7 +223,7 @@ export function Library() {
         </div>
       </div>
 
-      <div className="card shadow-sm">
+      {PROXY && <div className="card shadow-sm">
         <div className="card-body">
           <h2 className="h6 fw-bold mb-1"><i className="bi bi-stars me-1" />Write from your papers</h2>
           <p className="small text-body-secondary mb-2">Select the papers you have read (2 to 25), choose what you need, and NDUVEX AI drafts it from their abstracts, citing only those papers as [@key]. Read each paper before you rely on what the draft says about it.</p>
@@ -250,7 +251,7 @@ export function Library() {
               ]} />
           )}
         </div>
-      </div>
+      </div>}
     </div>
   );
 }
