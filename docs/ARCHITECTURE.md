@@ -1,6 +1,6 @@
 # NDUVEX architecture
 
-Status: living document, version 0.1 (Phase 1 delivered). NDUVEX is an open-source product, not a company.
+Status: living document, version 0.3 (Phases 1, 2 and 5 delivered; Phase 3 under way). NDUVEX is an open-source product, not a company.
 
 ## 1. Repository assessment (Phase 0)
 
@@ -98,7 +98,7 @@ Both are planned as first-class detectors that report `Finding`s like every othe
 
 **Unsupervised (Phase 3)**: Isolation Forest and robust Mahalanobis distance for multivariate anomalies, Local Outlier Factor on samples or approximate nearest neighbours for large data, clustering and PCA for batch effects and sample structure (e.g. the genomics test set's shifted batch and contaminated samples), change-point detection for temporal series. Results stay `Unusual` or `Suspicious` until corroborated.
 
-**Supervised, self-labelled (Phase 3 and 4)**: for each column, a model (gradient-boosted trees) predicts it from the other columns with cross-fitting, so no row is scored by a model that saw it. Large residuals flag values inconsistent with the rest of the row; the same models give evidence-backed imputations with prediction intervals. This needs no hand labels: the data supervises itself.
+**Supervised, self-labelled (Phase 3, delivered as `discover/predict.rs`)**: the tabular form of masked-word training in language models. Each column is hidden in turn and guessed from the rest of its row by a random forest with histogram splits (median leaves; log scale for all-positive targets), with two-fold cross-fitting so no row is scored by a model that saw it. A model is kept only if it beats knowing nothing (the median or the most common value) on most held-out rows, by binomial test. The flag line is learned, not set: a generalised Pareto tail is fitted to the held-out misses and the line is placed where chance would flag one cell in a thousand files (per-cell level 10⁻³ / (targets × rows)). The same forests estimate missing cells with a 95% range; gaps that follow a value of another column exactly (missing by design, such as pregnancy status for men) are not estimated. This needs no hand labels: the data supervises itself.
 
 **Supervised, learned error detectors (later)**: trained on the ground-truth corpus of injected errors (`scripts/generate_testdata.py` and its successors), evaluated on held-out real datasets, with calibration reported. Used only as one evidence source among others.
 
@@ -117,10 +117,10 @@ The interface is to be built to the standard of a world-class senior front-end e
 | Phase | Content | State |
 |---|---|---|
 | 1 | Ingestion (CSV/TSV, Parquet), fingerprinting, profiling, missingness, distributions, structural semantics, findings schema, first integrity checks | Done |
-| 2 | Typed view; relationship discovery (identities, date arithmetic, functional dependencies, conditional missingness such as "pregnancy status missing exactly when sex is male"); unit-scale mixtures (e.g. haemoglobin in g/dL vs g/L) | Next |
-| 3 | Unsupervised and supervised detectors (§8), contextual and temporal anomalies, method comparison | |
+| 2 | Relationship discovery (identities, date arithmetic, functional dependencies, conditional missingness such as "pregnancy status missing exactly when sex is male"); unit-scale mixtures (e.g. haemoglobin in g/dL vs g/L); missing markers learned from the file | Done (typed view still to come) |
+| 3 | Unsupervised and supervised detectors (§8), contextual and temporal anomalies, method comparison | Under way: isolation forest with a learned threshold, column groups, masked-cell row models with estimates for missing cells. Next: label embeddings (variants recognised by behaviour) |
 | 4 | Remediation plans, previews, approval, versioned execution, rollback, re-validation | |
-| 5 | WebAssembly bindings and the GitHub Pages application with GlassBox | First version done: profile, findings inspector, missingness map, correlations |
+| 5 | WebAssembly bindings and the GitHub Pages application with GlassBox | Done: profile, Data grid, Structure, column Gallery, findings inspector, missingness map, correlations |
 | 6 | Reports, readiness assessments | |
 | 7 | Optimisation and comparative benchmarks | |
 

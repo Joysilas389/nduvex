@@ -7,6 +7,7 @@ import { BarList } from "./charts/BarList";
 import { QuantileStrip } from "./charts/QuantileStrip";
 import { familyColor } from "./charts/KindsBar";
 import { StatusIcon } from "./Icons";
+import { fromText, missText } from "./ModelsCard";
 
 export function ColumnsView({ p, selected, onSelect, openFinding }: { p: DatasetProfile; selected: number; onSelect: (i: number) => void; openFinding: (id: string) => void }) {
   const [q, setQ] = useState("");
@@ -213,6 +214,7 @@ function ColumnFacts({ c, p, openFinding }: { c: ColumnProfile; p: DatasetProfil
   const out = d.outside.find((o) => o.column === c.name);
   const pats = d.patterns.find((x) => x.column === c.name);
   const group = d.groups.find((g) => g.columns.includes(c.name));
+  const model = d.models?.find((m) => m.column === c.name);
   return (
     <ul className="list-group list-group-flush small">
       {b && (
@@ -246,6 +248,14 @@ function ColumnFacts({ c, p, openFinding }: { c: ColumnProfile; p: DatasetProfil
       {pats && pats.patterns.length > 0 && (
         <Fact icon="bi-braces" onOpen={open(find("structure.value_patterns"))}>
           Written forms: {pats.patterns.slice(0, 4).map((x) => <span key={x.pattern} className="badge bg-body-secondary text-body border fw-normal font-monospace me-1">{x.pattern} · {pct(x.coverage, 0)}</span>)}
+        </Fact>
+      )}
+      {model && (
+        <Fact icon="bi-magic" onOpen={open(find("consistency.row_model"))}>
+          Can be guessed from {fromText(model)}: {model.kind === "label" ? `the row typically gives the recorded label ${pct(Math.max(0, 1 - model.model_error), 0)} probability, against ${pct(Math.max(0, 1 - model.baseline_error), 0)} from how common it is` : `typically ${missText(model, model.model_error)}, against ${missText(model, model.baseline_error)} knowing nothing`}
+          {model.significant ? <>; <b>{int(model.beyond)}</b> values disagree with their row beyond chance</> : ""}
+          {model.suggestions.length > 0 ? <>; estimates are offered for its {int(model.missing_cells)} missing cells</> : ""}
+          {model.gaps_by_design ? <>; its gaps are missing by design, so none is estimated</> : ""}.
         </Fact>
       )}
       {group && (

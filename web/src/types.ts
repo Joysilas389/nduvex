@@ -73,7 +73,19 @@ export interface Separation {
   normalised_gap: number; p_value: number; minority_upper: boolean; minority_count: number; majority_count: number; rows: number[];
 }
 export interface OutsideValues { column: string; in_form: number; outside: number; tokens: [string, number][]; patterns: Pattern[]; rows: number[] }
+export interface Disagreement { row: number; value: string; predicted: string; error: number | null }
+export interface Suggestion { row: number; predicted: string; low: number | null; high: number | null; probability: number | null }
+/** A model that predicts one column from the rest of its row (masked-cell prediction). */
+export interface ColumnModel {
+  column: string; kind: "number" | "label"; log_scale: boolean; features: [string, number][];
+  beats_baseline: number; model_error: number; baseline_error: number; calibration_rows: number;
+  threshold: number; tail_start: number; tail_shape: number; tail_scale: number; range: number;
+  scored_rows: number; beyond: number; expected_beyond: number; p_value: number; significant: boolean;
+  disagreements: Disagreement[]; rows: number[]; missing_cells: number; suggestions: Suggestion[];
+  gaps_by_design?: string | null;
+}
 export interface Discovery {
+  models?: ColumnModel[];
   behaviour: ColumnBehaviour[]; relationships: Relationship[]; anomalies: AnomalyReport | null; groups: ColumnGroup[];
   patterns: ColumnPatterns[]; spikes: Spike[]; separations: Separation[]; outside: OutsideValues[]; sample_rows: number; rows: number;
 }

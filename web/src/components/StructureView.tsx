@@ -3,6 +3,7 @@ import type { AnomalyReport, DatasetProfile, Relationship } from "../types";
 import { int, num, pct } from "../format";
 import { TipRows, ticks, useTooltip, useWidth } from "./charts/Tooltip";
 import { relFinding } from "./ColumnsView";
+import { ModelsCard } from "./ModelsCard";
 
 const KIND_LABEL: Record<Relationship["kind"], string> = {
   copy: "Copy",
@@ -30,6 +31,7 @@ export function StructureView({ p, openFinding }: { p: DatasetProfile; openFindi
         return <RelationCard key={s.title} title={s.title} note={s.note} rels={rels} p={p} openFinding={openFinding} />;
       })}
       {d.relationships.length === 0 && <div className="alert alert-secondary mb-0">No relationship between columns held beyond chance.</div>}
+      <ModelsCard p={p} openFinding={openFinding} />
       <div className="row g-3">
         <div className="col-xl-7">{d.anomalies ? <AnomalyCard a={d.anomalies} p={p} openFinding={openFinding} /> : null}</div>
         <div className="col-xl-5">
