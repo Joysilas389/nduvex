@@ -5,8 +5,9 @@ import { STUDY_TYPES, generateTopicIdeas, getStudyType } from "../../project/stu
 import type { StudyTypeId } from "../../project/types";
 
 export function ProjectBar() {
-  const { projects, active, createProject, selectProject, deleteProject } = useProject();
+  const { projects, active, createProject, selectProject, deleteProject, exportProjectArchive, importProjectArchive } = useProject();
   const [creating, setCreating] = useState(false);
+  const [archiveMsg, setArchiveMsg] = useState("");
   const [name, setName] = useState("");
   const [studyType, setStudyType] = useState<StudyTypeId>("cross_sectional");
   const [domain, setDomain] = useState("");
@@ -14,6 +15,30 @@ export function ProjectBar() {
   const [exposure, setExposure] = useState("");
   const [outcome, setOutcome] = useState("");
   const [question, setQuestion] = useState("");
+
+  const flashMsg = (m: string) => { setArchiveMsg(m); setTimeout(() => setArchiveMsg(""), 3200); };
+
+  const exportArchive = () => {
+    const json = exportProjectArchive();
+    if (!json || !active) return;
+    const slug = (active.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "project").slice(0, 50);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([json], { type: "application/json" }));
+    a.download = `${slug}.nduvex.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    flashMsg("Project archive exported");
+  };
+
+  const importArchive = (file?: File) => {
+    if (!file) return;
+    file.text().then((raw) => {
+      const res = importProjectArchive(raw);
+      flashMsg(res.ok ? `Imported “${res.name}” (${res.assets} asset${res.assets === 1 ? "" : "s"})` : res.error);
+    }).catch(() => flashMsg("Could not read archive file"));
+  };
 
   const ideas = creating && (domain.trim() || population.trim() || outcome.trim())
     ? generateTopicIdeas({ domain, population, exposure, outcome, studyType })
@@ -57,7 +82,15 @@ export function ProjectBar() {
               {st.label} · {st.guideline}
             </span>
           )}
-          <div className="ms-auto d-flex gap-2">
+          {archiveMsg && <span className="small text-success" role="status"><i className="bi bi-check2 me-1" />{archiveMsg}</span>}
+          <div className="ms-auto d-flex flex-wrap gap-2">
+            <button type="button" className="btn btn-outline-secondary btn-sm" title="Export full project folder (.nduvex.json)" onClick={exportArchive} disabled={!active}>
+              <i className="bi bi-box-arrow-down me-1 d-none d-sm-inline" />Export
+            </button>
+            <label className="btn btn-outline-secondary btn-sm mb-0" title="Import a .nduvex.json project archive">
+              <i className="bi bi-box-arrow-in-up me-1 d-none d-sm-inline" />Import
+              <input type="file" hidden accept=".json,.nduvex,application/json" onChange={(e) => { importArchive(e.target.files?.[0]); e.target.value = ""; }} />
+            </label>
             <button type="button" className="btn btn-primary btn-sm" onClick={() => setCreating((v) => !v)}>
               <i className={`bi ${creating ? "bi-x-lg" : "bi-folder-plus"} me-1`} />
               {creating ? "Close" : "New project folder"}
