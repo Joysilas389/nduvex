@@ -521,3 +521,129 @@ export function toBibtex(list: Paper[]): string {
     return `@${TYPE[k as Kind] ?? "misc"}{${p.key},\n${fields.filter(([, v]) => v).map(([n, v]) => `  ${n} = {${v}}`).join(",\n")}\n}`;
   }).join("\n\n") + "\n";
 }
+
+// ---------- Mendeley / Zotero power tools ----------
+
+const normTitle = (t: string) => t.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+
+/** Detect duplicate pairs by normalized DOI, PMID, or identical normalized title. */
+export function findDuplicates(list: Paper[]): [Paper, Paper, string][] {
+  const pairs: [Paper, Paper, string][] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < list.length; i++) {
+    const a = list[i];
+    const ta = normTitle(a.title);
+    for (let j = i + 1; j < list.length; j++) {
+      const b = list[j];
+      const reason = a.doi && b.doi && a.doi === b.doi
+        ? "Same DOI"
+        : a.pmid && b.pmid && a.pmid === b.pmid
+        ? "Same PMID"
+        : ta.length >= 16 && ta === normTitle(b.title)
+        ? "Same title"
+        : "";
+      if (!reason) continue;
+      const sig = `${a.id}|${b.id}`;
+      if (!seen.has(sig)) { seen.add(sig); pairs.push([a, b, reason]); }
+    }
+  }
+  return pairs;
+}
+
+const STATUS_RANK: Record<Status, number> = { unread: 0, reading: 1, read: 2 };
+
+/** Smart merge two duplicate records: keeps richest metadata, unions tags/folders, merges notes, keeps PDF. */
+export function mergePapers(a: Paper, b: Paper): Paper {
+  const pick = (x: string, y: string) => (x.trim().length >= y.trim().length ? x : y);
+  const sA = a.status ?? "unread";
+  const sB = b.status ?? "unread";
+  const notes = [a.notes?.trim(), b.notes?.trim()].filter(Boolean);
+  const uniqNotes = [...new Set(notes)].join("\n\n---\n\n");
+  return {
+    ...a,
+    title: pick(a.title, b.title),
+    authors: a.authors.length >= b.authors.length ? a.authors : b.authors,
+    group: a.group || b.group,
+    year: a.year || b.year,
+    journal: pick(a.journal, b.journal),
+    journalAbbr: a.journalAbbr || b.journalAbbr,
+    volume: a.volume || b.volume,
+    issue: a.issue || b.issue,
+    pages: a.pages || b.pages,
+    doi: a.doi || b.doi,
+    pmid: a.pmid || b.pmid,
+    url: a.url || b.url,
+    publisher: a.publisher || b.publisher,
+    abstract: pick(a.abstract, b.abstract),
+    citedBy: Math.max(a.citedBy ?? 0, b.citedBy ?? 0) || undefined,
+    openAccess: a.openAccess || b.openAccess || undefined,
+    starred: a.starred || b.starred || undefined,
+    status: STATUS_RANK[sA] >= STATUS_RANK[sB] ? sA : sB,
+    tags: [...new Set([...(a.tags ?? []), ...(b.tags ?? [])])],
+    folders: [...new Set([...(a.folders ?? []), ...(b.folders ?? [])])],
+    notes: uniqNotes || undefined,
+    file: a.file ?? b.file,
+    unchecked: a.unchecked && b.unchecked ? true : undefined,
+  };
+}
+
+/** Export CSL-JSON (native format for Zotero, Pandoc, Quarto, Typst, and Mendeley). */
+export function toCslJson(list: Paper[]): string {
+  const CSL_TYPE: Record<Kind, string> = {
+    article: "article-journal", book: "book", chapter: "chapter", report: "report", thesis: "thesis", web: "webpage", other: "document",
+  };
+  const items = list.map((p) => {
+    const k = p.kind ?? "article";
+    return {
+      id: p.key || p.id,
+      type: CSL_TYPE[k],
+      title: p.title,
+      author: p.authors.length
+        ? p.authors.map((a) => ({ family: a.family, given: a.given }))
+        : p.group ? [{ literal: p.group }] : undefined,
+      "container-title": p.journal || undefined,
+      "container-title-short": p.journalAbbr || undefined,
+      volume: p.volume || undefined,
+      issue: p.issue || undefined,
+      page: p.pages || undefined,
+      publisher: p.publisher || undefined,
+      DOI: p.doi || undefined,
+      PMID: p.pmid || undefined,
+      URL: p.url || (p.doi ? `https://doi.org/${p.doi}` : undefined),
+      abstract: p.abstract || undefined,
+      issued: p.year ? { "date-parts": [[Number(p.year)]] } : undefined,
+      note: p.notes || undefined,
+      keyword: p.tags?.join(", ") || undefined,
+    };
+  });
+  return JSON.stringify(items, null, 2);
+}
+
+/** Export an Excel-ready CSV literature review matrix for systematic / scoping review screening. */
+export function toCsvMatrix(list: Paper[], folders: Folder[]): string {
+  const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const folderName = (fid: string) => folders.find((f) => f.id === fid)?.name ?? fid;
+  const header = ["CiteKey", "Authors", "Year", "Title", "Journal", "Volume", "Issue", "Pages", "DOI", "PMID", "CitedBy", "Status", "Starred", "Tags", "Folders", "HasPDF", "Abstract", "Notes"];
+  const rows = list.map((p) => [
+    `@${p.key}`,
+    p.authors.length ? p.authors.map((a) => `${a.family} ${a.given}`.trim()).join("; ") : p.group ?? "",
+    p.year,
+    p.title,
+    p.journal,
+    p.volume,
+    p.issue,
+    p.pages,
+    p.doi,
+    p.pmid,
+    p.citedBy ?? "",
+    p.status ?? "unread",
+    p.starred ? "Yes" : "No",
+    (p.tags ?? []).join("; "),
+    (p.folders ?? []).map(folderName).join("; "),
+    p.file ? "Yes" : "No",
+    p.abstract,
+    p.notes ?? "",
+  ].map(esc).join(","));
+  return [header.map(esc).join(","), ...rows].join("\n");
+}
+

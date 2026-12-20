@@ -2,10 +2,10 @@ import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AiAssist } from "../../ai/AiAssist";
 import { PROXY } from "../../ai/client";
-import { appendToManuscript } from "./ManuscriptWriter";
+import { useProject } from "../../project/store";
 import {
-  SOURCES, STATUSES, STYLES, addPapers, backup, editPaper, forAi, formatRef, fromBibtex, fromRis, keysIn, loadFolders, loadLibrary, lookup, newId, restore,
-  saveFolders, saveLibrary, search, toBibtex, toRis, type Folder, type Paper, type Source, type Style,
+  SOURCES, STATUSES, STYLES, addPapers, backup, editPaper, findDuplicates, forAi, formatRef, fromBibtex, fromRis, keysIn, loadFolders, loadLibrary, lookup, mergePapers, newId, restore,
+  saveFolders, saveLibrary, search, toBibtex, toCslJson, toCsvMatrix, toRis, type Folder, type Paper, type Source, type Style,
 } from "./library";
 import { MAX_FILE, allText, deleteFile, isPdf, persist, putFile, readPdf, sizeText, usage } from "./files";
 import { PaperEditor } from "./PaperEditor";
@@ -24,7 +24,7 @@ const TASKS = [
   { key: "gaps", name: "Gaps and study ideas", ask: "List the gaps these papers leave, then suggest three to five research questions a researcher in a low-resource setting could answer, each with a suitable study design (for example cross-sectional, cohort, diagnostic accuracy, trial, qualitative, systematic or scoping review) and why that design fits." },
 ] as const;
 type TaskKey = (typeof TASKS)[number]["key"];
-type View = "all" | "starred" | "unread" | "reading" | "read" | "files" | "check" | `f:${string}` | `t:${string}`;
+type View = "all" | "recent" | "starred" | "unread" | "reading" | "read" | "files" | "nofile" | "check" | `f:${string}` | `t:${string}`;
 type Sort = "added" | "year" | "author" | "title" | "cited";
 
 function download(text: string, name: string, type: string) {
@@ -41,6 +41,7 @@ const who = (p: Paper) => (p.authors.length ? `${p.authors[0].family}${p.authors
 const blank = (): Paper => ({ id: newId("m"), key: "", title: "", authors: [], year: "", journal: "", journalAbbr: "", volume: "", issue: "", pages: "", doi: "", pmid: "", url: "", abstract: "", source: "Manual", kind: "article" });
 
 export function Library() {
+  const { publishAsset, sendAssetToPaper } = useProject();
   const [list, setList] = useState<Paper[]>(loadLibrary);
   const [folders, setFolders] = useState<Folder[]>(loadFolders);
   const [style, setStyle] = useState<Style>(() => (STYLES.some((s) => s.key === localStorage.getItem(STYLE_KEY)) ? (localStorage.getItem(STYLE_KEY) as Style) : "vancouver"));
@@ -68,10 +69,13 @@ export function Library() {
   const [work, setWork] = useState("");
   const [space, setSpace] = useState<{ used: number; quota: number } | null>(null);
   const [newFolder, setNewFolder] = useState<string | null>(null);
+  const [showDupes, setShowDupes] = useState(false);
+  const [undoTrash, setUndoTrash] = useState<Paper[] | null>(null);
+  const undoTimer = useRef<number | null>(null);
   const stop = useRef<AbortController | null>(null);
   const latest = useRef(list);
   latest.current = list;
-  useEffect(() => () => stop.current?.abort(), []);
+  useEffect(() => () => { stop.current?.abort(); if (undoTimer.current) window.clearTimeout(undoTimer.current); }, []);
   useEffect(() => { if (!saveLibrary(list)) setErr("This browser's storage is full, so the latest change was not saved. Export a backup, then remove papers you no longer need."); }, [list]);
   useEffect(() => { saveFolders(folders); }, [folders]);
   useEffect(() => { try { localStorage.setItem(STYLE_KEY, style); } catch { /* blocked */ } }, [style]);
@@ -89,8 +93,17 @@ export function Library() {
     for (const p of list) for (const t of p.tags ?? []) m.set(t, (m.get(t) ?? 0) + 1);
     return [...m].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   }, [list]);
-  const inView = (p: Paper, v: View) => v === "all" ? true : v === "starred" ? !!p.starred : v === "files" ? !!p.file : v === "check" ? !!p.unchecked
-    : v === "unread" || v === "reading" || v === "read" ? (p.status ?? "unread") === v : v.startsWith("f:") ? (p.folders ?? []).includes(v.slice(2)) : (p.tags ?? []).includes(v.slice(2));
+  const dupes = useMemo(() => findDuplicates(list), [list]);
+  const weekAgo = useMemo(() => Date.now() - 7 * 86_400_000, []);
+  const inView = (p: Paper, v: View) => v === "all" ? true
+    : v === "recent" ? (!!p.addedAt && Date.parse(p.addedAt) >= weekAgo)
+    : v === "starred" ? !!p.starred
+    : v === "files" ? !!p.file
+    : v === "nofile" ? !p.file
+    : v === "check" ? !!p.unchecked
+    : v === "unread" || v === "reading" || v === "read" ? (p.status ?? "unread") === v
+    : v.startsWith("f:") ? (p.folders ?? []).includes(v.slice(2))
+    : (p.tags ?? []).includes(v.slice(2));
   const f = filter.trim().toLowerCase();
   const shown = useMemo(() => {
     const out = list.filter((p) => inView(p, view) && (!f || `${p.key} ${p.title} ${p.authors.map((a) => a.family).join(" ")} ${p.group ?? ""} ${p.journal} ${p.year} ${(p.tags ?? []).join(" ")} ${p.notes ?? ""} ${p.abstract}`.toLowerCase().includes(f) || (inside && !!text?.get(p.id)?.includes(f))));
@@ -188,10 +201,33 @@ export function Library() {
       note("File attached");
     } catch (e) { setErr(e instanceof Error ? e.message : "The file could not be stored."); } finally { setWork(""); }
   };
-  const remove = (ids: Set<string>) => {
-    for (const p of list) if (ids.has(p.id) && p.file) deleteFile(p.id).catch(() => undefined);
+  const remove = (ids: Set<string>, label?: string) => {
+    const removed = list.filter((p) => ids.has(p.id));
+    if (!removed.length) return;
     setList((l) => l.filter((p) => !ids.has(p.id)));
-    setPicked(new Set());
+    setPicked((cur) => { const n = new Set(cur); ids.forEach((x) => n.delete(x)); return n; });
+    if (open && ids.has(open)) setOpen(null);
+    if (undoTimer.current) window.clearTimeout(undoTimer.current);
+    setUndoTrash(removed);
+    // Delay IndexedDB file deletion until undo window expires so Undo restores PDFs cleanly.
+    undoTimer.current = window.setTimeout(() => {
+      for (const p of removed) if (p.file) deleteFile(p.id).catch(() => undefined);
+      setUndoTrash(null);
+      undoTimer.current = null;
+    }, 6000);
+    note(label ?? `Deleted ${removed.length} paper${removed.length === 1 ? "" : "s"}`);
+  };
+  const undoDelete = () => {
+    if (!undoTrash) return;
+    if (undoTimer.current) { window.clearTimeout(undoTimer.current); undoTimer.current = null; }
+    setList((l) => [...undoTrash, ...l]);
+    setUndoTrash(null);
+    note("Restored deleted papers");
+  };
+  const mergePair = (a: Paper, b: Paper) => {
+    const merged = mergePapers(a, b);
+    setList((l) => l.map((p) => (p.id === a.id ? merged : p)).filter((p) => p.id !== b.id));
+    note("Merged duplicate records");
   };
   const toggle = (pid: string) => setPicked((s) => { const n = new Set(s); if (n.has(pid)) n.delete(pid); else n.add(pid); return n; });
   const copy = async (t: string, m: string) => { try { await navigator.clipboard.writeText(t); note(m); } catch { note("Copy was blocked by the browser"); } };
@@ -199,6 +235,8 @@ export function Library() {
     const set = chosen.length ? chosen : shown;
     if (kind === "ris") download(toRis(set), "nduvex-library.ris", "application/x-research-info-systems");
     else if (kind === "bib") download(toBibtex(set), "nduvex-library.bib", "application/x-bibtex");
+    else if (kind === "csl") download(toCslJson(set), "nduvex-library.csl.json", "application/json");
+    else if (kind === "csv") download(toCsvMatrix(set, folders), "nduvex-literature-matrix.csv", "text/csv;charset=utf-8");
     else if (kind === "backup") download(backup(list, folders), `nduvex-library-backup-${new Date().toISOString().slice(0, 10)}.json`, "application/json");
     else if (kind === "copy") copy(set.map((p, i) => (STYLES.find((s) => s.key === style)!.numbered ? `${i + 1}. ` : "") + formatRef(p, style)).join("\n"), "Reference list copied");
   };
@@ -210,14 +248,16 @@ export function Library() {
     setView(`f:${fo.id}`);
     setNewFolder(null);
   };
-  const viewName = (v: View) => v === "all" ? "All papers" : v === "starred" ? "Starred" : v === "files" ? "With files" : v === "check" ? "Check details"
+  const viewName = (v: View) => v === "all" ? "All papers" : v === "recent" ? "Recently added" : v === "starred" ? "Starred" : v === "files" ? "With PDFs" : v === "nofile" ? "Missing PDF" : v === "check" ? "Check details"
     : v === "unread" ? "To read" : v === "reading" ? "Reading" : v === "read" ? "Read" : v.startsWith("f:") ? folders.find((x) => x.id === v.slice(2))?.name ?? "Folder" : `#${v.slice(2)}`;
 
   const t = TASKS.find((x) => x.key === task)!;
   const sentKeys = new Set(chosen.map((p) => p.key));
   const VIEWS: { v: View; icon: string }[] = [
-    { v: "all", icon: "bi-collection" }, { v: "starred", icon: "bi-star" }, { v: "unread", icon: "bi-circle" }, { v: "reading", icon: "bi-circle-half" },
-    { v: "read", icon: "bi-check-circle" }, { v: "files", icon: "bi-file-earmark-pdf" }, ...(count("check") ? [{ v: "check" as View, icon: "bi-exclamation-circle" }] : []),
+    { v: "all", icon: "bi-collection" }, { v: "recent", icon: "bi-clock-history" }, { v: "starred", icon: "bi-star" },
+    { v: "unread", icon: "bi-circle" }, { v: "reading", icon: "bi-circle-half" }, { v: "read", icon: "bi-check-circle" },
+    { v: "files", icon: "bi-file-earmark-pdf" }, { v: "nofile", icon: "bi-file-earmark-x" },
+    ...(count("check") ? [{ v: "check" as View, icon: "bi-exclamation-circle" }] : []),
   ];
 
   return (
@@ -335,11 +375,62 @@ export function Library() {
                 <option value="copy">Copy reference list</option>
                 <option value="ris">RIS (Mendeley, Zotero, EndNote)</option>
                 <option value="bib">BibTeX (LaTeX)</option>
+                <option value="csl">CSL-JSON (Zotero, Pandoc, Quarto)</option>
+                <option value="csv">CSV literature matrix (Excel)</option>
                 <option value="backup">Library backup (all papers, notes, folders)</option>
               </select>
+              {list.length >= 2 && (
+                <button type="button" className={`btn btn-sm ${dupes.length ? "btn-warning" : "btn-outline-secondary"}`} onClick={() => setShowDupes((v) => !v)}>
+                  <i className="bi bi-layers me-1" />Duplicates{dupes.length ? ` (${dupes.length})` : ""}
+                </button>
+              )}
             </div>
           </div>
-          <AnimatePresence>{flash && <motion.div className="small text-success mb-2" role="status" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}><i className="bi bi-check2 me-1" />{flash}</motion.div>}</AnimatePresence>
+          <AnimatePresence>
+            {flash && (
+              <motion.div className="small text-success mb-2 d-flex align-items-center gap-2" role="status" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
+                <span><i className="bi bi-check2 me-1" />{flash}</span>
+                {undoTrash && (
+                  <button type="button" className="btn btn-outline-primary btn-sm py-0 px-2" onClick={undoDelete}>
+                    <i className="bi bi-arrow-counterclockwise me-1" />Undo
+                  </button>
+                )}
+              </motion.div>
+            )}
+          </AnimatePresence>
+          <AnimatePresence>
+            {showDupes && (
+              <motion.div className="alert alert-light border small mb-3" initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
+                <div className="d-flex align-items-center justify-content-between mb-2">
+                  <strong><i className="bi bi-layers me-1 text-primary" />Duplicate check ({dupes.length} pair{dupes.length === 1 ? "" : "s"})</strong>
+                  <button type="button" className="btn-close btn-sm" aria-label="Close duplicates panel" onClick={() => setShowDupes(false)} />
+                </div>
+                {dupes.length === 0 ? (
+                  <div className="text-body-secondary">No duplicates found by DOI, PubMed ID, or title.</div>
+                ) : (
+                  <div className="d-flex flex-column gap-2">
+                    {dupes.map(([a, b, reason]) => (
+                      <div key={`${a.id}-${b.id}`} className="p-2 rounded border bg-body d-flex flex-column flex-md-row gap-2 align-items-md-center">
+                        <div className="flex-grow-1 min-w-0">
+                          <span className="badge text-bg-warning-subtle text-warning-emphasis me-2">{reason}</span>
+                          <span className="fw-semibold">{a.title}</span>
+                          <div className="text-body-secondary">{who(a)} ({a.year || "n.d."}) vs {who(b)} ({b.year || "n.d."})</div>
+                        </div>
+                        <div className="d-flex gap-2 flex-shrink-0">
+                          <button type="button" className="btn btn-primary btn-sm" onClick={() => mergePair(a, b)}>
+                            <i className="bi bi-union me-1" />Merge &amp; keep
+                          </button>
+                          <button type="button" className="btn btn-outline-danger btn-sm" onClick={() => remove(new Set([b.id]), "Removed duplicate")}>
+                            <i className="bi bi-trash me-1" />Delete copy
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </motion.div>
+            )}
+          </AnimatePresence>
           {list.length === 0 ? (
             <p className="small text-body-secondary mb-0">Nothing saved yet. Search above and save the papers you have read, add your own PDFs, or import from Mendeley or Zotero. While writing, press Cite to add them as [@key]; the reference list is built for you.</p>
           ) : (
@@ -410,7 +501,9 @@ export function Library() {
                   </select>
                 </div>
                 <div className="d-flex flex-wrap gap-2 align-items-center mb-2 small">
-                  <button type="button" className="btn btn-link btn-sm p-0" onClick={() => setPicked(new Set(shown.map((p) => p.id)))}>Select all {shown.length}</button>
+                  <button type="button" className="btn btn-link btn-sm p-0" onClick={() => setPicked(picked.size === shown.length && shown.length > 0 ? new Set() : new Set(shown.map((p) => p.id)))}>
+                    {picked.size === shown.length && shown.length > 0 ? "Deselect all" : `Select all ${shown.length}`}
+                  </button>
                   <AnimatePresence>
                     {picked.size > 0 && (
                       <motion.div className="d-flex flex-wrap gap-2 align-items-center flex-grow-1 lib-bulk" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
@@ -426,7 +519,7 @@ export function Library() {
                           <option value="">Mark as…</option>{STATUSES.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
                         </select>
                         <button type="button" className="btn btn-outline-secondary btn-sm" onClick={() => { const tg = prompt("Tag to add to the selected papers")?.trim(); if (tg) setList((l) => l.map((p) => (picked.has(p.id) ? { ...p, tags: [...new Set([...(p.tags ?? []), tg.slice(0, 40)])] } : p))); }}><i className="bi bi-tag me-1" />Tag</button>
-                        <button type="button" className="btn btn-outline-danger btn-sm ms-auto" onClick={() => { if (confirm(`Remove ${picked.size} item${picked.size > 1 ? "s" : ""} and their files from your library?`)) remove(picked); }}><i className="bi bi-trash me-1" />Remove</button>
+                        <button type="button" className="btn btn-danger btn-sm ms-auto" onClick={() => remove(new Set(picked))}><i className="bi bi-trash me-1" />Delete ({picked.size})</button>
                       </motion.div>
                     )}
                   </AnimatePresence>
@@ -453,6 +546,7 @@ export function Library() {
                               {(p.tags ?? []).map((tg) => <button key={tg} type="button" className="badge rounded-pill text-bg-light border" onClick={() => setView(`t:${tg}`)}>#{tg}</button>)}
                               {(p.folders ?? []).map((fid) => folders.find((x) => x.id === fid)).filter(Boolean).map((fo) => <span key={fo!.id} className="badge text-bg-light border"><i className="bi bi-folder me-1" />{fo!.name}</span>)}
                               {p.url && <a className="ms-1" href={p.url} target="_blank" rel="noopener noreferrer">Open<i className="bi bi-box-arrow-up-right ms-1" /></a>}
+                              <button type="button" className="btn btn-link btn-sm text-danger p-0 ms-auto" title="Delete paper from library" aria-label={`Delete ${p.title}`} onClick={() => remove(new Set([p.id]), "Deleted 1 paper (Undo available)")}><i className="bi bi-trash" /></button>
                             </div>
                           </div>
                         </div>
@@ -501,7 +595,22 @@ export function Library() {
                 return out;
               }}
               uses={[
-                { label: "Add to manuscript introduction", icon: "bi-file-earmark-plus", run: (r) => { appendToManuscript(r, "introduction"); note("Added to the end of your manuscript introduction"); } },
+                {
+                  label: "Send to Paper Introduction",
+                  icon: "bi-robot",
+                  run: (r) => {
+                    const asset = publishAsset({
+                      kind: "stat_snippet",
+                      title: `${t.name} (${chosen.length} papers)`,
+                      caption: r.slice(0, 120),
+                      sourceStudio: "research",
+                      targetSection: "Introduction",
+                      text: r,
+                    });
+                    if (asset) sendAssetToPaper(asset.id, "Introduction", r.slice(0, 120));
+                    note("Sent to Paper Introduction");
+                  },
+                },
               ]} />
           )}
         </div>
