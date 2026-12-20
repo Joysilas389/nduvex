@@ -405,3 +405,9 @@ td.missing { color: var(--bs-secondary-color) !important; font-style: italic; ba
 .pv .side h1,.pv .hd h1{animation:pvRise .7s cubic-bezier(.2,.8,.2,1) both}
 @media print,(prefers-reduced-motion:reduce){.pv *,.pv{animation:none!important}}
 .pv.still *,.pv.still{animation:none!important}
+.ai-btn { border-style: dashed; }
+.ai-card { border-color: rgba(var(--bs-primary-rgb), .35); }
+.ai-card .card-header { background: linear-gradient(90deg, rgba(var(--bs-primary-rgb), .08), transparent); }
+.ai-payload { font-size: .78rem; line-height: 1.45; }
+.ai-reply { white-space: pre-wrap; font-size: .92rem; line-height: 1.6; background: var(--bs-tertiary-bg); border-radius: 8px; padding: 10px 12px; max-height: 50vh; overflow: auto; }
+.ai-setup { border: 1px solid var(--bs-border-color); border-radius: 10px; padding: 10px 12px; background: var(--bs-body-bg); }

@@ -160,7 +160,7 @@ export function RegressionTool({ p, file }: { p: DatasetProfile; file: File | nu
                   <i className={`bi ${copied === "text" ? "bi-check2" : "bi-clipboard"} me-1`} />{copied === "text" ? "Copied" : "Copy"}
                 </button>
               </div>
-              <ul className="list-group list-group-flush small">
+              <ul className="list-group list-group-flush small" data-ai-result>
                 <AnimatePresence initial={false}>
                   {terms.map((t) => <motion.li key={t.name} initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="list-group-item">{sentence(res, t)}</motion.li>)}
                 </AnimatePresence>

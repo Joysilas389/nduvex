@@ -81,7 +81,7 @@ export default function App() {
             <span className="text-body-secondary small d-none d-md-inline">Natural Data Understanding</span>
           </button>
           <div className="d-flex align-items-center gap-2">
-            <span className="badge rounded-pill bg-success-subtle text-success-emphasis border border-success-subtle py-2 px-3" title="The engine runs in your browser. Files are never uploaded.">
+            <span className="badge rounded-pill bg-success-subtle text-success-emphasis border border-success-subtle py-2 px-3" title="The engine runs in your browser. Files are never uploaded; NDUVEX AI sends only text you review and approve.">
               <i className="bi bi-shield-lock-fill me-1" />
               <span className="d-none d-sm-inline">Your data stays on this device</span><span className="d-sm-none">Local only</span>
             </span>

@@ -33,6 +33,9 @@ jobs:
         run: npm ci
       - name: Build engine (WebAssembly) and web app
         working-directory: web
+        env:
+          # The address of the AI proxy (not a secret: the DeepSeek key lives only in the proxy).
+          VITE_AI_PROXY: ${{ vars.AI_PROXY_URL }}
         run: |
           npm run wasm
           npm run samples

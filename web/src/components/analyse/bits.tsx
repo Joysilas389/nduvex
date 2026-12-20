@@ -47,7 +47,7 @@ export function DraftText({ lines }: { lines: string[] }) {
           <i className={`bi ${copied ? "bi-check2" : "bi-clipboard"} me-1`} />{copied ? "Copied" : "Copy"}
         </button>
       </div>
-      <ul className="list-group list-group-flush small">{lines.map((l) => <li key={l} className="list-group-item">{l}</li>)}</ul>
+      <ul className="list-group list-group-flush small" data-ai-result>{lines.map((l) => <li key={l} className="list-group-item">{l}</li>)}</ul>
       <div className="card-footer bg-body small text-body-secondary">Templates filled from the results; rewrite them in your own words.</div>
     </div>
   );
