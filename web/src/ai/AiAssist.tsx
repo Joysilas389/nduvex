@@ -23,7 +23,7 @@ type Props = {
 };
 type Log = { at: string; studio: string; task: string; model: string; sent: number; outcome: string };
 const LOG = "nduvex-ai-log";
-function addLog(e: Log) {
+export function addLog(e: Log) {
   try {
     const all = JSON.parse(localStorage.getItem(LOG) ?? "[]") as Log[];
     localStorage.setItem(LOG, JSON.stringify([e, ...all].slice(0, 100)));

@@ -1,0 +1,245 @@
+import { useEffect, useRef, useState } from "react";
+import { EditorContent, useEditor, useEditorState, type Editor, type JSONContent } from "@tiptap/react";
+import { Extension, generateHTML } from "@tiptap/core";
+import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { Decoration, DecorationSet } from "@tiptap/pm/view";
+import StarterKit from "@tiptap/starter-kit";
+import TextAlign from "@tiptap/extension-text-align";
+import Superscript from "@tiptap/extension-superscript";
+import Subscript from "@tiptap/extension-subscript";
+import Highlight from "@tiptap/extension-highlight";
+import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
+import { Placeholder } from "@tiptap/extensions";
+
+// The word processor itself (loaded only when the writer opens): a page with a Word-like
+// toolbar. [@key] citations show as chips and [blanks] in yellow, while staying plain text
+// so they survive copying, AI revision and export.
+
+/** Colour [@key] citations and [blanks] without changing the text. */
+const Marks = Extension.create({
+  name: "nduvexMarks",
+  addProseMirrorPlugins() {
+    const find = (doc: Parameters<typeof DecorationSet.create>[0]) => {
+      const out: Decoration[] = [];
+      doc.descendants((node, pos) => {
+        if (!node.isText || !node.text) return;
+        for (const m of node.text.matchAll(/\[[^\]\n]{1,300}\]/g)) {
+          const cls = m[0].startsWith("[@") ? "wd-cite" : /^\[\d+([,–-]\s*\d+)*\]$/.test(m[0]) ? "" : "wd-blank";
+          if (cls) out.push(Decoration.inline(pos + m.index!, pos + m.index! + m[0].length, { class: cls }));
+        }
+      });
+      return DecorationSet.create(doc, out);
+    };
+    return [new Plugin({
+      key: new PluginKey("nduvexMarks"),
+      state: { init: (_, s) => find(s.doc), apply: (tr, old) => (tr.docChanged ? find(tr.doc) : old) },
+      props: { decorations(state) { return this.getState(state); } },
+    })];
+  },
+});
+
+export const EXTENSIONS = [
+  StarterKit.configure({ heading: { levels: [1, 2, 3, 4] }, link: { openOnClick: false, autolink: true, protocols: ["https"], HTMLAttributes: { rel: "noopener noreferrer", target: "_blank" } } }),
+  TextAlign.configure({ types: ["heading", "paragraph"] }),
+  Superscript, Subscript, Highlight,
+  Table.configure({ resizable: false }), TableRow, TableHeader, TableCell,
+];
+
+/** The document as HTML, for printing. */
+export const toHtml = (doc: JSONContent) => generateHTML(doc, EXTENSIONS);
+
+// ---------- Sections: the text between a heading and the next heading of the same level or higher ----------
+
+/** `ref` is a heading's text, with #2 for the second heading of that name, and so on. */
+export function findSection(ed: Editor, ref: string): { from: number; to: number; level: number; at: number } | null {
+  const doc = ed.state.doc;
+  let found: { from: number; level: number; at: number } | null = null;
+  let to = -1;
+  const m = /^(.*)#(\d+)$/.exec(ref);
+  const want = (m ? m[1] : ref).trim().toLowerCase();
+  let nth = m ? Number(m[2]) : 1;
+  doc.forEach((node, offset) => {
+    if (to >= 0) return;
+    if (node.type.name !== "heading") return;
+    const level = node.attrs.level as number;
+    if (found) { if (level <= found.level) to = offset; return; }
+    if (level >= 2 && node.textContent.trim().toLowerCase() === want && --nth === 0) found = { from: offset + node.nodeSize, level, at: offset };
+  });
+  if (!found) return null;
+  const f = found as { from: number; level: number; at: number };
+  return { ...f, to: to >= 0 ? to : doc.content.size };
+}
+/** Put HTML in a section, replacing what is there or adding after it. Adds the heading if it is missing. */
+export function fillSection(ed: Editor, title: string, html: string, how: "replace" | "append", level = 2) {
+  const s = findSection(ed, title);
+  if (!s) {
+    const refs = findSection(ed, "References");
+    const at = refs ? refs.at : ed.state.doc.content.size;
+    ed.chain().insertContentAt(at, `<h${level}>${title.replace(/#\d+$/, "").replace(/</g, "&lt;")}</h${level}>${html}`).run();
+    return;
+  }
+  // Keep sub-section headings: replace only the text before the first sub-heading.
+  let end = s.to;
+  ed.state.doc.nodesBetween(s.from, s.to, (node, pos) => {
+    if (node.type.name === "heading" && pos >= s.from && pos < end) end = pos;
+    return false;
+  });
+  const emptyOnly = ed.state.doc.textBetween(s.from, end, "\n").trim() === "";
+  if (how === "append" && !emptyOnly) ed.chain().insertContentAt(end, html).run();
+  else ed.chain().insertContentAt({ from: s.from, to: end }, html || "<p></p>").run();
+}
+export function scrollToSection(ed: Editor, title: string) {
+  const s = findSection(ed, title);
+  if (!s) return;
+  const dom = ed.view.nodeDOM(s.at) as HTMLElement | null;
+  dom?.scrollIntoView({ behavior: "smooth", block: "start" });
+  ed.chain().focus().setTextSelection(Math.min(s.from + 1, ed.state.doc.content.size)).run();
+}
+
+// ---------- The editor ----------
+
+type Props = {
+  content: JSONContent | null;
+  onChange: (doc: JSONContent) => void;
+  onReady: (ed: Editor | null) => void;
+  onCite: () => void;
+};
+const STYLE_OPTS = [
+  { v: "p", name: "Normal text" }, { v: "1", name: "Title" }, { v: "2", name: "Heading" }, { v: "3", name: "Sub-heading" }, { v: "4", name: "Minor heading" },
+];
+
+export default function DocEditor({ content, onChange, onReady, onCite }: Props) {
+  const [findOpen, setFindOpen] = useState(false);
+  const [find, setFind] = useState("");
+  const [repl, setRepl] = useState("");
+  const [msg, setMsg] = useState("");
+  const timer = useRef<number | undefined>(undefined);
+  const ed = useEditor({
+    extensions: [...EXTENSIONS, Marks, Placeholder.configure({ placeholder: ({ node }) => (node.type.name === "heading" ? "Heading" : "Write here, or ask NDUVEX AI to draft this section") })],
+    content: content ?? "<h1>[Title]</h1><p></p>",
+    editorProps: { attributes: { class: "wd-doc", spellcheck: "true", "aria-label": "Paper text", lang: "en-GB" } },
+    onUpdate: ({ editor }) => { clearTimeout(timer.current); timer.current = window.setTimeout(() => onChange(editor.getJSON()), 350); },
+    immediatelyRender: true,
+  });
+  useEffect(() => { onReady(ed); return () => onReady(null); }, [ed]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { clearTimeout(timer.current); if (ed && !ed.isDestroyed) onChange(ed.getJSON()); }, [ed]); // eslint-disable-line react-hooks/exhaustive-deps
+  const st = useEditorState({
+    editor: ed,
+    selector: ({ editor: e }) => ({
+      style: e.isActive("heading") ? String(e.getAttributes("heading").level) : "p",
+      bold: e.isActive("bold"), italic: e.isActive("italic"), underline: e.isActive("underline"), strike: e.isActive("strike"),
+      sup: e.isActive("superscript"), sub: e.isActive("subscript"), hl: e.isActive("highlight"),
+      ul: e.isActive("bulletList"), ol: e.isActive("orderedList"), quote: e.isActive("blockquote"), table: e.isActive("table"), link: e.isActive("link"),
+      align: (["left", "center", "right", "justify"] as const).find((a) => e.isActive({ textAlign: a })) ?? "left",
+      undo: e.can().undo(), redo: e.can().redo(),
+      words: (e.state.doc.textContent.match(/\S+/g) ?? []).length,
+    }),
+  });
+  if (!ed || !st) return null;
+  const c = () => ed.chain().focus();
+  const B = ({ on, icon, label, run, dis }: { on?: boolean; icon: string; label: string; run: () => void; dis?: boolean }) => (
+    <button type="button" className={`btn btn-sm wd-tb${on ? " active" : ""}`} aria-pressed={on} aria-label={label} title={label} disabled={dis} onMouseDown={(e) => e.preventDefault()} onClick={run}><i className={`bi ${icon}`} /></button>
+  );
+  const setStyle = (v: string) => { if (v === "p") c().setParagraph().run(); else c().setHeading({ level: Number(v) as 1 | 2 | 3 | 4 }).run(); };
+  const link = () => {
+    if (st.link) { c().unsetLink().run(); return; }
+    const url = prompt("Web address (https://…)")?.trim();
+    if (url && /^https:\/\//.test(url)) c().setLink({ href: url }).run();
+  };
+  const replaceAll = () => {
+    if (!find) return;
+    let n = 0;
+    const tr = ed.state.tr;
+    const hits: { from: number; to: number }[] = [];
+    ed.state.doc.descendants((node, pos) => {
+      if (!node.isText || !node.text) return;
+      let i = node.text.indexOf(find);
+      while (i >= 0) { hits.push({ from: pos + i, to: pos + i + find.length }); i = node.text.indexOf(find, i + find.length); }
+    });
+    for (const h of hits.reverse()) { tr.insertText(repl, h.from, h.to); n++; }
+    if (n) ed.view.dispatch(tr);
+    setMsg(n ? `Replaced ${n}` : "Not found");
+  };
+  const findNext = () => {
+    if (!find) return;
+    const start = ed.state.selection.to;
+    let hit: number | null = null, first: number | null = null;
+    ed.state.doc.descendants((node, pos) => {
+      if (hit !== null || !node.isText || !node.text) return;
+      let i = node.text.indexOf(find);
+      while (i >= 0) { const at = pos + i; first ??= at; if (at >= start) { hit = at; return; } i = node.text.indexOf(find, i + 1); }
+    });
+    const at = hit ?? first;
+    if (at === null) { setMsg("Not found"); return; }
+    c().setTextSelection({ from: at, to: at + find.length }).scrollIntoView().run();
+    setMsg("");
+  };
+
+  return (
+    <div className="wd-shell">
+      <div className="wd-toolbar" role="toolbar" aria-label="Formatting">
+        <div className="btn-group">
+          <B icon="bi-arrow-counterclockwise" label="Undo" run={() => c().undo().run()} dis={!st.undo} />
+          <B icon="bi-arrow-clockwise" label="Redo" run={() => c().redo().run()} dis={!st.redo} />
+        </div>
+        <select className="form-select form-select-sm wd-style" aria-label="Paragraph style" value={st.style} onChange={(e) => setStyle(e.target.value)}>
+          {STYLE_OPTS.map((o) => <option key={o.v} value={o.v}>{o.name}</option>)}
+        </select>
+        <div className="btn-group">
+          <B on={st.bold} icon="bi-type-bold" label="Bold" run={() => c().toggleBold().run()} />
+          <B on={st.italic} icon="bi-type-italic" label="Italic" run={() => c().toggleItalic().run()} />
+          <B on={st.underline} icon="bi-type-underline" label="Underline" run={() => c().toggleUnderline().run()} />
+          <B on={st.strike} icon="bi-type-strikethrough" label="Strikethrough" run={() => c().toggleStrike().run()} />
+          <B on={st.sup} icon="bi-superscript" label="Superscript" run={() => c().toggleSuperscript().run()} />
+          <B on={st.sub} icon="bi-subscript" label="Subscript" run={() => c().toggleSubscript().run()} />
+          <B on={st.hl} icon="bi-highlighter" label="Highlight" run={() => c().toggleHighlight().run()} />
+        </div>
+        <div className="btn-group">
+          <B on={st.ul} icon="bi-list-ul" label="Bulleted list" run={() => c().toggleBulletList().run()} />
+          <B on={st.ol} icon="bi-list-ol" label="Numbered list" run={() => c().toggleOrderedList().run()} />
+          <B on={st.quote} icon="bi-quote" label="Block quote" run={() => c().toggleBlockquote().run()} />
+        </div>
+        <div className="btn-group">
+          <B on={st.align === "left"} icon="bi-text-left" label="Align left" run={() => c().setTextAlign("left").run()} />
+          <B on={st.align === "center"} icon="bi-text-center" label="Centre" run={() => c().setTextAlign("center").run()} />
+          <B on={st.align === "right"} icon="bi-text-right" label="Align right" run={() => c().setTextAlign("right").run()} />
+          <B on={st.align === "justify"} icon="bi-justify" label="Justify" run={() => c().setTextAlign("justify").run()} />
+        </div>
+        <div className="btn-group">
+          <B icon="bi-table" label="Insert table" run={() => c().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()} />
+          <B on={st.link} icon="bi-link-45deg" label={st.link ? "Remove link" : "Add link"} run={link} />
+          <B icon="bi-hr" label="Horizontal line" run={() => c().setHorizontalRule().run()} />
+          <B icon="bi-eraser" label="Clear formatting" run={() => c().unsetAllMarks().clearNodes().run()} />
+        </div>
+        <div className="btn-group">
+          <B on={findOpen} icon="bi-search" label="Find and replace" run={() => setFindOpen((x) => !x)} />
+          <button type="button" className="btn btn-sm btn-outline-primary" onMouseDown={(e) => e.preventDefault()} onClick={onCite}><i className="bi bi-journal-plus me-1" />Cite</button>
+        </div>
+      </div>
+      {st.table && (
+        <div className="wd-toolbar wd-subbar" role="toolbar" aria-label="Table">
+          <span className="small text-body-secondary me-1">Table</span>
+          <button type="button" className="btn btn-sm btn-light" onClick={() => c().addRowAfter().run()}>+ Row</button>
+          <button type="button" className="btn btn-sm btn-light" onClick={() => c().addColumnAfter().run()}>+ Column</button>
+          <button type="button" className="btn btn-sm btn-light" onClick={() => c().deleteRow().run()}>− Row</button>
+          <button type="button" className="btn btn-sm btn-light" onClick={() => c().deleteColumn().run()}>− Column</button>
+          <button type="button" className="btn btn-sm btn-light" onClick={() => c().toggleHeaderRow().run()}>Header row</button>
+          <button type="button" className="btn btn-sm btn-outline-danger" onClick={() => c().deleteTable().run()}>Delete table</button>
+        </div>
+      )}
+      {findOpen && (
+        <form className="wd-toolbar wd-subbar" onSubmit={(e) => { e.preventDefault(); findNext(); }}>
+          <input className="form-control form-control-sm" style={{ maxWidth: 200 }} placeholder="Find" aria-label="Find" value={find} onChange={(e) => setFind(e.target.value)} autoFocus />
+          <input className="form-control form-control-sm" style={{ maxWidth: 200 }} placeholder="Replace with" aria-label="Replace with" value={repl} onChange={(e) => setRepl(e.target.value)} />
+          <button type="submit" className="btn btn-sm btn-light">Find next</button>
+          <button type="button" className="btn btn-sm btn-light" onClick={replaceAll}>Replace all</button>
+          {msg && <span className="small text-body-secondary">{msg}</span>}
+        </form>
+      )}
+      <div className="wd-desk">
+        <div className="wd-page"><EditorContent editor={ed} /></div>
+      </div>
+      <div className="wd-status small text-body-secondary">{st.words.toLocaleString("en-GB")} words · saved on this device</div>
+    </div>
+  );
+}
