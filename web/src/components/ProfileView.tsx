@@ -11,12 +11,15 @@ import { PreviewView } from "./PreviewView";
 import { SheetView } from "./SheetView";
 import { StructureView } from "./StructureView";
 import { GalleryView } from "./GalleryView";
+import { CleanView, type CleanLog } from "./CleanView";
 import { AiAssist } from "../ai/AiAssist";
 import { profileSummary } from "../ai/payloads";
 
-type Tab = "overview" | "gallery" | "data" | "structure" | "columns" | "findings" | "missing" | "correlations" | "preview";
+type Tab = "overview" | "clean" | "gallery" | "data" | "structure" | "columns" | "findings" | "missing" | "correlations" | "preview";
 
-export function ProfileView({ p, ms, file, onReset }: { p: DatasetProfile; ms: number; file: File | null; onReset: () => void }) {
+export type Version = { file: File; log: CleanLog | null };
+
+export function ProfileView({ p, ms, file, onReset, versions = [], onApply, onUndo }: { p: DatasetProfile; ms: number; file: File | null; onReset: () => void; versions?: Version[]; onApply?: (f: File, log: CleanLog) => void; onUndo?: () => void }) {
   const [tab, setTab] = useState<Tab>("overview");
   const [col, setCol] = useState(0);
   const [focus, setFocus] = useState<string | null>(null);
@@ -30,6 +33,7 @@ export function ProfileView({ p, ms, file, onReset }: { p: DatasetProfile; ms: n
     { key: "structure", label: "Structure", icon: "bi-diagram-3", count: p.discovery?.relationships.length || undefined },
     { key: "columns", label: "Columns", icon: "bi-layout-three-columns", count: p.columns.length },
     { key: "findings", label: "Findings", icon: "bi-flag", count: p.findings.length },
+    ...(onApply ? [{ key: "clean" as Tab, label: "Cleaning plan", icon: "bi-magic" }] : []),
     { key: "missing", label: "Missingness", icon: "bi-grid-3x3" },
     { key: "correlations", label: "Correlations", icon: "bi-bezier2", count: p.correlations.columns.length || undefined },
     { key: "preview", label: "Raw preview", icon: "bi-file-earmark-text" },
@@ -47,6 +51,13 @@ export function ProfileView({ p, ms, file, onReset }: { p: DatasetProfile; ms: n
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = `${p.source.name}.nduvex-profile.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  const save = (b: Blob, name: string) => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(b);
+    a.download = name;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
@@ -72,6 +83,16 @@ export function ProfileView({ p, ms, file, onReset }: { p: DatasetProfile; ms: n
         </div>
         <button className="btn btn-primary" onClick={download}><i className="bi bi-download me-2" />Export profile</button>
       </div>
+
+      {versions.length > 1 && file && (
+        <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} className="alert alert-success d-flex flex-wrap align-items-center gap-2 py-2 small">
+          <i className="bi bi-check2-circle fs-5" />
+          <span className="me-auto">Cleaned copy, version {versions.length} of {versions.length}. Every studio now uses it; your original file is unchanged.</span>
+          <button className="btn btn-sm btn-outline-success" onClick={() => save(file, file.name)}><i className="bi bi-download me-1" />Cleaned CSV</button>
+          <button className="btn btn-sm btn-outline-success" onClick={() => save(new Blob([cleaningLog(versions)], { type: "text/plain" }), `${p.source.name}.cleaning-log.txt`)}><i className="bi bi-journal-text me-1" />Cleaning log</button>
+          {onUndo && <button className="btn btn-sm btn-outline-secondary" onClick={onUndo}><i className="bi bi-arrow-counterclockwise me-1" />Undo</button>}
+        </motion.div>
+      )}
 
       <div className="mb-3">
         <AiAssist studio="Clean" label="Explain this data with AI" task="explain profile" compact
@@ -116,10 +137,28 @@ export function ProfileView({ p, ms, file, onReset }: { p: DatasetProfile; ms: n
         {tab === "structure" && <StructureView p={p} openFinding={openFinding} />}
         {tab === "columns" && <ColumnsView p={p} selected={col} onSelect={setCol} openFinding={openFinding} />}
         {tab === "findings" && <FindingsView p={p} focus={focus} />}
+        {tab === "clean" && onApply && <CleanView key={p.source.fingerprint} p={p} file={file} onApply={(f, log) => { onApply(f, log); setTab("overview"); }} />}
         {tab === "missing" && <MissingnessView p={p} />}
         {tab === "correlations" && <CorrelationView p={p} />}
         {tab === "preview" && <PreviewView p={p} />}
       </motion.div>
     </div>
   );
+}
+
+/** A plain-text record of every cleaning step, for a methods section or an audit. */
+export function cleaningLog(versions: Version[]): string {
+  const out = ["NDUVEX cleaning log", ""];
+  versions.forEach((v, i) => {
+    if (!v.log) { out.push(`Version 1: original file ${v.file.name}`, ""); return; }
+    const l = v.log;
+    out.push(`Version ${i + 1}: ${v.file.name}, made ${l.at}`, `From ${l.source} (blake3 ${l.fingerprint}). Rows: ${l.rows_in} in, ${l.rows_out} out.`);
+    l.steps.forEach((s, k) => {
+      out.push(`  ${k + 1}. ${s.summary}: ${s.changed} ${s.step.op === "drop_duplicates" ? "rows removed" : "changed"}.`);
+      for (const w of s.warnings) out.push(`     Note: ${w}`);
+      out.push(`     Settings: ${JSON.stringify(s.step)}`);
+    });
+    out.push("");
+  });
+  return out.join("\n");
 }

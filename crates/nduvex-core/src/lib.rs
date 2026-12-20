@@ -16,6 +16,7 @@
 //! 5. [`findings`]: the shared result schema every engine reports in.
 
 pub mod analyse;
+pub mod clean;
 pub mod discover;
 pub mod error;
 pub mod findings;
