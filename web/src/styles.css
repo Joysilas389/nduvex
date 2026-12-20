@@ -483,3 +483,6 @@ td.missing { color: var(--bs-secondary-color) !important; font-style: italic; ba
 .apa-table thead th { border-top: 2px solid var(--bs-emphasis-color); border-bottom: 1px solid var(--bs-emphasis-color); white-space: nowrap; vertical-align: bottom; }
 .apa-table tbody tr:last-child td { border-bottom: 2px solid var(--bs-emphasis-color); }
 .apa-table td { white-space: nowrap; }
+
+/* Chart builder */
+.chart-kind { font-size: .78rem; padding: .2rem .5rem; }
