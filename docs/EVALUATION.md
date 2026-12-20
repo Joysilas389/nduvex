@@ -47,6 +47,8 @@ This review also exposed mistakes, which were fixed and are now regression tests
 
 Regression matches statsmodels 0.15 on the same data: OLS coefficient 2.006529209621993 with standard error 0.025822785435408 (HC1: 0.020248914297861); logistic coefficient 0.527860191496384 with standard error 0.337711682521289, likelihood-ratio χ² 3.657501988 and McFadden pseudo R² 0.271726492. On `clinical.csv` the integration test checks dummy coding, complete-case counts and that an outcome left with one value after dropping incomplete rows is explained in plain words rather than fitted. Chart summaries keep every row accounted for: drawn plus left out equals the file's 1,173 rows.
 
+Paired tests match SciPy 1.18 (`ttest_rel`, `wilcoxon` in its exact, permutation and normal-approximation branches) and statsmodels 0.15 (`mcnemar`, `cohens_kappa`). Kaplan–Meier estimates and log-log bands match `scipy.stats.ecdf`, and the log-rank test matches `scipy.stats.logrank`: χ² = 16.79 on the Freireich leukaemia data and χ² = 0.1017, p = 0.750 for D-penicillamine against placebo in the Mayo Clinic PBC trial (`pbc.csv`). Risk ratio, odds ratio, Wilson intervals and the Mantel–Haenszel odds ratio with its Robins–Breslow–Greenland interval match statsmodels `Table2x2` and `StratifiedTable`, including drive-through testing against a positive result in `covid_testing.csv` (OR 1.18, 95% CI 1.03 to 1.36).
+
 ## 4. Performance
 
 See the benchmark table in [ARCHITECTURE.md](ARCHITECTURE.md#6-computational-and-performance-strategy). Reproduce with `benchmarks/run.sh`.

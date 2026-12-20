@@ -196,3 +196,13 @@ td.missing { color: var(--bs-secondary-color) !important; font-style: italic; ba
 .sugg-card.active { box-shadow: 0 0 0 2px var(--bs-primary); }
 .chart-stage .card-body { min-height: 16rem; }
 .grid-fit { grid-template-columns: minmax(0, 1fr); }
+
+/* Paired, survival and epidemiology tools */
+.test-line { border: 1px solid var(--bs-border-color-translucent); }
+.test-line.lead { border-color: var(--bs-primary); background: var(--bs-primary-bg-subtle); }
+.tbl2 td, .tbl2 th { padding: .45rem .7rem; }
+.tbl2 .cell-a { background: color-mix(in srgb, var(--series-1) 18%, transparent); }
+.tbl2 .cell-d { background: color-mix(in srgb, var(--series-2) 14%, transparent); }
+.stat-tile { border: 1px solid var(--bs-border-color-translucent); border-radius: .6rem; padding: .7rem .9rem; }
+.stat-tile .v { font-size: 1.45rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.legend-dot { display: inline-block; width: .7rem; height: .7rem; border-radius: 50%; vertical-align: -.05rem; }
