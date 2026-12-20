@@ -1,5 +1,8 @@
 import { AnimatePresence, motion } from "motion/react";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { AiAssist } from "../../ai/AiAssist";
+import { resultsSummary } from "../../ai/payloads";
+import { appendToManuscript } from "../research/ManuscriptWriter";
 import type { DatasetProfile } from "../../types";
 import { NeedData } from "../NeedData";
 import { CompareGroups } from "./CompareGroups";
@@ -29,6 +32,8 @@ let lastTool: Tool | null = null;
 export function AnalyseStudio({ p, file, onFile }: { p: DatasetProfile | null; file: File | null; onFile: (f: File) => void }) {
   const [tool, setToolState] = useState<Tool>(() => lastTool ?? (p ? "compare" : "sample"));
   const setTool = (t: Tool) => { lastTool = t; setToolState(t); };
+  const out = useRef<HTMLDivElement>(null);
+  const label = TOOLS.find((t) => t.key === tool)!.label;
   return (
     <div className="row g-3">
       <div className="col-lg-3">
@@ -45,10 +50,16 @@ export function AnalyseStudio({ p, file, onFile }: { p: DatasetProfile | null; f
       </div>
       <div className="col-lg-9 min-w-0">
         <AnimatePresence mode="wait">
-          <motion.div key={tool} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.2 }}>
+          <motion.div key={tool} ref={out} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.2 }}>
             {tool === "sample" ? <SampleSizeTool /> : !p ? <NeedData tool={TOOLS.find((t) => t.key === tool)!.label} onFile={onFile} /> : tool === "compare" ? <CompareGroups p={p} file={file} /> : tool === "regress" ? <RegressionTool p={p} file={file} /> : tool === "paired" ? <PairedTool p={p} file={file} /> : tool === "survival" ? <SurvivalTool p={p} file={file} /> : tool === "epi" ? <EpiTool p={p} file={file} /> : tool === "charts" ? <ChartStudio p={p} file={file} /> : null}
           </motion.div>
         </AnimatePresence>
+        {p && tool !== "charts" && tool !== "sample" && (
+          <AiAssist key={tool} studio="Analyse" label="Interpret these results with AI" task={`interpret ${label}`}
+            system="Interpret these statistical results for a health researcher. Say what they show in plain words, with the key estimates and their 95% confidence intervals, what they do not show, and the main cautions (assumptions, sample size, multiple testing, confounding). Then draft a Results paragraph in journal style that reports the numbers exactly as given."
+            build={() => resultsSummary(out.current)}
+            uses={[{ label: "Add to manuscript", icon: "bi-journal-plus", run: (t) => appendToManuscript(t) }]} />
+        )}
       </div>
     </div>
   );

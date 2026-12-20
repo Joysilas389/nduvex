@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { LIMITS, TEMPLATES, type Section, type Template } from "./manuscriptTemplates";
 import { docx, type Block } from "./docx";
+import { AiAssist } from "../../ai/AiAssist";
 
 // The manuscript writer. Pick a study type; each section gives guidance, starter sentences
 // with [blanks] to fill, a word target and the reporting-guideline items it should cover.
@@ -23,6 +24,16 @@ function clean(v: unknown): Draft {
   if (o.ticks && typeof o.ticks === "object") for (const [k, x] of Object.entries(o.ticks)) if (x === true && /^[a-z-]+:[0-9a-z]+$/.test(k)) ticks[k] = true;
   return { tpl, text, ticks, limit: LIMITS.includes(o.limit as number) ? (o.limit as number) : BLANK.limit, at: typeof o.at === "string" ? o.at : "title" };
 }
+/** Add text to the first Results section of the saved draft (used from the Analyse studio). */
+export function appendToManuscript(text: string) {
+  const d = load();
+  const t = TEMPLATES.find((x) => x.key === d.tpl) ?? TEMPLATES[0];
+  const sec = t.sections.find((s) => s.group === "Results" && s.key !== "flow") ?? t.sections.find((s) => s.group === "Results")!;
+  const prev = (d.text[sec.key] ?? "").trimEnd();
+  const next: Draft = { ...d, at: sec.key, text: { ...d.text, [sec.key]: (prev ? `${prev}\n` : "") + text.trim() } };
+  try { localStorage.setItem(STORE, JSON.stringify(next)); } catch { /* storage full or blocked */ }
+}
+
 function load(): Draft {
   try { const s = localStorage.getItem(STORE); return s ? clean(JSON.parse(s)) : BLANK; } catch { return BLANK; }
 }
@@ -67,6 +78,7 @@ export function ManuscriptWriter() {
   const [d, setD] = useState<Draft>(load);
   const [all, setAll] = useState(false);
   const [flash, setFlash] = useState("");
+  const [undo, setUndo] = useState<{ key: string; text: string } | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   const t = TEMPLATES.find((x) => x.key === d.tpl) ?? TEMPLATES[0];
   const sec: Section = t.sections.find((s) => s.key === d.at) ?? t.sections[0];
@@ -235,6 +247,7 @@ export function ManuscriptWriter() {
                   <textarea id="ms-text" ref={area} className="form-control ms-text" rows={sec.key === "title" ? 3 : 14} value={value} onChange={(e) => setText(e.target.value)}
                     placeholder={sec.key === "references" ? "One reference per line" : "Write here, or insert a starter sentence above. Press Next blank to jump to the next [blank]."} />
                   <div className="d-flex flex-wrap gap-2 align-items-center mt-2 small">
+                    {undo?.key === sec.key && <button type="button" className="btn btn-outline-warning btn-sm" onClick={() => { setText(undo.text); setUndo(null); note("AI change undone"); }}><i className="bi bi-arrow-counterclockwise me-1" />Undo AI change</button>}
                     <button type="button" className="btn btn-outline-primary btn-sm" onClick={nextBlank} disabled={!b}><i className="bi bi-arrow-right-square me-1" />Next blank</button>
                     <span className="ms-auto">
                       <span className={sec.target && w > sec.target * 1.3 ? "text-danger" : "text-body-secondary"}>{w} words</span>
@@ -242,6 +255,15 @@ export function ManuscriptWriter() {
                       {long > 0 && <span className="text-warning-emphasis"> · {long} long sentence{long > 1 ? "s" : ""} (over 35 words)</span>}
                     </span>
                   </div>
+                  {sec.key !== "references" && (
+                    <AiAssist key={`${t.key}-${sec.key}`} studio="Research" label={value.trim() ? "Improve this section with AI" : "Draft this section with AI"} task={`${value.trim() ? "improve" : "draft"} ${sec.title}`}
+                      system={`Help write the "${sec.title}" section of a ${t.name.toLowerCase()} reported to ${t.guideline}. ${value.trim() ? "Revise the researcher's text for clarity, order and journal style. Keep every number, fact and citation exactly as given, keep their [blanks], and add a [blank] where a checklist item below is not yet covered." : "Draft the section from the researcher's notes and results. Where something is unknown, leave a [blank]."} Aim for about ${sec.target || 150} words. Return only the section text.`}
+                      build={() => [`Section: ${sec.title}${sec.group ? ` (${sec.group})` : ""}`, `Guidance: ${sec.guide}`, secItems.length ? `Checklist items to cover:\n${secItems.map((i) => `- ${i.id}. ${i.text}`).join("\n")}` : "", `My text so far:\n${value.trim() || "[nothing yet: add your notes or results here before sending]"}`].filter(Boolean).join("\n\n")}
+                      uses={[
+                        { label: "Replace my text", icon: "bi-arrow-left-right", run: (r) => { setUndo({ key: sec.key, text: value }); setText(r.trim()); } },
+                        { label: "Add below", icon: "bi-plus-lg", run: (r) => { setUndo({ key: sec.key, text: value }); setText(value.trim() ? `${value.trimEnd()}\n${r.trim()}` : r.trim()); } },
+                      ]} />
+                  )}
                 </div>
               </div>
             </motion.div>

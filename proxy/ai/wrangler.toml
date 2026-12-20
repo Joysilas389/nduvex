@@ -1,0 +1,14 @@
+name = "nduvex-ai"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+ALLOWED_ORIGINS = "https://joysilas389.github.io"
+DAILY_REQUESTS = "300"
+PER_IP_HOURLY = "30"
+
+# Create the store once with `npx wrangler kv namespace create LIMITS`,
+# then paste the id it prints here.
+[[kv_namespaces]]
+binding = "LIMITS"
+id = "PASTE_THE_KV_ID_HERE"

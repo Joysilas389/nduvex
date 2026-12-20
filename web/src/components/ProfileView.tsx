@@ -11,6 +11,8 @@ import { PreviewView } from "./PreviewView";
 import { SheetView } from "./SheetView";
 import { StructureView } from "./StructureView";
 import { GalleryView } from "./GalleryView";
+import { AiAssist } from "../ai/AiAssist";
+import { profileSummary } from "../ai/payloads";
 
 type Tab = "overview" | "gallery" | "data" | "structure" | "columns" | "findings" | "missing" | "correlations" | "preview";
 
@@ -69,6 +71,12 @@ export function ProfileView({ p, ms, file, onReset }: { p: DatasetProfile; ms: n
           </div>
         </div>
         <button className="btn btn-primary" onClick={download}><i className="bi bi-download me-2" />Export profile</button>
+      </div>
+
+      <div className="mb-3">
+        <AiAssist studio="Clean" label="Explain this data with AI" task="explain profile" compact
+          system="Explain this dataset profile to the researcher. First, in two or three sentences, what the data appears to hold. Then the data-quality problems that matter most for analysis, in order of importance, each with why it matters and a cleaning step the researcher could consider. Never advise deleting records without a stated reason, and say which steps need a check against source records."
+          build={() => profileSummary(p)} />
       </div>
 
       <div className="row row-cols-2 row-cols-md-3 row-cols-xl-6 g-3 mb-4">
