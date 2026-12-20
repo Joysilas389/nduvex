@@ -1,0 +1,498 @@
+import { AnimatePresence, motion } from "motion/react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import type { Editor } from "@tiptap/react";
+import { AiAssist, BASE_RULES, addLog } from "../../ai/AiAssist";
+import { AiError, MODELS, PROXY, ask, loadPrefs, savePrefs, type Model, type Prefs } from "../../ai/client";
+import { personalHints } from "../../ai/privacy";
+import { FAMILIES, TEMPLATES } from "./manuscriptTemplates";
+import { STYLES, forAi, keysIn, loadFolders, loadLibrary, type Paper, type Style } from "./library";
+import {
+  blankDraft, cleanWriter, loadWriter, nodeText, outlineDoc, parseOutline, partId, resolveDoc, saveWriter, refOf, sectionsOf, templateOutline, titleOf, textToHtml, toDocx, toMarkdown, wordCount,
+  type Part, type WriterDraft,
+} from "./writer";
+
+// The paper writer: a word processor for the whole paper. Plan the study, get an outline (from
+// the reporting guideline or suggested by NDUVEX AI), then either write section by section, with
+// AI help on each, or let AI draft every section from the abstract to the conclusion in turn.
+// Citations come only from the researcher's library; the reference list is built from them.
+
+const DocEditor = lazy(() => import("./DocEditor"));
+const editorTools = () => import("./DocEditor");
+
+const LIT = /intro|background|literature|review|rationale|discussion|conclusion|abstract|comparison|context|gap/i;
+const isRefs = (t: string) => /^(references|bibliography|reference list)$/i.test(t.trim());
+
+function download(blob: Blob, name: string) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.rel = "noopener";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+const fileName = (t: string) => (t.replace(/\[[^\]]*\]/g, "").replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "").slice(0, 60) || "paper").toLowerCase();
+
+/** Sections an AI writes: leaf sections of the outline, the abstract last, never References. */
+function writable(outline: Part[]): Part[] {
+  const leaves = outline.filter((p, i) => !isRefs(p.title) && !(p.level === 1 && outline[i + 1]?.level === 2));
+  const abs = leaves.filter((p) => /abstract|summary/i.test(p.title));
+  return [...leaves.filter((p) => !abs.includes(p)), ...abs];
+}
+
+export function PaperWriter() {
+  const [d, setD] = useState<WriterDraft>(loadWriter);
+  const [ed, setEd] = useState<Editor | null>(null);
+  const [flash, setFlash] = useState("");
+  const [cur, setCur] = useState<string>("");
+  const [citing, setCiting] = useState(false);
+  const [find, setFind] = useState("");
+  const [all, setAll] = useState(false);
+  const [printing, setPrinting] = useState("");
+  const [lib, setLib] = useState<Paper[]>(loadLibrary);
+  const folders = useMemo(loadFolders, []);
+  const t = TEMPLATES.find((x) => x.key === d.plan.tpl) ?? TEMPLATES[0];
+  useEffect(() => { const id = setTimeout(() => { if (!saveWriter(d)) note("Storage is full: save the draft to a file"); }, 400); return () => clearTimeout(id); }, [d]);
+  const note = (m: string) => { setFlash(m); setTimeout(() => setFlash(""), 2600); };
+  const plan = (k: keyof WriterDraft["plan"], v: string) => setD((x) => ({ ...x, plan: { ...x.plan, [k]: v } }));
+  const setOutline = (o: Part[]) => setD((x) => ({ ...x, outline: o }));
+
+  // The papers that go with AI requests: a folder, or the whole library, papers read first, 25 at most.
+  const papers = useMemo(() => {
+    const src = d.plan.sources;
+    if (src === "none") return [];
+    const set = src.startsWith("f:") ? lib.filter((p) => p.folders?.includes(src.slice(2))) : lib;
+    const rank = (p: Paper) => (p.status === "read" ? 0 : p.status === "reading" ? 1 : 2);
+    return [...set].sort((a, b) => rank(a) - rank(b)).slice(0, 25);
+  }, [lib, d.plan.sources]);
+  const sentKeys = new Set(papers.map((p) => p.key));
+  const context = () => [
+    `Paper title: ${d.plan.title.trim() || "[not yet given]"}`,
+    `Paper type: ${t.name}, reported to ${t.guideline}`,
+    d.plan.question.trim() && `Research question and aims:\n${d.plan.question.trim()}`,
+    d.plan.methods.trim() && `What was done (methods notes):\n${d.plan.methods.trim()}`,
+    d.plan.results.trim() && `Results (the only numbers to use):\n${d.plan.results.trim()}`,
+  ].filter(Boolean).join("\n\n");
+  const outlineText = (o: Part[]) => o.map((p) => `${p.level === 2 ? "   - " : ""}${p.title}${p.points.trim() ? `: ${p.points.trim().replace(/\n/g, "; ")}` : ""}`).join("\n");
+  const papersText = () => (papers.length ? `Papers from the researcher's library (cite only these, by their [@key]):\n\n${papers.map((p) => forAi(p, 900)).join("\n\n")}` : "No papers were given: write [citation needed] wherever a claim needs a source.");
+  const citeCheck = (text: string) => {
+    const bad = [...new Set(keysIn(text).filter((k) => !sentKeys.has(k)))];
+    return bad.length ? [`Cites ${bad.map((k) => `@${k}`).join(", ")}, which is not among the papers sent. Delete those citations before you use this.`] : [];
+  };
+
+  const startWriting = (o: Part[] = d.outline) => {
+    setD((x) => ({ ...x, outline: o, step: "write", doc: x.doc ?? outlineDoc(x.plan.title, o) }));
+    setCur(writable(o)[0] ? refOf(o, writable(o)[0]) : "");
+  };
+  const rebuild = () => { if (confirm("Start the document again from the outline? The text written so far will be replaced.")) { setD((x) => ({ ...x, doc: outlineDoc(x.plan.title, x.outline) })); ed?.commands.setContent(outlineDoc(d.plan.title, d.outline)); } };
+
+  // ----- Export -----
+  const resolved = () => resolveDoc(ed?.getJSON() ?? d.doc ?? outlineDoc(d.plan.title, d.outline), loadLibrary(), d.style);
+  const warnMissing = (m: string[]) => { if (m.length) note(`Not in your library, left as typed: ${m.map((k) => `@${k}`).join(", ")}`); };
+  const exportDocx = (lines: boolean) => { const r = resolved(); download(toDocx(r.doc, lines), `${fileName(d.plan.title)}.docx`); warnMissing(r.missing); if (!r.missing.length) note(`Word file saved${r.count ? ` with ${r.count} references` : ""}`); };
+  const exportMd = () => { const r = resolved(); download(new Blob([toMarkdown(r.doc)], { type: "text/markdown" }), `${fileName(d.plan.title)}.md`); warnMissing(r.missing); };
+  const print = async () => {
+    const r = resolved();
+    const { toHtml } = await editorTools();
+    setPrinting(toHtml(r.doc));
+    setTimeout(() => { window.print(); setPrinting(""); }, 120);
+  };
+  const refreshRefs = async () => {
+    if (!ed) return;
+    const lib2 = loadLibrary();
+    setLib(lib2);
+    const r = resolveDoc(ed.getJSON(), lib2, d.style);
+    if (!r.count) { note("Nothing to list yet: cite papers from your library with Cite"); return; }
+    // Write the list into the References section of the document; citations in the text stay as [@key] until export.
+    const { fillSection } = await editorTools();
+    const body = r.doc.content ?? [];
+    const at = body.findIndex((n) => n.type === "heading" && isRefs(nodeText(n)));
+    const list = body.slice(at + 1, at + 1 + r.count).map((n) => `<p>${nodeText(n).replace(/&/g, "&amp;").replace(/</g, "&lt;")}</p>`).join("");
+    fillSection(ed, "References", list, "replace");
+    warnMissing(r.missing);
+    if (!r.missing.length) note(`Reference list updated: ${r.count} paper${r.count > 1 ? "s" : ""}, ${STYLES.find((s) => s.key === d.style)!.name}`);
+  };
+  const exportJson = () => download(new Blob([JSON.stringify({ ...d, doc: ed?.getJSON() ?? d.doc }, null, 1)], { type: "application/json" }), "paper.nduvex-writer.json");
+  const importJson = (f?: File) => f?.text().then((x) => { try { const nd = cleanWriter(JSON.parse(x)); setD(nd); if (nd.doc) ed?.commands.setContent(nd.doc); note("Draft opened"); } catch { note("That is not a writer draft file"); } });
+  const fromManuscript = () => {
+    try {
+      const m = JSON.parse(localStorage.getItem("nduvex-manuscript-v1") ?? "null") as { tpl?: string; text?: Record<string, string> } | null;
+      const mt = TEMPLATES.find((x) => x.key === m?.tpl);
+      if (!m?.text || !mt) { note("The Manuscript tab has no draft yet"); return; }
+      if (!confirm("Replace this document with the text from the Manuscript tab?")) return;
+      const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+      let html = `<h1>${esc(m.text.title?.trim() || "[Title]")}</h1>`;
+      let group: string | undefined;
+      const o: Part[] = [];
+      for (const s of mt.sections) {
+        if (s.key === "title") continue;
+        if (s.group && s.group !== group) { html += `<h2>${s.group}</h2>`; o.push({ id: partId(), title: s.group, level: 1, points: "" }); }
+        group = s.group;
+        html += `<h${s.group ? 3 : 2}>${esc(s.title)}</h${s.group ? 3 : 2}>` + ((m.text[s.key] ?? "").split("\n").filter((x) => x.trim()).map((p) => `<p>${esc(p)}</p>`).join("") || "<p></p>");
+        o.push({ id: partId(), title: s.title, level: s.group ? 2 : 1, points: s.guide });
+      }
+      ed?.commands.setContent(html);
+      setD((x) => ({ ...x, plan: { ...x.plan, tpl: mt.key, title: m.text?.title?.trim() || x.plan.title }, outline: o, doc: ed?.getJSON() ?? null }));
+      note("Brought in from the Manuscript tab");
+    } catch { note("Could not read the Manuscript tab's draft"); }
+  };
+  const cite = (key: string) => {
+    if (!ed) return;
+    const { from } = ed.state.selection;
+    const before = ed.state.doc.textBetween(Math.max(0, from - 200), from, "\n");
+    const m = /\[@[^\]\n]*\]$/.exec(before);
+    if (m) ed.chain().focus().deleteRange({ from: from - 1, to: from }).insertContent(`; @${key}]`).run();
+    else ed.chain().focus().insertContent(`${/\S$/.test(before) ? " " : ""}[@${key}]`).run();
+    setCiting(false);
+  };
+
+  const steps = [{ k: "plan", n: "Plan" }, { k: "outline", n: "Outline" }, { k: "write", n: "Write" }] as const;
+  const secs = sectionsOf(d.doc);
+  const leaves = writable(d.outline);
+  const ref = (p: Part) => refOf(d.outline, p);
+  const label = (p: Part) => { if (p.level === 1) return p.title; const i = d.outline.indexOf(p); const parent = d.outline.slice(0, i).reverse().find((x) => x.level === 1); return parent ? `${p.title} (in ${parent.title})` : p.title; };
+  const curPart = d.outline.find((p) => ref(p) === cur) ?? leaves[0];
+  const target = (title: string) => t.sections.find((s) => s.title.toLowerCase() === title.toLowerCase())?.target || (/abstract/i.test(title) ? 250 : 300);
+  const sectionSystem = (p: Part, mode: "draft" | "improve") => `${mode === "improve" ? `Revise the researcher's "${label(p)}" section for clarity, order and journal style. Keep every number, fact and [@key] citation exactly as given, keep their [blanks], and keep their voice.` : `Write the "${label(p)}" section of this ${t.name.toLowerCase()}, reported to ${t.guideline}.`} Aim for about ${target(p.title)} words. Use only the facts in the plan, methods notes and results; where something is unknown, leave a [blank]. Cite only the [@key] papers given, and only for what their abstracts or the researcher's notes say; where a claim needs a source none of them gives, write [citation needed]. Return only the section's text, without its heading. Format: paragraphs separated by a blank line; a list item starts with "- "; a table is lines with | between cells, header row first. For this task these format rules replace the plain-text rule.`;
+  const sectionPayload = (p: Part) => [context(), `Outline of the paper:\n${outlineText(d.outline)}`, `Section to ${(secs.get(ref(p)) ?? "").trim() ? "improve" : "write"}: ${label(p)}${p.points.trim() ? `\nWhat it should cover:\n${p.points.trim()}` : ""}`,
+    (secs.get(ref(p)) ?? "").trim() ? `The section as it stands:\n${secs.get(ref(p))}` : "",
+    /discussion|conclusion|abstract/i.test(p.title) ? `The paper so far, for consistency:\n${[...secs].filter(([k, v]) => k !== ref(p) && v.trim() && !isRefs(k)).map(([k, v]) => `${titleOf(k)}:\n${v}`).join("\n\n").slice(0, 7000)}` : "",
+    LIT.test(p.title) ? papersText() : ""].filter(Boolean).join("\n\n");
+  const put = async (title: string, text: string, how: "replace" | "append") => {
+    if (!ed) return;
+    const { fillSection, scrollToSection } = await editorTools();
+    const part = d.outline.find((x) => ref(x) === title);
+    fillSection(ed, title, textToHtml(text, (part?.level ?? 1) + 2 > 4 ? 4 : (part?.level ?? 1) + 2), how, (part?.level ?? 1) + 1);
+    scrollToSection(ed, title);
+    setD((x) => ({ ...x, ai: [...x.ai, text.trim()].slice(-200) }));
+  };
+  const go = async (title: string) => { setCur(title); if (ed) (await editorTools()).scrollToSection(ed, title); };
+
+  return (
+    <div>
+      <div className="card shadow-sm mb-3">
+        <div className="card-body py-2 d-flex flex-wrap align-items-center gap-2">
+          <ol className="wd-steps" aria-label="Steps">
+            {steps.map((s, i) => {
+              const on = d.step === s.k, ok = steps.findIndex((x) => x.k === d.step) > i;
+              const can = s.k === "plan" || (s.k === "outline" && (d.outline.length > 0 || d.step !== "plan")) || (s.k === "write" && d.outline.length > 0);
+              return <li key={s.k}><button type="button" className={`wd-step${on ? " on" : ""}${ok ? " ok" : ""}`} aria-current={on ? "step" : undefined} disabled={!can} onClick={() => (s.k === "write" ? startWriting() : setD((x) => ({ ...x, step: s.k })))}><span className="wd-step-n">{ok ? <i className="bi bi-check-lg" /> : i + 1}</span>{s.n}</button></li>;
+            })}
+          </ol>
+          <AnimatePresence>{flash && <motion.span className="small text-success ms-2" role="status" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}><i className="bi bi-check2 me-1" />{flash}</motion.span>}</AnimatePresence>
+          <div className="ms-auto d-flex gap-2">
+            <button type="button" className="btn btn-outline-secondary btn-sm" onClick={exportJson}><i className="bi bi-download me-1" />Save draft</button>
+            <label className="btn btn-outline-secondary btn-sm mb-0"><i className="bi bi-folder2-open me-1" />Open
+              <input type="file" hidden accept=".json,application/json" onChange={(e) => { importJson(e.target.files?.[0]); e.target.value = ""; }} />
+            </label>
+            <button type="button" className="btn btn-outline-danger btn-sm" title="Start a new paper" onClick={() => { if (confirm("Start a new paper? Save this draft to a file first if you want to keep it.")) { setD(blankDraft()); setEd(null); } }}><i className="bi bi-file-earmark-plus" /></button>
+          </div>
+        </div>
+      </div>
+
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div key={d.step} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.22, ease: [0.2, 0.8, 0.2, 1] }}>
+          {d.step === "plan" && (
+            <div className="card shadow-sm">
+              <div className="card-body">
+                <h2 className="h6 fw-bold mb-1">1. Plan the paper</h2>
+                <p className="small text-body-secondary mb-3">Say what the study is. The more you give here (your question, what you did, your results), the less the AI has to leave as [blanks]. Nothing here is sent until you review it.</p>
+                <div className="row g-3">
+                  <div className="col-md-7">
+                    <label className="form-label small fw-semibold mb-1" htmlFor="wr-title">Working title or topic</label>
+                    <input id="wr-title" className="form-control" value={d.plan.title} onChange={(e) => plan("title", e.target.value)} placeholder="e.g. Accuracy of a point-of-care test for sickle cell disease in newborns in [city]" />
+                  </div>
+                  <div className="col-md-5">
+                    <label className="form-label small fw-semibold mb-1" htmlFor="wr-tpl">Paper type</label>
+                    <select id="wr-tpl" className="form-select" value={d.plan.tpl} onChange={(e) => plan("tpl", e.target.value)}>
+                      {FAMILIES.map((f) => <optgroup key={f} label={f}>{TEMPLATES.filter((x) => x.family === f).map((x) => <option key={x.key} value={x.key}>{x.name} ({x.guideline})</option>)}</optgroup>)}
+                    </select>
+                  </div>
+                  <div className="col-12">
+                    <label className="form-label small fw-semibold mb-1" htmlFor="wr-q">Research question and aims</label>
+                    <textarea id="wr-q" className="form-control" rows={2} value={d.plan.question} onChange={(e) => plan("question", e.target.value)} placeholder="What did the study set out to answer, in whom, and why it matters" />
+                  </div>
+                  <div className="col-md-6">
+                    <label className="form-label small fw-semibold mb-1" htmlFor="wr-m">What you did (methods notes)</label>
+                    <textarea id="wr-m" className="form-control" rows={5} value={d.plan.methods} onChange={(e) => plan("methods", e.target.value)} placeholder="Design, setting and dates, who took part, sample size, tests or measures, analysis, ethics approval" />
+                  </div>
+                  <div className="col-md-6">
+                    <label className="form-label small fw-semibold mb-1" htmlFor="wr-r">Results to report</label>
+                    <textarea id="wr-r" className="form-control" rows={5} value={d.plan.results} onChange={(e) => plan("results", e.target.value)} placeholder="Paste numbers and tables from the Analyse studio. Only these numbers are used." />
+                  </div>
+                  <div className="col-md-6">
+                    <label className="form-label small fw-semibold mb-1" htmlFor="wr-src">Papers to cite</label>
+                    <select id="wr-src" className="form-select" value={d.plan.sources} onChange={(e) => plan("sources", e.target.value)}>
+                      <option value="all">My whole library ({lib.length})</option>
+                      {folders.map((f) => <option key={f.id} value={`f:${f.id}`}>Folder: {f.name} ({lib.filter((p) => p.folders?.includes(f.id)).length})</option>)}
+                      <option value="none">None</option>
+                    </select>
+                    <div className="small text-body-secondary mt-1">{papers.length ? `${papers.length} paper${papers.length > 1 ? "s" : ""} will be offered for citing, with their abstracts and your notes${lib.length > 25 && d.plan.sources === "all" ? " (the 25 you have read most)" : ""}.` : "Add papers in the Library tab to cite them. Without papers, the AI marks [citation needed]."}</div>
+                  </div>
+                </div>
+                <hr />
+                <h3 className="h6 fw-bold mb-2">Get an outline</h3>
+                <div className="d-flex flex-wrap gap-2 align-items-start">
+                  <button type="button" className="btn btn-outline-primary btn-sm" onClick={() => { setOutline(templateOutline(t)); setD((x) => ({ ...x, step: "outline" })); }}><i className="bi bi-list-nested me-1" />Use the {t.guideline} outline</button>
+                  {d.outline.length > 0 && <button type="button" className="btn btn-outline-secondary btn-sm" onClick={() => setD((x) => ({ ...x, step: "outline" }))}>Keep my outline ({d.outline.length} sections)</button>}
+                </div>
+                <AiAssist key={`ol-${t.key}`} studio="Research" label="Suggest an outline with AI" task="writer outline"
+                  system={`Suggest an outline (table of contents) for this paper, following ${t.guideline}. Number main sections 1., 2., 3. and sub-sections 2.1, 2.2. Under each heading give two to four lines starting with "- " saying what that part should cover for this particular study. Typical order: Abstract, Introduction, Methods with sub-sections, Results with sub-sections, Discussion (with strengths and limitations), Conclusion, Declarations, References. Base the points on the plan given; do not invent results.`}
+                  build={() => [context(), papers.length ? `Papers in the library: ${papers.map((p) => `[@${p.key}] ${p.title}`).join("; ").slice(0, 3000)}` : ""].filter(Boolean).join("\n\n")}
+                  uses={[{ label: "Use this outline", icon: "bi-check2", run: (r) => { const o = parseOutline(r); if (o.length) { setOutline(o); setD((x) => ({ ...x, step: "outline" })); } else note("Could not read an outline from that reply"); } }]} />
+              </div>
+            </div>
+          )}
+
+          {d.step === "outline" && <OutlineEditor outline={d.outline} onChange={setOutline} onStepByStep={() => startWriting()} onAllAtOnce={() => { startWriting(); setAll(true); }} hasDoc={!!d.doc} onRebuild={() => { setD((x) => ({ ...x, doc: outlineDoc(x.plan.title, x.outline), step: "write" })); setCur(writable(d.outline)[0] ? refOf(d.outline, writable(d.outline)[0]) : ""); }} />}
+
+          {d.step === "write" && (
+            <div className="row g-3">
+              <div className="col-lg-3">
+                <div className="d-lg-none mb-2">
+                  <label className="visually-hidden" htmlFor="wr-sec">Section</label>
+                  <select id="wr-sec" className="form-select form-select-sm" value={curPart ? ref(curPart) : ""} onChange={(e) => go(e.target.value)}>
+                    {d.outline.map((p) => <option key={p.id} value={ref(p)}>{p.level === 2 ? "  · " : ""}{p.title}</option>)}
+                  </select>
+                </div>
+                <nav className="wd-nav d-none d-lg-block card shadow-sm" aria-label="Sections">
+                  <div className="card-header small fw-semibold d-flex align-items-center">Sections<button type="button" className="btn btn-link btn-sm ms-auto p-0" onClick={() => setD((x) => ({ ...x, step: "outline" }))}>Edit outline</button></div>
+                  <div className="list-group list-group-flush">
+                    {d.outline.map((p) => {
+                      const w = wordCount(secs.get(ref(p)) ?? "");
+                      return (
+                        <button key={p.id} type="button" className={`list-group-item list-group-item-action d-flex align-items-center gap-2 small py-1${p.level === 2 ? " ps-4" : ""}${curPart === p ? " active" : ""}`} onClick={() => go(ref(p))}>
+                          <span className={`ms-dot ${w ? (w >= target(p.title) * 0.6 ? "done" : "going") : "empty"}`} aria-hidden="true" />
+                          <span className="flex-grow-1 text-truncate">{p.title}</span><span className="opacity-75">{w || ""}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </nav>
+                {curPart && PROXY && (
+                  <div className="card shadow-sm mt-3 wd-ai">
+                    <div className="card-body p-2">
+                      <div className="small fw-semibold mb-1"><i className="bi bi-stars me-1 text-primary" />{curPart.title}</div>
+                      {curPart.points.trim() && <div className="small text-body-secondary mb-1 wd-points">{curPart.points}</div>}
+                      <AiAssist key={`${curPart.id}-${(secs.get(ref(curPart)) ?? "").trim() ? "i" : "d"}`} compact studio="Research" label={(secs.get(ref(curPart)) ?? "").trim() ? "Improve this section" : "Write this section"} task={`writer ${(secs.get(ref(curPart)) ?? "").trim() ? "improve" : "draft"} ${curPart.title}`}
+                        system={sectionSystem(curPart, (secs.get(ref(curPart)) ?? "").trim() ? "improve" : "draft")} build={() => sectionPayload(curPart)} check={citeCheck}
+                        uses={[
+                          { label: "Put in the section", icon: "bi-arrow-left-right", run: (r) => put(ref(curPart), r, "replace") },
+                          { label: "Add to the end", icon: "bi-plus-lg", run: (r) => put(ref(curPart), r, "append") },
+                        ]} />
+                    </div>
+                  </div>
+                )}
+              </div>
+              <div className="col-lg-9">
+                <div className="d-flex flex-wrap gap-2 align-items-center mb-2">
+                  {PROXY && <button type="button" className="btn btn-primary btn-sm" onClick={() => setAll((x) => !x)} aria-expanded={all}><i className="bi bi-magic me-1" />AI writes the whole paper</button>}
+                  <label className="visually-hidden" htmlFor="wr-style">Citation style</label>
+                  <select id="wr-style" className="form-select form-select-sm w-auto" value={d.style} onChange={(e) => setD((x) => ({ ...x, style: e.target.value as Style }))}>
+                    {STYLES.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
+                  </select>
+                  <button type="button" className="btn btn-outline-secondary btn-sm" onClick={refreshRefs}><i className="bi bi-list-ol me-1" />Update reference list</button>
+                  <div className="ms-auto d-flex flex-wrap gap-2">
+                    <div className="btn-group btn-group-sm">
+                      <button type="button" className="btn btn-primary" onClick={() => exportDocx(false)}><i className="bi bi-file-earmark-word me-1" />Word</button>
+                      <button type="button" className="btn btn-outline-primary" title="Word file with line numbers, as many journals ask for review" onClick={() => exportDocx(true)}>+ line nos</button>
+                    </div>
+                    <button type="button" className="btn btn-outline-secondary btn-sm" onClick={print}><i className="bi bi-printer me-1" />PDF</button>
+                    <button type="button" className="btn btn-outline-secondary btn-sm" onClick={exportMd}><i className="bi bi-markdown" /></button>
+                    <select className="form-select form-select-sm w-auto" aria-label="More" value="" onChange={(e) => { const v = e.target.value; e.target.value = ""; if (v === "ms") fromManuscript(); else if (v === "re") rebuild(); }}>
+                      <option value="">More…</option><option value="ms">Bring in the Manuscript tab's draft</option><option value="re">Start the document again from the outline</option>
+                    </select>
+                  </div>
+                </div>
+                <AnimatePresence>
+                  {all && PROXY && <WriteAll key="all" parts={leaves} refOf={ref} label={label} secs={secs} context={context} outline={outlineText(d.outline)} papers={papersText} hasPapers={papers.length > 0} system={(p) => sectionSystem(p, "draft")}
+                    earlier={(title) => /discussion|conclusion|abstract/i.test(title)} lit={(title) => LIT.test(title)} sentKeys={sentKeys}
+                    current={() => sectionsOf(ed?.getJSON() ?? null)} onSection={(title, text) => put(title, text, "replace")} onClose={() => setAll(false)} />}
+                </AnimatePresence>
+                <AnimatePresence>
+                  {citing && (
+                    <motion.div className="card shadow-sm mb-2 ms-cite" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }}>
+                      <div className="card-body p-2">
+                        <div className="d-flex gap-2 mb-2">
+                          <input className="form-control form-control-sm" placeholder="Find a paper in your library by author, title or year" aria-label="Find a paper to cite" value={find} onChange={(e) => setFind(e.target.value)} autoFocus />
+                          <button type="button" className="btn-close" aria-label="Close" onClick={() => setCiting(false)} />
+                        </div>
+                        {lib.length === 0 ? <p className="small text-body-secondary mb-0">Your library is empty. Add papers in the Library tab, then cite them here.</p> : (
+                          <div className="list-group list-group-flush ms-cite-list">
+                            {lib.filter((p) => !find.trim() || `${p.key} ${p.title} ${p.authors.map((a) => a.family).join(" ")} ${p.year} ${(p.tags ?? []).join(" ")}`.toLowerCase().includes(find.trim().toLowerCase())).slice(0, 50).map((p) => (
+                              <button key={p.id} type="button" className="list-group-item list-group-item-action small py-1" onClick={() => cite(p.key)}>
+                                <span className="badge text-bg-light border me-2">@{p.key}</span>{p.authors[0]?.family ?? p.group ?? ""} {p.year} · {p.title}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+                <Suspense fallback={<div className="wd-loading text-center p-5"><span className="spinner-border text-primary" aria-hidden="true" /><div className="small mt-2">Opening the editor</div></div>}>
+                  <DocEditor content={d.doc} onChange={(doc) => setD((x) => ({ ...x, doc }))} onReady={setEd} onCite={() => { setLib(loadLibrary()); setCiting((x) => !x); }} />
+                </Suspense>
+                <p className="small text-body-secondary mt-2 mb-0"><i className="bi bi-lock-fill me-1" />The paper stays in this browser. Citations stay as [@key] while you write and become {STYLES.find((s) => s.key === d.style)!.name} citations, with the reference list, when you export. Read every AI draft against your own results and papers, rewrite it in your own words, and declare AI use.</p>
+              </div>
+            </div>
+          )}
+        </motion.div>
+      </AnimatePresence>
+      {printing && createPortal(<div className="ms-print wd-print" aria-hidden="true"><style>{"@page{size:A4;margin:22mm 20mm}"}</style><div dangerouslySetInnerHTML={{ __html: printing }} /></div>, document.body)}
+    </div>
+  );
+}
+
+/** The outline as a list to rename, re-order, nest, add to and remove from, with what each part should cover. */
+function OutlineEditor({ outline, onChange, onStepByStep, onAllAtOnce, hasDoc, onRebuild }: { outline: Part[]; onChange: (o: Part[]) => void; onStepByStep: () => void; onAllAtOnce: () => void; hasDoc: boolean; onRebuild: () => void }) {
+  const set = (i: number, p: Partial<Part>) => onChange(outline.map((x, k) => (k === i ? { ...x, ...p } : x)));
+  const move = (i: number, by: number) => { const o = [...outline]; const [x] = o.splice(i, 1); o.splice(Math.max(0, Math.min(o.length, i + by)), 0, x); onChange(o); };
+  return (
+    <div className="card shadow-sm">
+      <div className="card-body">
+        <h2 className="h6 fw-bold mb-1">2. Outline (table of contents)</h2>
+        <p className="small text-body-secondary mb-3">Rename, re-order and nest sections, and say what each should cover. These points guide the writing.</p>
+        <div className="d-flex flex-column gap-2">
+          <AnimatePresence initial={false}>
+            {outline.map((p, i) => (
+              <motion.div key={p.id} layout className={`wd-part${p.level === 2 ? " sub" : ""}`} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, height: 0 }}>
+                <div className="d-flex gap-1 align-items-center">
+                  <span className="wd-part-n small text-body-secondary">{outline.slice(0, i + 1).filter((x) => x.level === 1).length}{p.level === 2 ? `.${i - outline.slice(0, i).map((x) => x.level).lastIndexOf(1)}` : ""}</span>
+                  <input className="form-control form-control-sm fw-semibold" aria-label="Section heading" value={p.title} onChange={(e) => set(i, { title: e.target.value })} />
+                  <button type="button" className="btn btn-sm btn-light" title={p.level === 1 ? "Make it a sub-section" : "Make it a main section"} aria-label={p.level === 1 ? "Indent" : "Outdent"} onClick={() => set(i, { level: p.level === 1 ? 2 : 1 })} disabled={i === 0 && p.level === 1}><i className={`bi ${p.level === 1 ? "bi-text-indent-left" : "bi-text-indent-right"}`} /></button>
+                  <button type="button" className="btn btn-sm btn-light" aria-label="Move up" disabled={i === 0} onClick={() => move(i, -1)}><i className="bi bi-arrow-up" /></button>
+                  <button type="button" className="btn btn-sm btn-light" aria-label="Move down" disabled={i === outline.length - 1} onClick={() => move(i, 1)}><i className="bi bi-arrow-down" /></button>
+                  <button type="button" className="btn btn-sm btn-light text-danger" aria-label="Remove section" onClick={() => onChange(outline.filter((_, k) => k !== i))}><i className="bi bi-x-lg" /></button>
+                </div>
+                <textarea className="form-control form-control-sm mt-1 wd-part-points" rows={Math.min(4, Math.max(1, p.points.split("\n").length))} aria-label={`What ${p.title} should cover`} placeholder="What this part should cover" value={p.points} onChange={(e) => set(i, { points: e.target.value })} />
+              </motion.div>
+            ))}
+          </AnimatePresence>
+        </div>
+        <button type="button" className="btn btn-link btn-sm mt-2 p-0" onClick={() => onChange([...outline, { id: partId(), title: "New section", level: 1, points: "" }])}><i className="bi bi-plus-circle me-1" />Add a section</button>
+        <hr />
+        <h3 className="h6 fw-bold mb-2">3. How do you want to write?</h3>
+        <div className="row g-2">
+          <div className="col-md-6">
+            <button type="button" className="wd-mode" onClick={onStepByStep} disabled={!outline.length}>
+              <i className="bi bi-signpost-split fs-4 text-primary" /><span className="fw-semibold">Step by step</span>
+              <span className="small text-body-secondary">Work through the literature review, methods, analysis and the rest one section at a time: write it yourself, or ask AI to draft or improve each one.</span>
+            </button>
+          </div>
+          <div className="col-md-6">
+            <button type="button" className="wd-mode" onClick={onAllAtOnce} disabled={!outline.length || !PROXY}>
+              <i className="bi bi-magic fs-4 text-primary" /><span className="fw-semibold">AI writes every section</span>
+              <span className="small text-body-secondary">From the introduction to the conclusion, then the abstract, with references from your library. You review what is sent first, and then edit the whole draft.</span>
+            </button>
+          </div>
+        </div>
+        {hasDoc && <button type="button" className="btn btn-link btn-sm mt-2 p-0 text-danger" onClick={() => { if (confirm("Replace the document with empty sections from this outline?")) onRebuild(); }}>Start the document again from this outline</button>}
+      </div>
+    </div>
+  );
+}
+
+type WAProps = {
+  parts: Part[]; refOf: (p: Part) => string; label: (p: Part) => string; secs: Map<string, string>; context: () => string; outline: string; papers: () => string; hasPapers: boolean; sentKeys: Set<string>;
+  system: (p: Part) => string; earlier: (title: string) => boolean; lit: (title: string) => boolean;
+  current: () => Map<string, string>; onSection: (title: string, text: string) => Promise<void>; onClose: () => void;
+};
+/** Drafting every section in turn. The researcher sees what is sent first; each section lands in the document as it is written. */
+function WriteAll({ parts, refOf, label, secs, context, outline, papers, hasPapers, sentKeys, system, earlier, lit, current, onSection, onClose }: WAProps) {
+  const [prefs, setPrefs] = useState<Prefs>(loadPrefs);
+  const [shared, setShared] = useState(() => `${context()}\n\nOutline of the paper:\n${outline}`);
+  const [refs, setRefs] = useState(papers);
+  const [over, setOver] = useState(false);
+  const [checked, setChecked] = useState(false);
+  const [state, setState] = useState<Record<string, "wait" | "run" | "done" | "skip" | "error">>({});
+  const [live, setLive] = useState("");
+  const [err, setErr] = useState("");
+  const [running, setRunning] = useState(false);
+  const stop = useRef<AbortController | null>(null);
+  useEffect(() => () => stop.current?.abort(), []);
+  const hints = personalHints(`${shared}\n${refs}`);
+  const todo = parts.filter((p) => over || !(secs.get(refOf(p)) ?? "").trim());
+  const update = (p: Partial<Prefs>) => setPrefs((x) => { const n = { ...x, ...p }; savePrefs(n); return n; });
+  const run = async () => {
+    const ac = (stop.current = new AbortController());
+    setRunning(true); setErr("");
+    setState(Object.fromEntries(parts.map((p) => [p.id, todo.includes(p) ? "wait" : "skip"])));
+    for (const p of todo) {
+      if (ac.signal.aborted) break;
+      setState((s) => ({ ...s, [p.id]: "run" })); setLive("");
+      const now = current();
+      const user = [shared, `Section to write: ${label(p)}${p.points.trim() ? `\nWhat it should cover:\n${p.points.trim()}` : ""}`,
+        earlier(p.title) ? `The paper so far, for consistency:\n${[...now].filter(([k, v]) => k !== refOf(p) && v.trim() && !isRefs(k)).map(([k, v]) => `${k.replace(/#\d+$/, "")}:\n${v}`).join("\n\n").slice(0, 8000)}` : "",
+        lit(p.title) ? refs : ""].filter(Boolean).join("\n\n");
+      try {
+        const text = await ask({ system: `${BASE_RULES}\n\nTask: ${system(p)}`, user, prefs, signal: ac.signal, onText: setLive });
+        const bad = keysIn(text).filter((k) => !sentKeys.has(k));
+        // A citation to a paper that was not sent is turned into a blank, never kept.
+        const safe = bad.length ? text.replace(/\[@[^\]]*\]/g, (m) => (keysIn(m).some((k) => !sentKeys.has(k)) ? "[citation needed]" : m)) : text;
+        await onSection(refOf(p), safe);
+        addLog({ at: new Date().toISOString(), studio: "Research", task: `writer all ${p.title}`, model: prefs.model, sent: user.length, outcome: "put in the document" });
+        setState((s) => ({ ...s, [p.id]: "done" }));
+      } catch (e) {
+        if ((e as Error).name === "AbortError") { setState((s) => ({ ...s, [p.id]: "wait" })); break; }
+        setState((s) => ({ ...s, [p.id]: "error" }));
+        setErr(e instanceof AiError ? e.message : "Something went wrong.");
+        break;
+      }
+    }
+    setRunning(false); setLive("");
+  };
+  const done = Object.values(state).filter((x) => x === "done").length;
+  return (
+    <motion.div className="card shadow-sm mb-2 ai-card" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }}>
+      <div className="card-header d-flex align-items-center gap-2">
+        <i className="bi bi-magic text-primary" /><span className="fw-semibold small">AI writes the whole paper</span>
+        <span className="badge rounded-pill text-bg-light border">You review everything</span>
+        <button type="button" className="btn-close ms-auto" aria-label="Close" onClick={() => { stop.current?.abort(); onClose(); }} />
+      </div>
+      <div className="card-body">
+        {!prefs.consent && (
+          <div className="ai-setup mb-3">
+            <div className="form-check">
+              <input className="form-check-input" type="checkbox" id="wa-ok" checked={prefs.consent} onChange={(e) => update({ consent: e.target.checked })} />
+              <label className="form-check-label small" htmlFor="wa-ok">I understand that the text I approve is sent to NDUVEX AI’s outside provider, DeepSeek (servers in China), and handled under its terms. I will not send names, contacts or other identifiers, and I will check what my ethics approval and data protection law allow.</label>
+            </div>
+          </div>
+        )}
+        <div className="small mb-2">{todo.length} section{todo.length === 1 ? "" : "s"} to write, one request each, in this order: {todo.map(label).join(", ") || "none (all have text)"}.</div>
+        <div className="form-check form-switch small mb-2"><input id="wa-over" className="form-check-input" type="checkbox" checked={over} disabled={running} onChange={(e) => setOver(e.target.checked)} /><label className="form-check-label" htmlFor="wa-over">Also rewrite sections that already have text</label></div>
+        {!running && done === 0 && <>
+          <label className="small fw-semibold" htmlFor="wa-shared">Sent with every section (edit or cut anything)</label>
+          <textarea id="wa-shared" className="form-control form-control-sm font-monospace ai-payload mb-2" rows={6} value={shared} onChange={(e) => { setShared(e.target.value); setChecked(false); }} />
+          <label className="small fw-semibold" htmlFor="wa-refs">Sent with the introduction, discussion, conclusion and abstract{hasPapers ? "" : " (no papers chosen)"}</label>
+          <textarea id="wa-refs" className="form-control form-control-sm font-monospace ai-payload" rows={4} value={refs} onChange={(e) => { setRefs(e.target.value); setChecked(false); }} />
+          <div className="small text-body-secondary mt-1">Each request also carries that section's outline points, and the discussion, conclusion and abstract carry the text written before them.</div>
+          {hints.length > 0 && (
+            <div className="alert alert-warning small py-2 mt-2 mb-0" role="alert"><i className="bi bi-shield-exclamation me-1" />This may contain a {hints.join(", ")}. Remove personal details before sending.
+              <div className="form-check mt-1 mb-0"><input className="form-check-input" type="checkbox" id="wa-chk" checked={checked} onChange={(e) => setChecked(e.target.checked)} /><label className="form-check-label" htmlFor="wa-chk">I have checked: nothing here identifies a person.</label></div>
+            </div>
+          )}
+        </>}
+        {Object.keys(state).length > 0 && (
+          <ul className="list-unstyled small my-2 wd-progress">
+            {parts.filter((p) => state[p.id] && state[p.id] !== "skip").map((p) => (
+              <li key={p.id}>{state[p.id] === "done" ? <i className="bi bi-check-circle-fill text-success me-2" /> : state[p.id] === "run" ? <span className="spinner-border spinner-border-sm text-primary me-2" aria-hidden="true" /> : state[p.id] === "error" ? <i className="bi bi-x-circle-fill text-danger me-2" /> : <i className="bi bi-circle text-body-secondary me-2" />}{label(p)}</li>
+            ))}
+          </ul>
+        )}
+        {running && live && <div className="ai-reply small wd-live" aria-live="polite">{live.slice(-700)}</div>}
+        {err && <div className="alert alert-danger small py-2 mt-2 mb-0" role="alert"><i className="bi bi-x-circle me-1" />{err}</div>}
+        {!running && done > 0 && <div className="small text-success mt-2" role="status"><i className="bi bi-check2 me-1" />{done} section{done > 1 ? "s" : ""} drafted in the document. Read each one, fill the [blanks], check every number and citation, and rewrite in your own words.</div>}
+        <div className="d-flex flex-wrap gap-2 align-items-center mt-2">
+          <select className="form-select form-select-sm w-auto" aria-label="AI model" value={prefs.model} disabled={running} onChange={(e) => update({ model: e.target.value as Model })}>
+            {MODELS.map((m) => <option key={m.key} value={m.key}>{m.name} · {m.note}</option>)}
+          </select>
+          {running ? <button type="button" className="btn btn-outline-secondary btn-sm ms-auto" onClick={() => stop.current?.abort()}><i className="bi bi-stop-circle me-1" />Stop</button>
+            : <button type="button" className="btn btn-primary btn-sm ms-auto" disabled={!prefs.consent || !todo.length || (hints.length > 0 && !checked)} onClick={run}><i className="bi bi-send me-1" />{done ? "Write the rest" : `Write ${todo.length} section${todo.length === 1 ? "" : "s"}`}</button>}
+        </div>
+      </div>
+    </motion.div>
+  );
+}
