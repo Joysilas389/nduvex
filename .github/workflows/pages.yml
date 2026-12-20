@@ -39,6 +39,7 @@ jobs:
         run: |
           npm run wasm
           npm run samples
+          npm run runtimes
           npm run build
       - uses: actions/upload-pages-artifact@v3
         with:

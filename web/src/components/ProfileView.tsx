@@ -160,6 +160,11 @@ export function cleaningLog(versions: Version[]): string {
     const l = v.log;
     out.push(`Version ${i + 1}: ${v.file.name}, made ${l.at}`, `From ${l.source} (blake3 ${l.fingerprint}). Rows: ${l.rows_in} in, ${l.rows_out} out.`);
     l.steps.forEach((s, k) => {
+      if (s.step.op === "code") {
+        out.push(`  ${k + 1}. ${s.summary}. The result has ${s.changed} rows. Code:`);
+        for (const line of s.step.code.split("\n")) out.push(`       ${line}`);
+        return;
+      }
       out.push(`  ${k + 1}. ${s.summary}: ${s.changed} ${s.step.op === "drop_duplicates" ? "rows removed" : "changed"}.`);
       for (const w of s.warnings) out.push(`     Note: ${w}`);
       out.push(`     Settings: ${JSON.stringify(s.step)}`);

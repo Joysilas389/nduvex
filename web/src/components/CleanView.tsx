@@ -20,10 +20,12 @@ export type Step =
   | { op: "drop_duplicates" }
   | { op: "drop_column"; column: string }
   | { op: "rename"; column: string; to: string };
+/** Code run in the Code studio, kept in the cleaning log like any other step. */
+export type CodeStep = { op: "code"; lang: string; code: string };
 type Op = Step["op"];
 
 type Item = { id: number; step: Step; on: boolean; why: string; from: "finding" | "AI" | "you" };
-type Report = { step: Step; summary: string; changed: number; examples: [string, string][]; warnings: string[] };
+type Report = { step: Step | CodeStep; summary: string; changed: number; examples: [string, string][]; warnings: string[] };
 type Cleaned = { rows_in: number; rows_out: number; columns: string[]; steps: Report[]; csv: string | null };
 export type CleanLog = { at: string; source: string; fingerprint: string; rows_in: number; rows_out: number; steps: Report[] };
 

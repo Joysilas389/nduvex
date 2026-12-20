@@ -23,9 +23,13 @@ What works today:
 
 `web/` is a React + TypeScript interface that runs the real NDUVEX engine compiled to WebAssembly. Files are read and analysed on the user's device; nothing is uploaded, and the page's Content Security Policy blocks connections to other sites. It shows live ingestion progress, an overview of what each variable appears to be, a column explorer (interpretations with evidence, distributions, quantiles, value kinds, missing-value markers), findings with a GlassBox inspector (method, parameters, evidence, alternatives, limitations, affected rows), a missingness map, a correlation matrix and a raw data preview, in light and dark themes.
 
+The **Code studio** is a notebook of Python, R and SQL cells on the working dataset: `df` in Python (pandas, with numpy, scipy, statsmodels and matplotlib) and R (base R, with plots), and the table `data` in SQL (DuckDB). Each language runs in its own Web Worker and downloads from this site the first time it is used. A table a cell makes can be downloaded as CSV or made the working data for every studio; the code is kept in the cleaning log and the step can be undone.
+
 ```bash
-cd web && npm ci && npm run wasm && npm run samples && npm run dev
+cd web && npm ci && npm run wasm && npm run samples && npm run runtimes && npm run dev
 ```
+
+`npm run runtimes` copies the Python (Pyodide), R (webR) and SQL (DuckDB) runtimes into `public/runtimes`, and downloads the Python packages once at build time, checking each against the SHA-256 in Pyodide's lock file, so the app needs no third-party host when it runs.
 
 It deploys to GitHub Pages from `main` through `.github/workflows/pages.yml` (Settings → Pages → Source: GitHub Actions).
 
