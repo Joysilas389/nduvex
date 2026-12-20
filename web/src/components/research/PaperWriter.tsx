@@ -2,12 +2,13 @@ import { AnimatePresence, motion } from "motion/react";
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Editor } from "@tiptap/react";
-import { AiAssist, BASE_RULES, addLog } from "../../ai/AiAssist";
+import { AiAssist, BASE_RULES, addLog, readLog } from "../../ai/AiAssist";
 import { AiError, MODELS, PROXY, ask, loadPrefs, savePrefs, type Model, type Prefs } from "../../ai/client";
 import { personalHints } from "../../ai/privacy";
 import { FAMILIES, TEMPLATES } from "./manuscriptTemplates";
 import { useProject } from "../../project/store";
 import { STYLES, forAi, keysIn, loadFolders, loadLibrary, type Paper, type Style } from "./library";
+import { checkOriginality, aiStatement, type Hit } from "./originality";
 import {
   blankDraft, cleanWriter, loadWriter, nodeText, outlineDoc, parseOutline, partId, resolveDoc, saveWriter, refOf, sectionsOf, templateOutline, titleOf, textToHtml, toDocx, toMarkdown, wordCount,
   type Part, type WriterDraft,
@@ -53,6 +54,8 @@ export function PaperWriter() {
   const [find, setFind] = useState("");
   const [all, setAll] = useState(false);
   const [printing, setPrinting] = useState("");
+  const [origOpen, setOrigOpen] = useState(false);
+  const [origHits, setOrigHits] = useState<Hit[]>([]);
   const [lib, setLib] = useState<Paper[]>(loadLibrary);
   const folders = useMemo(loadFolders, []);
   const t = TEMPLATES.find((x) => x.key === d.plan.tpl) ?? TEMPLATES[0];
@@ -334,6 +337,20 @@ export function PaperWriter() {
                     {STYLES.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
                   </select>
                   <button type="button" className="btn btn-outline-secondary btn-sm" onClick={refreshRefs}><i className="bi bi-list-ol me-1" />Update reference list</button>
+                  <button type="button" className="btn btn-outline-secondary btn-sm" onClick={() => {
+                    const list = [...secs.entries()].filter(([k, v]) => !isRefs(k) && v.trim()).map(([k, v]) => ({ title: titleOf(k), text: v }));
+                    setOrigHits(checkOriginality(list, loadLibrary(), d.ai));
+                    setOrigOpen((v) => !v);
+                  }}><i className="bi bi-shield-check me-1" />Originality</button>
+                  <button type="button" className="btn btn-outline-secondary btn-sm" title="Insert ICMJE AI-use disclosure statement" onClick={async () => {
+                    if (!ed) return;
+                    const stmt = aiStatement(readLog());
+                    const { fillSection, scrollToSection } = await editorTools();
+                    const targetSec = d.outline.find((p) => /declar|ethic|disclos|acknowledg/i.test(p.title))?.title ?? "Declarations";
+                    fillSection(ed, targetSec, textToHtml(stmt), "append");
+                    scrollToSection(ed, targetSec);
+                    note(`Added ICMJE AI-use disclosure to ${targetSec}`);
+                  }}><i className="bi bi-card-checklist me-1" />AI disclosure</button>
                   <div className="ms-auto d-flex flex-wrap gap-2">
                     <div className="btn-group btn-group-sm">
                       <button type="button" className="btn btn-primary" onClick={() => exportDocx(false)}><i className="bi bi-file-earmark-word me-1" />Word</button>
@@ -346,6 +363,45 @@ export function PaperWriter() {
                     </select>
                   </div>
                 </div>
+                {(() => {
+                  const totalWords = [...secs.entries()].filter(([k]) => !isRefs(k)).reduce((n, [, v]) => n + wordCount(v), 0);
+                  const goal = t.sections.reduce((n, s) => n + (s.target || 0), 0) || 3500;
+                  const pct = Math.min(100, Math.round((totalWords / goal) * 100));
+                  return (
+                    <div className="d-flex align-items-center gap-2 mb-2 px-1">
+                      <span className="small text-body-secondary text-nowrap"><strong>{totalWords.toLocaleString()}</strong> / {goal.toLocaleString()} words ({t.guideline})</span>
+                      <div className="progress flex-grow-1" style={{ height: 6 }} role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+                        <div className={`progress-bar ${totalWords > goal * 1.1 ? "bg-warning" : "bg-primary"}`} style={{ width: `${pct}%` }} />
+                      </div>
+                    </div>
+                  );
+                })()}
+                <AnimatePresence>
+                  {origOpen && (
+                    <motion.div className="card shadow-sm mb-2 border-info-subtle" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }}>
+                      <div className="card-body py-2 px-3 small">
+                        <div className="d-flex align-items-center gap-2 mb-1">
+                          <i className="bi bi-shield-check text-primary" />
+                          <strong>Local Originality Check</strong>
+                          <span className="badge text-bg-light border">{origHits.length} flagged sentence{origHits.length === 1 ? "" : "s"}</span>
+                          <button type="button" className="btn-close btn-sm ms-auto" aria-label="Close originality check" onClick={() => setOrigOpen(false)} />
+                        </div>
+                        {origHits.length === 0 ? (
+                          <div className="text-success">No 8+ word overlaps found against your library abstracts or logged AI drafts.</div>
+                        ) : (
+                          <ul className="mb-0 ps-3">
+                            {origHits.slice(0, 10).map((h, i) => (
+                              <li key={i} className="mb-1">
+                                <span className={`badge me-1 ${h.kind === "library" ? "text-bg-warning" : "text-bg-info"}`}>{h.kind === "library" ? `Library @${h.source?.key}` : "AI wording"}</span>
+                                <strong>{h.section}:</strong> {h.sentence.slice(0, 160)}{h.sentence.length > 160 ? "…" : ""}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
                 <AnimatePresence>
                   {all && PROXY && <WriteAll key="all" parts={leaves} refOf={ref} label={label} secs={secs} context={context} outline={outlineText(d.outline)} papers={papersText} hasPapers={papers.length > 0} system={(p) => sectionSystem(p, "draft")}
                     earlier={(title) => /discussion|conclusion|abstract/i.test(title)} lit={(title) => LIT.test(title)} sentKeys={sentKeys}

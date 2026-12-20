@@ -92,7 +92,7 @@ export async function isExcel(f: File): Promise<boolean> {
 export const isOldExcel = (f: File) => /\.xls$/i.test(f.name);
 
 /** Turn the first sheet that has data into a CSV file. */
-export async function excelToCsv(file: File): Promise<{ file: File; sheet: string; sheets: number }> {
+export async function excelToCsv(file: File): Promise<{ file: File; sheet: string; sheets: number; sheetNames: string[] }> {
   const buf = await file.arrayBuffer();
   const z = entries(buf);
   const get = async (name: string) => { const e = z.get(name); return e ? read(buf, e) : ""; };
@@ -156,7 +156,7 @@ export async function excelToCsv(file: File): Promise<{ file: File; sheet: strin
     const csv = rows.map((r) => keep.map((k, i) => (k ? csvCell((r[i] ?? "").replace(/\r\n?/g, "\n")) : null)).filter((x) => x !== null).join(",")).join("\n") + "\n";
     const stem = file.name.replace(/\.(xlsx|xlsm)$/i, "") || "workbook";
     const name = sheets.length > 1 ? `${stem} (${s.name}).csv` : `${stem}.csv`;
-    return { file: new File([csv], name, { type: "text/csv", lastModified: file.lastModified }), sheet: s.name, sheets: sheets.length };
+    return { file: new File([csv], name, { type: "text/csv", lastModified: file.lastModified }), sheet: s.name, sheets: sheets.length, sheetNames: sheets.map((x) => x.name) };
   }
   throw new Error("No sheet in this workbook has any data.");
 }

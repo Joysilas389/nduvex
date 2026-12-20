@@ -156,6 +156,8 @@ type CtxValue = {
   selectProject: (id: string) => void;
   updateProject: (id: string, fn: (p: ResearchProject) => ResearchProject) => void;
   deleteProject: (id: string) => void;
+  exportProjectArchive: (id?: string) => string | null;
+  importProjectArchive: (raw: string) => { ok: true; name: string; assets: number } | { ok: false; error: string };
   setQuestionnaire: (q: Questionnaire | null) => void;
   publishAsset: (asset: Omit<ProjectAsset, "id" | "projectId" | "createdAt">) => ProjectAsset | null;
   deleteAsset: (id: string) => void;
@@ -298,6 +300,47 @@ export function ProjectProvider({ children, onNavigateStudio }: { children: Reac
 
   const consumePendingCodeCell = useCallback(() => setPendingCodeCell(null), []);
 
+  const exportProjectArchive = useCallback((id?: string): string | null => {
+    const target = projects.find((x) => x.id === (id ?? activeId)) ?? active;
+    if (!target) return null;
+    const projAssets = allAssets.filter((a) => a.projectId === target.id);
+    return JSON.stringify({
+      format: "nduvex-project-archive",
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      project: target,
+      assets: projAssets,
+    }, null, 2);
+  }, [projects, activeId, active, allAssets]);
+
+  const importProjectArchive = useCallback((raw: string): { ok: true; name: string; assets: number } | { ok: false; error: string } => {
+    try {
+      const parsed = JSON.parse(raw) as { format?: string; project?: ResearchProject; assets?: ProjectAsset[] };
+      if (parsed.format !== "nduvex-project-archive" || !parsed.project || typeof parsed.project.name !== "string") {
+        return { ok: false, error: "Not a valid .nduvex.json project archive." };
+      }
+      const newProjId = uid("proj");
+      const now = new Date().toISOString();
+      const proj: ResearchProject = { ...parsed.project, id: newProjId, updatedAt: now };
+      const importedAssets = (Array.isArray(parsed.assets) ? parsed.assets : []).map((a) => ({
+        ...a,
+        id: uid("ast"),
+        projectId: newProjId,
+      }));
+      setProjects((prev) => [proj, ...prev]);
+      setActiveId(newProjId);
+      void idbPut(ST_PROJECTS, proj);
+      if (importedAssets.length) {
+        setAllAssets((prev) => [...importedAssets, ...prev]);
+        for (const a of importedAssets) void idbPut(ST_ASSETS, a);
+      }
+      logAgent("research", "Imported project archive", `“${proj.name}” (${importedAssets.length} asset${importedAssets.length === 1 ? "" : "s"})`, "done", "research");
+      return { ok: true, name: proj.name, assets: importedAssets.length };
+    } catch {
+      return { ok: false, error: "Could not parse archive JSON." };
+    }
+  }, [logAgent]);
+
   const value = useMemo<CtxValue>(() => ({
     ready,
     projects,
@@ -310,6 +353,8 @@ export function ProjectProvider({ children, onNavigateStudio }: { children: Reac
     selectProject,
     updateProject,
     deleteProject,
+    exportProjectArchive,
+    importProjectArchive,
     setQuestionnaire,
     publishAsset,
     deleteAsset,
@@ -321,7 +366,8 @@ export function ProjectProvider({ children, onNavigateStudio }: { children: Reac
     navigateStudio: onNavigateStudio,
   }), [
     ready, projects, active, assets, agentLog, pendingInsert, pendingCodeCell,
-    createProject, selectProject, updateProject, deleteProject, setQuestionnaire,
+    createProject, selectProject, updateProject, deleteProject,
+    exportProjectArchive, importProjectArchive, setQuestionnaire,
     publishAsset, deleteAsset, sendAssetToPaper, consumePendingInsert,
     queueCodeCell, consumePendingCodeCell, logAgent, onNavigateStudio,
   ]);

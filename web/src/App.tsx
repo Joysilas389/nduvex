@@ -48,18 +48,21 @@ function AppShell({ studio, setStudio }: { studio: Studio; setStudio: (s: Studio
   const [view, setView] = useState<View>({ kind: "landing" });
   const [versions, setVersions] = useState<CachedVersion[]>([]);
   const [agentsOpen, setAgentsOpen] = useState(false);
+  const [sheetInfo, setSheetInfo] = useState<{ loaded: string; all: string[]; fileName: string } | null>(null);
   const [theme, toggle] = useTheme();
   const cancel = useRef<(() => void) | null>(null);
 
   const goHome = () => {
     cancel.current?.();
     cancel.current = null;
+    setSheetInfo(null);
     setStudio("clean");
     setView({ kind: "landing" });
   };
 
   const run = (input: File) => {
     setVersions([]);
+    setSheetInfo(null);
     cancel.current?.();
     cancel.current = null;
     if (isOldExcel(input)) {
@@ -73,7 +76,11 @@ function AppShell({ studio, setStudio }: { studio: Studio; setStudio: (s: Studio
       if (!live) return;
       if (!xl) { profile(input); return; }
       setView({ kind: "working", p: { stage: "loading", fraction: 0, rows: 0, fileName: input.name, size: input.size, startedAt: performance.now() } });
-      excelToCsv(input).then((x) => { if (live) profile(x.file); }, fail);
+      excelToCsv(input).then((x) => {
+        if (!live) return;
+        if (x.sheets > 1) setSheetInfo({ loaded: x.sheet, all: x.sheetNames, fileName: input.name });
+        profile(x.file);
+      }, fail);
     }, fail);
   };
 
@@ -153,6 +160,16 @@ function AppShell({ studio, setStudio }: { studio: Studio; setStudio: (s: Studio
             <i className="bi bi-shield-lock-fill me-1" />Local & private
           </span>
         </div>
+
+        {sheetInfo && studio !== "research" && view.kind === "done" && (
+          <div className="alert alert-info alert-dismissible d-flex flex-wrap align-items-center gap-2 py-2 px-3 small mb-3" role="status">
+            <i className="bi bi-file-earmark-spreadsheet-fill" />
+            <span>
+              <strong>{sheetInfo.fileName}</strong> has <strong>{sheetInfo.all.length} sheets</strong>. Loaded <strong>{sheetInfo.loaded}</strong>. Other sheets: {sheetInfo.all.filter((s) => s !== sheetInfo.loaded).join(", ")}.
+            </span>
+            <button type="button" className="btn-close py-2" aria-label="Dismiss sheet notice" onClick={() => setSheetInfo(null)} />
+          </div>
+        )}
 
         <AnimatePresence mode="wait">
           <motion.div key={studio === "clean" ? view.kind : (studio === "analyse" || studio === "code") && view.kind === "working" ? "working" : studio} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
