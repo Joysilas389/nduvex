@@ -86,7 +86,10 @@ fn regression_and_charts_on_clinical() {
     assert!(r.n > 1100 && r.n <= 1173, "n = {}", r.n);
     assert_eq!(r.reference, vec![("sex".to_string(), "Male".to_string())]);
     assert_eq!(r.terms.len(), 1 + 1 + 4);
-    assert!(r.terms.iter().all(|t| t.low <= t.estimate && t.estimate <= t.high));
+    assert!(r
+        .terms
+        .iter()
+        .all(|t| t.low <= t.estimate && t.estimate <= t.high));
 
     // A predictor recorded only for pregnant patients leaves one outcome value: say so plainly.
     let spec: RegressSpec = serde_json::from_value(serde_json::json!({
@@ -104,14 +107,18 @@ fn regression_and_charts_on_clinical() {
     .unwrap();
     let c = chart(&src, &o, &spec).unwrap();
     assert_eq!(c.groups.len(), 3);
-    let ChartData::Numbers { panels, .. } = &c.data else { panic!("numbers") };
+    let ChartData::Numbers { panels, .. } = &c.data else {
+        panic!("numbers")
+    };
     assert_eq!(panels.len(), 3);
     let spec: ChartSpec = serde_json::from_value(serde_json::json!({
         "x": {"name": "visit_date", "kind": "date"}, "missing_tokens": tok
     }))
     .unwrap();
     let c = chart(&src, &o, &spec).unwrap();
-    let ChartData::Series { values, .. } = &c.data else { panic!("series") };
+    let ChartData::Series { values, .. } = &c.data else {
+        panic!("series")
+    };
     assert_eq!(values[0].iter().sum::<f64>() as u64, c.rows_used);
     assert_eq!(c.rows_used + c.rows_left_out, 1173);
 }
