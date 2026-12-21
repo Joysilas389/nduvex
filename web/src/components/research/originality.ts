@@ -4,7 +4,7 @@
 // to help researchers spot copied phrasing, duplicated passages, unverified
 // placeholders, and overused AI filler so every manuscript reads clearly and honestly.
 
-import type { Paper } from "./library";
+import { search, type Paper } from "./library";
 
 const RUN = 8; // words in a row that count as overlapping wording
 
@@ -257,3 +257,89 @@ export function aiStatement(log: { task: string; model: string; outcome: string 
   const list = tasks.length > 1 ? `${tasks.slice(0, -1).join("; ")}; and ${tasks[tasks.length - 1]}` : tasks[0] ?? "to assist with writing";
   return `Use of AI: The authors used NDUVEX AI assist (${models.join(" and ")} mode), ${list}. [Confirm: no data that could identify a person were sent.] The authors checked every output against the data and the cited sources, rewrote it in their own words, and take full responsibility for the content. [Add or remove uses to match what you did, and check the journal's own wording.]`;
 }
+
+export type LiveOriginalityHit = {
+  section: string;
+  sentence: string;
+  matchedTitle: string;
+  matchedSource: string;
+  matchedUrl: string;
+  year: string;
+  overlapPct: number;
+  matchedPhrase: string;
+  paper: Paper;
+};
+
+const STOP_WORDS = new Set([
+  "the", "and", "for", "that", "this", "with", "from", "were", "was", "are", "have", "has", "had",
+  "not", "but", "into", "between", "among", "more", "than", "their", "which", "when", "where", "also",
+  "such", "both", "been", "being", "may", "can", "will", "would", "could", "should", "they", "them",
+]);
+
+/**
+ * Agentic live originality scan across all 7 federated academic databases (Europe PMC, PubMed,
+ * OpenAlex, Crossref, Semantic Scholar, ClinicalTrials.gov, DOAJ).
+ * Selects up to 3 longest substantive sentences from the manuscript, queries live indexes with
+ * key terms, and compares returned titles/abstracts using 7-word n-grams to report real verbatim
+ * overlap honestly. Never fabricates matches or tries to evade AI detectors.
+ */
+export async function runLiveOriginalityScan(
+  sections: { title: string; text: string }[],
+  signal?: AbortSignal,
+): Promise<{ hits: LiveOriginalityHit[]; checkedSentences: number; papersCompared: number }> {
+  const candidates: { section: string; sentence: string; words: string[] }[] = [];
+  for (const sec of sections) {
+    for (const s of sentences(sec.text)) {
+      if (/\[citation|\[blank|\[todo|\[insert|\[verify/i.test(s)) continue;
+      const ws = wordsOf(s);
+      if (ws.length >= 12) candidates.push({ section: sec.title, sentence: s, words: ws });
+    }
+  }
+  const picked = candidates.sort((a, b) => b.words.length - a.words.length).slice(0, 3);
+  if (!picked.length) return { hits: [], checkedSentences: 0, papersCompared: 0 };
+
+  const LIVE_N = 7;
+  const seenKeys = new Set<string>();
+  const hits: LiveOriginalityHit[] = [];
+  let papersCompared = 0;
+
+  for (const c of picked) {
+    if (signal?.aborted) break;
+    const keywords = c.words.filter((w) => w.length >= 4 && !STOP_WORDS.has(w)).slice(0, 10);
+    if (keywords.length < 4) continue;
+    const res = await search("all", keywords.join(" "), {}, signal);
+    const sGrams = grams(c.words, LIVE_N);
+    if (!sGrams.length) continue;
+
+    for (const p of res.papers) {
+      papersCompared++;
+      const pText = `${p.title}. ${p.abstract ?? ""}`.trim();
+      const pWords = wordsOf(pText);
+      if (pWords.length < LIVE_N) continue;
+      const pSet = new Set(grams(pWords, LIVE_N));
+      const matched = sGrams.filter((g) => pSet.has(g));
+      if (!matched.length) continue;
+
+      const dedupeKey = `${c.section}::${p.id}`;
+      if (seenKeys.has(dedupeKey)) continue;
+      seenKeys.add(dedupeKey);
+
+      const url = p.url || (p.doi ? `https://doi.org/${encodeURIComponent(p.doi)}` : p.pmid ? `https://pubmed.ncbi.nlm.nih.gov/${p.pmid}/` : "");
+      hits.push({
+        section: c.section,
+        sentence: c.sentence,
+        matchedTitle: p.title,
+        matchedSource: p.source,
+        matchedUrl: url,
+        year: p.year,
+        overlapPct: Math.min(100, Math.round((matched.length / sGrams.length) * 100)),
+        matchedPhrase: matched[0],
+        paper: p,
+      });
+    }
+  }
+
+  hits.sort((a, b) => b.overlapPct - a.overlapPct);
+  return { hits, checkedSentences: picked.length, papersCompared };
+}
+
