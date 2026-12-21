@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
+import { buildBlueprintFromTopic } from "../../ai/guideEngine";
 import { useProject } from "../../project/store";
 import { STUDY_TYPES, generateTopicIdeas, getStudyType } from "../../project/studyTemplates";
 import type { StudyTypeId } from "../../project/types";
@@ -8,6 +9,7 @@ export function ProjectBar() {
   const { projects, active, createProject, selectProject, deleteProject, exportProjectArchive, importProjectArchive } = useProject();
   const [creating, setCreating] = useState(false);
   const [archiveMsg, setArchiveMsg] = useState("");
+  const [quickTopic, setQuickTopic] = useState("");
   const [name, setName] = useState("");
   const [studyType, setStudyType] = useState<StudyTypeId>("cross_sectional");
   const [domain, setDomain] = useState("");
@@ -15,6 +17,19 @@ export function ProjectBar() {
   const [exposure, setExposure] = useState("");
   const [outcome, setOutcome] = useState("");
   const [question, setQuestion] = useState("");
+
+  const autoFill = () => {
+    if (!quickTopic.trim()) return;
+    const bp = buildBlueprintFromTopic(quickTopic);
+    setName(bp.projectName);
+    setStudyType(bp.studyType);
+    setDomain(bp.topic);
+    setPopulation(bp.population);
+    setExposure(bp.exposure);
+    setOutcome(bp.outcome);
+    setQuestion(bp.researchQuestion);
+    flashMsg(`Suggested values filled (${bp.guideline})`);
+  };
 
   const flashMsg = (m: string) => { setArchiveMsg(m); setTimeout(() => setArchiveMsg(""), 3200); };
 
@@ -120,9 +135,24 @@ export function ProjectBar() {
             transition={{ duration: 0.2 }}
           >
             <div className="card-body">
-              <div className="d-flex align-items-center gap-2 mb-3">
+              <div className="d-flex align-items-center gap-2 mb-2">
                 <i className="bi bi-stars text-primary" />
-                <h2 className="h6 mb-0 fw-bold">Create a Project Folder & Generate Study Blueprint</h2>
+                <h2 className="h6 mb-0 fw-bold">Create a Project Folder &amp; Generate Study Blueprint</h2>
+              </div>
+              <div className="p-2 px-3 rounded border bg-body-tertiary mb-3">
+                <div className="small fw-semibold mb-1">Not sure what to fill in? Type one plain sentence and let NDUVEX fill every field:</div>
+                <div className="input-group input-group-sm">
+                  <input
+                    className="form-control"
+                    placeholder="e.g. systematic review of prediction of IUFD in chronic and gdm patients"
+                    value={quickTopic}
+                    onChange={(e) => setQuickTopic(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); autoFill(); } }}
+                  />
+                  <button type="button" className="btn btn-primary" onClick={autoFill} disabled={!quickTopic.trim()}>
+                    <i className="bi bi-magic me-1" />Auto-fill fields
+                  </button>
+                </div>
               </div>
               <div className="row g-2">
                 <div className="col-12 col-md-6">
