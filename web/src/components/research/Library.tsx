@@ -41,8 +41,34 @@ function download(text: string, name: string, type: string) {
 const who = (p: Paper) => (p.authors.length ? `${p.authors[0].family}${p.authors.length > 2 ? " et al." : p.authors.length === 2 ? ` and ${p.authors[1].family}` : ""}` : p.group ?? "");
 const blank = (): Paper => ({ id: newId("m"), key: "", title: "", authors: [], year: "", journal: "", journalAbbr: "", volume: "", issue: "", pages: "", doi: "", pmid: "", url: "", abstract: "", source: "Manual", kind: "article" });
 
+/** Distill an active project's framing fields into a concise, editable academic search query. */
+function queryFromProject(p: { name: string; meta: { outcome?: string; population?: string; exposure?: string; keywords?: string; title?: string; researchQuestion?: string } } | null): string {
+  if (!p) return "";
+  if (p.meta.keywords?.trim()) return p.meta.keywords.trim();
+  const raw = [p.meta.outcome, p.meta.population, p.meta.exposure].filter((x) => x && x.trim()).join(" ")
+    || p.meta.title?.trim()
+    || p.name?.trim()
+    || p.meta.researchQuestion?.trim()
+    || "";
+  const seen = new Set<string>();
+  const skip = new Set(["with", "from", "that", "this", "among", "within", "across", "after", "before", "into", "over", "under", "between", "related", "associated", "evaluating", "assessment", "comparative", "evidence", "prevalence", "factors", "systematic", "review", "meta", "analysis", "study", "model", "models", "pre-existing", "patients", "women"]);
+  const words = raw
+    .replace(/[():,.;?!—–-]+/g, " ")
+    .split(/\s+/)
+    .map((w) => w.trim())
+    .filter((w) => {
+      const lw = w.toLowerCase();
+      if (lw.length < 3 || skip.has(lw) || seen.has(lw)) return false;
+      seen.add(lw);
+      return true;
+    })
+    .slice(0, 10);
+  return words.join(" ");
+}
+
 export function Library() {
-  const { publishAsset, sendAssetToPaper, logAgent } = useProject();
+  const { active, publishAsset, sendAssetToPaper, logAgent } = useProject();
+  const projectQuery = useMemo(() => queryFromProject(active), [active]);
   const [list, setList] = useState<Paper[]>(loadLibrary);
   const [folders, setFolders] = useState<Folder[]>(loadFolders);
   const [style, setStyle] = useState<Style>(() => (STYLES.some((s) => s.key === localStorage.getItem(STYLE_KEY)) ? (localStorage.getItem(STYLE_KEY) as Style) : "vancouver"));
@@ -50,6 +76,17 @@ export function Library() {
   const [q, setQ] = useState(() => {
     try { return sessionStorage.getItem("nduvex-pending-search") ?? ""; } catch { return ""; }
   });
+  const qTouched = useRef(false);
+  const prevProjId = useRef(active?.id);
+  useEffect(() => {
+    if (prevProjId.current !== active?.id) {
+      prevProjId.current = active?.id;
+      qTouched.current = false;
+      if (projectQuery) setQ(projectQuery);
+    } else if (!qTouched.current && !q.trim() && projectQuery) {
+      setQ(projectQuery);
+    }
+  }, [active?.id, projectQuery, q]);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [oaOnly, setOaOnly] = useState(false);
@@ -274,16 +311,28 @@ export function Library() {
           <h2 className="h6 fw-bold mb-2"><i className="bi bi-search me-1" />Find papers</h2>
           <form className="row g-2 align-items-end" onSubmit={(e) => { e.preventDefault(); run(); }}>
             <div className="col-12 col-md-6">
-              <label className="form-label small mb-1" htmlFor="lib-q">Search words</label>
-              <input id="lib-q" className="form-control" value={q} onChange={(e) => setQ(e.target.value)} placeholder="e.g. newborn screening point-of-care test accuracy Africa" />
+              <div className="d-flex align-items-center justify-content-between mb-1">
+                <label className="form-label small mb-0" htmlFor="lib-q">Search words</label>
+                {projectQuery && (
+                  <button
+                    type="button"
+                    className="btn btn-link btn-sm p-0 text-decoration-none"
+                    style={{ fontSize: ".78rem" }}
+                    onClick={() => { qTouched.current = false; setQ(projectQuery); }}
+                  >
+                    <i className="bi bi-magic me-1" />Fill from project
+                  </button>
+                )}
+              </div>
+              <input id="lib-q" className="form-control" value={q} onChange={(e) => { qTouched.current = true; setQ(e.target.value); }} placeholder="e.g. newborn screening point-of-care test accuracy Africa" />
             </div>
-            <div className="col-6 col-md-3">
+            <div className="col-7 col-md-3">
               <label className="form-label small mb-1" htmlFor="lib-src">Index</label>
               <select id="lib-src" className="form-select" value={source} onChange={(e) => setSource(e.target.value as Source)} title={SOURCES.find((s) => s.key === source)?.note}>
                 {SOURCES.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
               </select>
             </div>
-            <div className="col-6 col-md-3 d-grid">
+            <div className="col-5 col-md-3 d-grid">
               <button className="btn btn-primary" type="submit" disabled={busy || !q.trim()}>{busy ? <span className="spinner-border spinner-border-sm me-1" aria-hidden="true" /> : <i className="bi bi-search me-1" />}Search</button>
             </div>
             <div className="col-6 col-md-2">
