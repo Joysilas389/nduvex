@@ -34,9 +34,11 @@ export type Paper = {
   /** Details not yet checked: a PDF added without a DOI that could be looked up. */
   unchecked?: boolean;
 };
-export type Kind = "article" | "book" | "chapter" | "report" | "thesis" | "web" | "other";
+export type Kind = "article" | "preprint" | "dataset" | "protocol" | "video" | "book" | "chapter" | "report" | "thesis" | "web" | "other";
 export const KINDS: { key: Kind; name: string }[] = [
-  { key: "article", name: "Journal article" }, { key: "book", name: "Book" }, { key: "chapter", name: "Book chapter" },
+  { key: "article", name: "Journal article" }, { key: "preprint", name: "Preprint" },
+  { key: "dataset", name: "Dataset / repository" }, { key: "protocol", name: "Study protocol" },
+  { key: "video", name: "Video / talk" }, { key: "book", name: "Book" }, { key: "chapter", name: "Book chapter" },
   { key: "report", name: "Report or guideline" }, { key: "thesis", name: "Thesis" }, { key: "web", name: "Web page" }, { key: "other", name: "Other" },
 ];
 export type Status = "unread" | "reading" | "read";
@@ -508,7 +510,7 @@ export function fromBibtex(text: string): Paper[] {
 }
 const bibEsc = (s: string) => s.replace(/([&%$#_])/g, "\\$1").replace(/[{}]/g, "");
 export function toBibtex(list: Paper[]): string {
-  const TYPE: Record<Kind, string> = { article: "article", book: "book", chapter: "incollection", report: "techreport", thesis: "phdthesis", web: "online", other: "misc" };
+  const TYPE: Record<Kind, string> = { article: "article", preprint: "misc", dataset: "misc", protocol: "misc", video: "misc", book: "book", chapter: "incollection", report: "techreport", thesis: "phdthesis", web: "online", other: "misc" };
   return list.map((p) => {
     const k = p.kind ?? (p.journal ? "article" : "misc" as Kind);
     const people = [...p.authors.map((a) => bibEsc(a.given ? `${a.family}, ${a.given}` : a.family)), ...(p.group ? [`{${bibEsc(p.group)}}`] : [])];
@@ -590,7 +592,8 @@ export function mergePapers(a: Paper, b: Paper): Paper {
 /** Export CSL-JSON (native format for Zotero, Pandoc, Quarto, Typst, and Mendeley). */
 export function toCslJson(list: Paper[]): string {
   const CSL_TYPE: Record<Kind, string> = {
-    article: "article-journal", book: "book", chapter: "chapter", report: "report", thesis: "thesis", web: "webpage", other: "document",
+    article: "article-journal", preprint: "article", dataset: "dataset", protocol: "report", video: "motion_picture",
+    book: "book", chapter: "chapter", report: "report", thesis: "thesis", web: "webpage", other: "document",
   };
   const items = list.map((p) => {
     const k = p.kind ?? "article";
