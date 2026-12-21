@@ -1,50 +1,238 @@
-// Originality checks that run on this device. They are not a plagiarism detector for the whole
-// literature: they compare the manuscript with the abstracts in the researcher's own library,
-// and with text that came from NDUVEX AI, so wording that is not yet the researcher's own can
-// be found and rewritten. Journals run their own similarity check on submission.
+// Comprehensive local originality, human-writing & academic-integrity checks.
+// Runs 100% on this device. This is NOT a substitute for a journal's external
+// similarity checker, nor is it designed to evade AI detectors: its purpose is
+// to help researchers spot copied phrasing, duplicated passages, unverified
+// placeholders, and overused AI filler so every manuscript reads clearly and honestly.
 
 import type { Paper } from "./library";
 
-const RUN = 8; // words in a row that count as copied wording
+const RUN = 8; // words in a row that count as overlapping wording
 
-const norm = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/\[[^\]]*\]/g, " ").replace(/[^a-z0-9%]+/g, " ").trim();
+const norm = (s: string) =>
+  s
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\[[^\]]*\]/g, " ")
+    .replace(/[^a-z0-9%]+/g, " ")
+    .trim();
+
 const wordsOf = (s: string) => norm(s).split(" ").filter(Boolean);
+
 function grams(w: string[], n = RUN): string[] {
   const out: string[] = [];
   for (let i = 0; i + n <= w.length; i++) out.push(w.slice(i, i + n).join(" "));
   return out;
 }
-export const sentences = (text: string) => text.split(/\n+/).flatMap((p) => p.split(/(?<=[.!?])\s+(?=[A-Z0-9[(])/)).map((s) => s.trim()).filter(Boolean);
 
-export type Hit = { section: string; sentence: string; kind: "library" | "ai"; share: number; source?: Paper; cited: boolean };
+export const sentences = (text: string) =>
+  text
+    .split(/\n+/)
+    .flatMap((p) => p.split(/(?<=[.!?])\s+(?=[A-Z0-9[(])/))
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+/** Overused AI filler words/phrases paired with plain-English human alternatives. */
+const BUZZWORDS: [RegExp, string, string][] = [
+  [/\bdelv(e|es|ed|ing)\b/gi, "delve", "examine / analyse / explore"],
+  [/\btapestry\b/gi, "tapestry", "mix / pattern / range"],
+  [/\blandscape\b/gi, "landscape", "field / setting / area"],
+  [/\bpivotal\b/gi, "pivotal", "key / central / main"],
+  [/\bunderscore(s|d)?\b/gi, "underscore", "show / highlight / confirm"],
+  [/\bshowcase(s|d)?\b/gi, "showcase", "present / display / show"],
+  [/\bleverag(e|es|ed|ing)\b/gi, "leverage", "use / apply"],
+  [/\bseamless(ly)?\b/gi, "seamless", "smooth / direct"],
+  [/\bholistic\b/gi, "holistic", "broad / full / combined"],
+  [/\bmultifaceted\b/gi, "multifaceted", "complex / varied"],
+  [/\btransformative\b/gi, "transformative", "major / substantial"],
+  [/\bgroundbreaking\b/gi, "groundbreaking", "new / first"],
+  [/\bgame[- ]changer\b/gi, "game-changer", "major advance"],
+  [/\bcutting[- ]edge\b/gi, "cutting-edge", "recent / current"],
+  [/\bparadigm\b/gi, "paradigm", "model / approach"],
+  [/\bintricate\b/gi, "intricate", "detailed / complex"],
+  [/\bmyriad\b/gi, "myriad", "many"],
+  [/\btestament\b/gi, "testament", "evidence / sign"],
+  [/\bsynergy\b/gi, "synergy", "combined effect"],
+  [/\bunleash(es|ed|ing)?\b/gi, "unleash", "enable / release"],
+  [/\bfoster(s|ed|ing)?\b/gi, "foster", "support / encourage"],
+  [/\bharness(es|ed|ing)?\b/gi, "harness", "use"],
+  [/\bparamount\b/gi, "paramount", "essential / primary"],
+  [/\bever[- ]evolving\b/gi, "ever-evolving", "changing"],
+  [/\bin the realm of\b/gi, "in the realm of", "in"],
+  [/\bit is important to note\b/gi, "it is important to note", "(delete or state the point directly)"],
+  [/\bit is worth noting\b/gi, "it is worth noting", "(delete or state the point directly)"],
+  [/\bplays a (crucial|vital|pivotal|key) role\b/gi, "plays a crucial/vital role", "drives / affects / helps"],
+  [/\bsheds? light on\b/gi, "sheds light on", "clarifies / explains / shows"],
+  [/\bpaves? the way\b/gi, "paves the way", "enables / prepares for"],
+  [/\bbridges? the gap\b/gi, "bridges the gap", "connects / addresses"],
+  [/\bin today['’]s world\b/gi, "in today's world", "currently / today"],
+  [/\bgrowing body of literature\b/gi, "growing body of literature", "recent studies"],
+];
+
+export type Hit = {
+  section: string;
+  sentence: string;
+  kind: "library" | "ai" | "repeat" | "buzzword";
+  share: number;
+  source?: Paper;
+  cited: boolean;
+  note?: string;
+};
+
+export type OriginalityReport = {
+  hits: Hit[];
+  libraryHits: number;
+  aiHits: number;
+  repeatHits: number;
+  buzzwordHits: number;
+  citationNeededCount: number;
+  blankCount: number;
+  uncitedStatCount: number;
+  wordsChecked: number;
+};
 
 /**
- * Sentences that share a run of eight or more words with a library abstract or title, and
- * sentences still mostly in NDUVEX AI's words. `share` is the part of the sentence's
- * eight-word runs that match.
+ * Legacy helper returning the flat list of flagged sentences.
  */
-export function checkOriginality(sections: { title: string; text: string }[], library: Paper[], aiText: string[]): Hit[] {
-  const lib = library.map((p) => ({ p, g: new Set(grams(wordsOf(`${p.title}. ${p.abstract}`))) })).filter((x) => x.g.size);
+export function checkOriginality(
+  sections: { title: string; text: string }[],
+  library: Paper[],
+  aiText: string[],
+): Hit[] {
+  return runOriginalityReport(sections, library, aiText).hits;
+}
+
+/**
+ * Comprehensive local originality & academic-integrity audit covering:
+ *  - Library abstract/title overlaps (8+ consecutive words, noting cited vs uncited)
+ *  - Logged AI draft overlaps (8+ consecutive words)
+ *  - Self-repetition across or within sections
+ *  - Overused AI buzzwords & filler clichés (with plain-English suggestions)
+ *  - Unfilled [citation needed] and [blank] placeholders
+ *  - Uncited numeric claims in Literature / Introduction / Discussion sections
+ */
+export function runOriginalityReport(
+  sections: { title: string; text: string }[],
+  library: Paper[],
+  aiText: string[],
+): OriginalityReport {
+  const lib = library
+    .map((p) => ({ p, g: new Set(grams(wordsOf(`${p.title}. ${p.abstract}`))) }))
+    .filter((x) => x.g.size);
   const ai = new Set(aiText.flatMap((t) => grams(wordsOf(t))));
+  const seenSentences = new Map<string, string>();
+
   const hits: Hit[] = [];
+  let libraryHits = 0;
+  let aiHits = 0;
+  let repeatHits = 0;
+  let buzzwordHits = 0;
+  let citationNeededCount = 0;
+  let blankCount = 0;
+  let uncitedStatCount = 0;
+  let wordsChecked = 0;
+
   for (const sec of sections) {
+    citationNeededCount += (sec.text.match(/\[citation[^\]]*\]/gi) ?? []).length;
+    blankCount += (sec.text.match(/\[(blank|verify|insert|todo)[^\]]*\]/gi) ?? []).length;
+    const isLitLike = /intro|background|literature|review|discussion|context/i.test(sec.title);
+
     for (const s of sentences(sec.text)) {
-      const g = grams(wordsOf(s));
-      if (!g.length) continue;
-      const cited = /\[@[a-z0-9]+|\[\d+([,–-]\s*\d+)*\]/.test(s);
-      let best: { p: Paper; n: number } | null = null;
-      for (const x of lib) {
-        const n = g.filter((k) => x.g.has(k)).length;
-        if (n && (!best || n > best.n)) best = { p: x.p, n };
+      const ws = wordsOf(s);
+      wordsChecked += ws.length;
+      const g = grams(ws);
+      const cited = /\[@[a-z0-9]+|\[\d+([,–-]\s*\d+)*\]/i.test(s);
+
+      // 1. Check library overlap
+      if (g.length) {
+        let best: { p: Paper; n: number } | null = null;
+        for (const x of lib) {
+          const n = g.filter((k) => x.g.has(k)).length;
+          if (n && (!best || n > best.n)) best = { p: x.p, n };
+        }
+        if (best) {
+          libraryHits++;
+          hits.push({
+            section: sec.title,
+            sentence: s,
+            kind: "library",
+            share: best.n / g.length,
+            source: best.p,
+            cited,
+            note: cited ? "Cited, but still rephrase in your own words." : "Uncited overlap — cite source and paraphrase.",
+          });
+        } else if (ai.size) {
+          // 2. Check logged AI draft wording overlap
+          const n = g.filter((k) => ai.has(k)).length;
+          if (n / g.length >= 0.5) {
+            aiHits++;
+            hits.push({
+              section: sec.title,
+              sentence: s,
+              kind: "ai",
+              share: n / g.length,
+              cited,
+              note: "Matches prior AI draft wording — review and rewrite in your own voice.",
+            });
+          }
+        }
       }
-      if (best) hits.push({ section: sec.title, sentence: s, kind: "library", share: best.n / g.length, source: best.p, cited });
-      else if (ai.size) {
-        const n = g.filter((k) => ai.has(k)).length;
-        if (n / g.length >= 0.6) hits.push({ section: sec.title, sentence: s, kind: "ai", share: n / g.length, cited });
+
+      // 3. Check exact/near self-repetition (sentences >= 10 words)
+      if (ws.length >= 10) {
+        const key = ws.join(" ");
+        const prevSec = seenSentences.get(key);
+        if (prevSec) {
+          repeatHits++;
+          hits.push({
+            section: sec.title,
+            sentence: s,
+            kind: "repeat",
+            share: 1,
+            cited,
+            note: `Repeated from "${prevSec}".`,
+          });
+        } else {
+          seenSentences.set(key, sec.title);
+        }
+      }
+
+      // 4. Check AI buzzwords & filler clichés
+      const foundBuzz: string[] = [];
+      for (const [re, label, hint] of BUZZWORDS) {
+        re.lastIndex = 0;
+        if (re.test(s)) foundBuzz.push(`"${label}" → ${hint}`);
+      }
+      if (foundBuzz.length) {
+        buzzwordHits += foundBuzz.length;
+        hits.push({
+          section: sec.title,
+          sentence: s,
+          kind: "buzzword",
+          share: Math.min(1, foundBuzz.length / 3),
+          cited,
+          note: foundBuzz.slice(0, 3).join(" · "),
+        });
+      }
+
+      // 5. Check potentially uncited external stats in lit/background/discussion
+      if (isLitLike && !cited && !/\[citation/i.test(s) && /\b\d+(\.\d+)?\s*(%|per cent|million|billion|fold)\b/i.test(s)) {
+        uncitedStatCount++;
       }
     }
   }
-  return hits;
+
+  return {
+    hits,
+    libraryHits,
+    aiHits,
+    repeatHits,
+    buzzwordHits,
+    citationNeededCount,
+    blankCount,
+    uncitedStatCount,
+    wordsChecked,
+  };
 }
 
 const TASKS: [RegExp, string][] = [
@@ -52,7 +240,7 @@ const TASKS: [RegExp, string][] = [
   [/plan analysis/, "to propose analysis settings, which the authors reviewed before running the analysis themselves"],
   [/^interpret/, "to help interpret statistical output"],
   [/^library/, "to help summarise and compare published studies from their abstracts"],
-  [/^(draft|improve)/, "to draft or edit the wording of parts of the manuscript"],
+  [/^(draft|improve|writer)/, "to draft or edit the wording of parts of the manuscript"],
   [/poster/, "to suggest a poster design"],
 ];
 const MODEL_NAMES: Record<string, string> = { fast: "Fast", careful: "Careful" };

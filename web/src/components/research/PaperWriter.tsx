@@ -8,7 +8,7 @@ import { personalHints } from "../../ai/privacy";
 import { FAMILIES, TEMPLATES } from "./manuscriptTemplates";
 import { useProject } from "../../project/store";
 import { STYLES, forAi, keysIn, loadFolders, loadLibrary, type Paper, type Style } from "./library";
-import { checkOriginality, aiStatement, type Hit } from "./originality";
+import { runOriginalityReport, aiStatement, type OriginalityReport } from "./originality";
 import {
   blankDraft, cleanWriter, loadWriter, nodeText, outlineDoc, parseOutline, partId, resolveDoc, saveWriter, refOf, sectionsOf, templateOutline, titleOf, textToHtml, toDocx, toMarkdown, wordCount,
   type Part, type WriterDraft,
@@ -55,7 +55,7 @@ export function PaperWriter() {
   const [all, setAll] = useState(false);
   const [printing, setPrinting] = useState("");
   const [origOpen, setOrigOpen] = useState(false);
-  const [origHits, setOrigHits] = useState<Hit[]>([]);
+  const [origReport, setOrigReport] = useState<OriginalityReport | null>(null);
   const [lib, setLib] = useState<Paper[]>(loadLibrary);
   const folders = useMemo(loadFolders, []);
   const t = TEMPLATES.find((x) => x.key === d.plan.tpl) ?? TEMPLATES[0];
@@ -317,9 +317,12 @@ export function PaperWriter() {
                 {curPart && PROXY && (
                   <div className="card shadow-sm mt-3 wd-ai">
                     <div className="card-body p-2">
-                      <div className="small fw-semibold mb-1"><i className="bi bi-stars me-1 text-primary" />{curPart.title}</div>
+                      <div className="d-flex align-items-center justify-content-between gap-1 mb-1">
+                        <span className="small fw-semibold"><i className="bi bi-stars me-1 text-primary" />{curPart.title}</span>
+                        <span className="badge text-bg-success-subtle text-success-emphasis fw-normal" style={{ fontSize: "0.66rem" }} title="Built-in rules ban AI buzzwords, filler, and fabricated citations or numbers.">Human tone</span>
+                      </div>
                       {curPart.points.trim() && <div className="small text-body-secondary mb-1 wd-points">{curPart.points}</div>}
-                      <AiAssist key={`${curPart.id}-${(secs.get(ref(curPart)) ?? "").trim() ? "i" : "d"}`} compact studio="Research" label={(secs.get(ref(curPart)) ?? "").trim() ? "Improve this section" : "Write this section"} task={`writer ${(secs.get(ref(curPart)) ?? "").trim() ? "improve" : "draft"} ${curPart.title}`}
+                      <AiAssist key={`${curPart.id}-${(secs.get(ref(curPart)) ?? "").trim() ? "i" : "d"}`} compact studio="Research" label={(secs.get(ref(curPart)) ?? "").trim() ? "Polish to human tone" : "Write this section"} task={`writer ${(secs.get(ref(curPart)) ?? "").trim() ? "improve" : "draft"} ${curPart.title}`}
                         system={sectionSystem(curPart, (secs.get(ref(curPart)) ?? "").trim() ? "improve" : "draft")} build={() => sectionPayload(curPart)} check={citeCheck}
                         uses={[
                           { label: "Put in the section", icon: "bi-arrow-left-right", run: (r) => put(ref(curPart), r, "replace") },
@@ -339,9 +342,9 @@ export function PaperWriter() {
                   <button type="button" className="btn btn-outline-secondary btn-sm" onClick={refreshRefs}><i className="bi bi-list-ol me-1" />Update reference list</button>
                   <button type="button" className="btn btn-outline-secondary btn-sm" onClick={() => {
                     const list = [...secs.entries()].filter(([k, v]) => !isRefs(k) && v.trim()).map(([k, v]) => ({ title: titleOf(k), text: v }));
-                    setOrigHits(checkOriginality(list, loadLibrary(), d.ai));
-                    setOrigOpen((v) => !v);
-                  }}><i className="bi bi-shield-check me-1" />Originality</button>
+                    setOrigReport(runOriginalityReport(list, loadLibrary(), d.ai));
+                    setOrigOpen(true);
+                  }}><i className="bi bi-shield-check me-1" />Originality &amp; Integrity</button>
                   <button type="button" className="btn btn-outline-secondary btn-sm" title="Insert ICMJE AI-use disclosure statement" onClick={async () => {
                     if (!ed) return;
                     const stmt = aiStatement(readLog());
@@ -377,23 +380,35 @@ export function PaperWriter() {
                   );
                 })()}
                 <AnimatePresence>
-                  {origOpen && (
+                  {origOpen && origReport && (
                     <motion.div className="card shadow-sm mb-2 border-info-subtle" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }}>
                       <div className="card-body py-2 px-3 small">
-                        <div className="d-flex align-items-center gap-2 mb-1">
+                        <div className="d-flex flex-wrap align-items-center gap-2 mb-2">
                           <i className="bi bi-shield-check text-primary" />
-                          <strong>Local Originality Check</strong>
-                          <span className="badge text-bg-light border">{origHits.length} flagged sentence{origHits.length === 1 ? "" : "s"}</span>
+                          <strong>Comprehensive Originality &amp; Integrity Audit</strong>
+                          <span className="text-body-secondary">({origReport.wordsChecked.toLocaleString()} words scanned locally)</span>
                           <button type="button" className="btn-close btn-sm ms-auto" aria-label="Close originality check" onClick={() => setOrigOpen(false)} />
                         </div>
-                        {origHits.length === 0 ? (
-                          <div className="text-success">No 8+ word overlaps found against your library abstracts or logged AI drafts.</div>
+                        <div className="d-flex flex-wrap gap-2 mb-2">
+                          <span className={`badge ${origReport.libraryHits ? "text-bg-warning" : "text-bg-success-subtle text-success-emphasis"}`}>Library overlap: {origReport.libraryHits}</span>
+                          <span className={`badge ${origReport.aiHits ? "text-bg-info" : "text-bg-success-subtle text-success-emphasis"}`}>AI wording: {origReport.aiHits}</span>
+                          <span className={`badge ${origReport.buzzwordHits ? "text-bg-warning" : "text-bg-success-subtle text-success-emphasis"}`}>AI buzzwords: {origReport.buzzwordHits}</span>
+                          <span className={`badge ${origReport.repeatHits ? "text-bg-warning" : "text-bg-success-subtle text-success-emphasis"}`}>Repeats: {origReport.repeatHits}</span>
+                          <span className={`badge ${origReport.citationNeededCount ? "text-bg-secondary" : "text-bg-success-subtle text-success-emphasis"}`}>[citation needed]: {origReport.citationNeededCount}</span>
+                          <span className={`badge ${origReport.blankCount ? "text-bg-secondary" : "text-bg-success-subtle text-success-emphasis"}`}>[blank]: {origReport.blankCount}</span>
+                          {origReport.uncitedStatCount > 0 && <span className="badge text-bg-danger-subtle text-danger-emphasis">Uncited stats: {origReport.uncitedStatCount}</span>}
+                        </div>
+                        {origReport.hits.length === 0 ? (
+                          <div className="text-success">Clean pass: no library overlaps, AI wording matches, duplicated sentences, or AI buzzwords detected.</div>
                         ) : (
-                          <ul className="mb-0 ps-3">
-                            {origHits.slice(0, 10).map((h, i) => (
+                          <ul className="mb-0 ps-3" style={{ maxHeight: 220, overflowY: "auto" }}>
+                            {origReport.hits.slice(0, 20).map((h, i) => (
                               <li key={i} className="mb-1">
-                                <span className={`badge me-1 ${h.kind === "library" ? "text-bg-warning" : "text-bg-info"}`}>{h.kind === "library" ? `Library @${h.source?.key}` : "AI wording"}</span>
-                                <strong>{h.section}:</strong> {h.sentence.slice(0, 160)}{h.sentence.length > 160 ? "…" : ""}
+                                <span className={`badge me-1 ${h.kind === "library" ? "text-bg-warning" : h.kind === "ai" ? "text-bg-info" : h.kind === "repeat" ? "text-bg-danger" : "text-bg-secondary"}`}>
+                                  {h.kind === "library" ? `Library @${h.source?.key}` : h.kind === "ai" ? "AI wording" : h.kind === "repeat" ? "Repeated" : "Buzzword"}
+                                </span>
+                                <strong>{h.section}:</strong> {h.sentence.slice(0, 140)}{h.sentence.length > 140 ? "…" : ""}
+                                {h.note && <span className="d-block text-body-secondary" style={{ fontSize: ".74rem" }}>{h.note}</span>}
                               </li>
                             ))}
                           </ul>
