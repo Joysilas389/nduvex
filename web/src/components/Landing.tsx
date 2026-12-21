@@ -85,9 +85,9 @@ export function Landing({ onFile, onNavigate }: { onFile: (f: File) => void; onN
 
       {/* Hero + Dropzone */}
       <div className="row g-3 g-lg-4 align-items-stretch py-md-2 position-relative">
-        <div className="col-12 col-lg-6 d-flex flex-column justify-content-center">
+        <div className="col-12 col-lg-6 d-flex flex-column justify-content-center align-items-center align-items-lg-start text-center text-lg-start px-3 px-sm-4 px-lg-3 py-2 py-lg-0">
           <motion.span
-            className="badge nd-live-pill rounded-pill px-3 py-2 mb-3 align-self-start text-wrap text-start d-inline-flex align-items-center gap-2"
+            className="badge nd-live-pill rounded-pill px-3 py-2 mb-3 align-self-center align-self-lg-start text-wrap d-inline-flex align-items-center gap-2"
             initial={reduce ? undefined : { opacity: 0, y: -10, scale: 0.96 }}
             animate={reduce ? undefined : { opacity: 1, y: 0, scale: 1 }}
             transition={{ duration: 0.45, ease: EASE_SCI }}
@@ -106,7 +106,7 @@ export function Landing({ onFile, onNavigate }: { onFile: (f: File) => void; onN
           </motion.h1>
 
           <motion.p
-            className="text-body-secondary mb-4 nd-hero-lede"
+            className="text-body-secondary mb-4 nd-hero-lede mx-auto mx-lg-0"
             initial={reduce ? undefined : { opacity: 0, y: 16 }}
             animate={reduce ? undefined : { opacity: 1, y: 0 }}
             transition={{ duration: 0.5, delay: 0.14, ease: EASE_SCI }}
@@ -115,7 +115,7 @@ export function Landing({ onFile, onNavigate }: { onFile: (f: File) => void; onN
           </motion.p>
 
           <motion.div
-            className="d-grid gap-2 d-sm-flex flex-sm-wrap"
+            className="d-grid gap-2 d-sm-flex flex-sm-wrap justify-content-center justify-content-lg-start w-100"
             initial={reduce ? undefined : { opacity: 0, y: 14 }}
             animate={reduce ? undefined : { opacity: 1, y: 0 }}
             transition={{ duration: 0.45, delay: 0.22, ease: EASE_SCI }}
@@ -153,7 +153,7 @@ export function Landing({ onFile, onNavigate }: { onFile: (f: File) => void; onN
           {/* Compact animated telemetry strip (immediately visible on mobile & desktop) */}
           {!reduce && (
             <motion.div
-              className="nd-telemetry mt-4"
+              className="nd-telemetry mt-4 justify-content-center justify-content-lg-start"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               transition={{ delay: 0.35, duration: 0.5 }}
