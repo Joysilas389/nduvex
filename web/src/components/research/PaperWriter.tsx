@@ -9,7 +9,7 @@ import { FAMILIES, TEMPLATES } from "./manuscriptTemplates";
 import { useProject } from "../../project/store";
 import { STYLES, forAi, keysIn, loadFolders, loadLibrary, type Paper, type Style } from "./library";
 import { runOriginalityReport, runLiveOriginalityScan, aiStatement, type OriginalityReport, type LiveOriginalityHit } from "./originality";
-import { runGrammarReport, applySafeGrammarFixes, type GrammarReport } from "./grammar";
+import { runDynamicGrammarCheck, applySingleReplacement, type GrammarLang, type GrammarReport } from "./grammar";
 import {
   blankDraft, cleanWriter, loadWriter, nodeText, outlineDoc, parseOutline, partId, resolveDoc, saveWriter, refOf, sectionsOf, templateOutline, titleOf, textToHtml, toDocx, toMarkdown, wordCount,
   type Part, type WriterDraft,
@@ -58,10 +58,16 @@ export function PaperWriter() {
   const [origOpen, setOrigOpen] = useState(false);
   const [origReport, setOrigReport] = useState<OriginalityReport | null>(null);
   const [liveOrigBusy, setLiveOrigBusy] = useState(false);
+  const [liveOrigProgress, setLiveOrigProgress] = useState("");
   const [liveOrigHits, setLiveOrigHits] = useState<LiveOriginalityHit[] | null>(null);
   const [liveOrigMeta, setLiveOrigMeta] = useState<{ checkedSentences: number; papersCompared: number } | null>(null);
+  const [liveOrigCritique, setLiveOrigCritique] = useState("");
   const [liveOrigErr, setLiveOrigErr] = useState("");
   const [gramOpen, setGramOpen] = useState(false);
+  const [gramBusy, setGramBusy] = useState(false);
+  const [gramProgress, setGramProgress] = useState("");
+  const [gramLang, setGramLang] = useState<GrammarLang>("en-US");
+  const [gramErr, setGramErr] = useState("");
   const [gramReport, setGramReport] = useState<GrammarReport | null>(null);
   const [lib, setLib] = useState<Paper[]>(loadLibrary);
   const folders = useMemo(loadFolders, []);
@@ -347,19 +353,13 @@ export function PaperWriter() {
                     {STYLES.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
                   </select>
                   <button type="button" className="btn btn-outline-secondary btn-sm" onClick={refreshRefs}><i className="bi bi-list-ol me-1" />Update reference list</button>
-                  <button type="button" className="btn btn-outline-secondary btn-sm" onClick={() => {
-                    const list = [...secs.entries()].filter(([k, v]) => !isRefs(k) && v.trim()).map(([k, v]) => ({ title: titleOf(k), text: v }));
-                    const rep = runGrammarReport(list);
-                    setGramReport(rep);
-                    setGramOpen(true);
-                    logAgent("research", "Ran grammar check", `Scanned ${rep.wordsChecked} words · ${rep.issues.length} issue${rep.issues.length === 1 ? "" : "s"} (${rep.safeFixCount} safe auto-fixes)`, "done", "research");
-                  }}><i className="bi bi-spellcheck me-1" />Grammar</button>
+                  <button type="button" className="btn btn-outline-secondary btn-sm" onClick={() => setGramOpen((x) => !x)}><i className="bi bi-spellcheck me-1" />Grammar</button>
                   <button type="button" className="btn btn-outline-secondary btn-sm" onClick={() => {
                     const list = [...secs.entries()].filter(([k, v]) => !isRefs(k) && v.trim()).map(([k, v]) => ({ title: titleOf(k), text: v }));
                     const rep = runOriginalityReport(list, loadLibrary(), d.ai);
                     setOrigReport(rep);
                     setOrigOpen(true);
-                    logAgent("research", "Ran originality check", `Scanned ${rep.wordsChecked} words · ${rep.hits.length} local finding${rep.hits.length === 1 ? "" : "s"}`, "done", "research");
+                    logAgent("research", "Ran originality check", `Checked ${rep.wordsChecked} words vs Source Library & AI drafts · ${rep.hits.length} evidence-grounded finding${rep.hits.length === 1 ? "" : "s"}`, "done", "research");
                   }}><i className="bi bi-shield-check me-1" />Originality &amp; Integrity</button>
                   <button type="button" className="btn btn-outline-secondary btn-sm" title="Insert ICMJE AI-use disclosure statement" onClick={async () => {
                     if (!ed) return;
@@ -396,58 +396,95 @@ export function PaperWriter() {
                   );
                 })()}
                 <AnimatePresence>
-                  {gramOpen && gramReport && (
+                  {gramOpen && (
                     <motion.div className="card shadow-sm mb-2 border-primary-subtle" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }}>
                       <div className="card-body py-2 px-3 small">
                         <div className="d-flex flex-wrap align-items-center gap-2 mb-2">
                           <i className="bi bi-spellcheck text-primary" />
-                          <strong>Agentic Grammar &amp; Academic Style Check</strong>
-                          <span className="text-body-secondary">({gramReport.wordsChecked.toLocaleString()} words · {gramReport.sentencesChecked} sentences)</span>
-                          {gramReport.safeFixCount > 0 && ed && (
-                            <button type="button" className="btn btn-primary btn-sm py-0 px-2" onClick={() => {
-                              const { html, fixes } = applySafeGrammarFixes(ed.getHTML());
-                              if (fixes > 0) {
-                                ed.commands.setContent(html);
-                                const updated = ed.getJSON();
-                                setD((x) => ({ ...x, doc: updated }));
-                                const list = [...sectionsOf(updated).entries()].filter(([k, v]) => !isRefs(k) && v.trim()).map(([k, v]) => ({ title: titleOf(k), text: v }));
-                                const rep = runGrammarReport(list);
-                                setGramReport(rep);
-                                note(`Auto-fixed ${fixes} safe grammar/spacing issue${fixes === 1 ? "" : "s"}`);
-                                logAgent("research", "Auto-fixed grammar issues", `Applied ${fixes} safe deterministic fix${fixes === 1 ? "" : "es"} in manuscript`, "done", "research");
-                              } else {
-                                note("No safe text-level fixes remaining");
-                              }
-                            }}>
-                              <i className="bi bi-magic me-1" />Auto-fix safe issues ({gramReport.safeFixCount})
-                            </button>
-                          )}
+                          <strong>Dynamic Grammar &amp; Academic Style Agent</strong>
+                          <select className="form-select form-select-sm w-auto py-0" aria-label="Language" value={gramLang} onChange={(e) => setGramLang(e.target.value as GrammarLang)}>
+                            <option value="en-US">English (US)</option>
+                            <option value="en-GB">English (UK)</option>
+                            <option value="auto">Auto-detect</option>
+                          </select>
+                          <button type="button" className="btn btn-primary btn-sm py-0 px-2" disabled={gramBusy} onClick={async () => {
+                            const list = [...secs.entries()].filter(([k, v]) => !isRefs(k) && v.trim()).map(([k, v]) => ({ title: titleOf(k), text: v }));
+                            if (!list.length) { note("Write some text first before running Grammar Check"); return; }
+                            setGramBusy(true);
+                            setGramErr("");
+                            setGramProgress("Connecting to LanguageTool…");
+                            try {
+                              const rep = await runDynamicGrammarCheck(list, {
+                                language: gramLang,
+                                includeAiReview: !!PROXY,
+                                onProgress: (_d, _t, label) => setGramProgress(label),
+                              });
+                              setGramReport(rep);
+                              logAgent("research", "Ran dynamic grammar check", `Engines: ${rep.enginesUsed.join(" + ") || "none"} · ${rep.wordsChecked} words · ${rep.issues.length} finding${rep.issues.length === 1 ? "" : "s"}`, "done", "research");
+                            } catch (e) {
+                              setGramErr(e instanceof Error ? e.message : "Dynamic grammar check failed");
+                            } finally {
+                              setGramBusy(false);
+                              setGramProgress("");
+                            }
+                          }}>
+                            {gramBusy ? <><span className="spinner-border spinner-border-sm me-1" aria-hidden="true" />Checking…</> : <><i className="bi bi-play-fill me-1" />Run dynamic check</>}
+                          </button>
                           <button type="button" className="btn-close btn-sm ms-auto" aria-label="Close grammar check" onClick={() => setGramOpen(false)} />
                         </div>
-                        <div className="d-flex flex-wrap gap-2 mb-2">
-                          <span className="badge text-bg-light border">Words: {gramReport.wordsChecked.toLocaleString()}</span>
-                          <span className={`badge ${gramReport.avgWordsPerSentence > 28 ? "text-bg-warning" : "text-bg-success-subtle text-success-emphasis"}`}>Avg words/sent: {gramReport.avgWordsPerSentence}</span>
-                          <span className={`badge ${gramReport.passiveCount > 3 ? "text-bg-warning" : "text-bg-light border"}`}>Passive cues: {gramReport.passiveCount}</span>
-                          <span className={`badge ${gramReport.issues.length ? "text-bg-warning" : "text-bg-success-subtle text-success-emphasis"}`}>Issues: {gramReport.issues.length}</span>
-                          <span className={`badge ${gramReport.safeFixCount ? "text-bg-info" : "text-bg-light border"}`}>Safe fixes: {gramReport.safeFixCount}</span>
+                        <div className="text-body-secondary mb-2" style={{ fontSize: ".76rem" }}>
+                          Uses live linguistic analysis via LanguageTool API{PROXY ? " + NDUVEX AI academic review" : ""} — no pre-written typo, buzzword, or style rule lists. Only the text you choose to check is sent.
                         </div>
-                        {gramReport.issues.length === 0 ? (
-                          <div className="text-success">Clean pass: no typos, repeated words, spacing defects, contractions, or overly long sentences detected.</div>
-                        ) : (
-                          <ul className="mb-0 ps-3" style={{ maxHeight: 220, overflowY: "auto" }}>
-                            {gramReport.issues.slice(0, 25).map((g) => (
-                              <li key={g.id} className="mb-1">
-                                <span className={`badge me-1 ${g.autoFix ? "text-bg-info" : g.kind === "length" ? "text-bg-warning" : "text-bg-secondary"}`}>
-                                  {g.kind}
-                                </span>
-                                <strong>{g.section}:</strong> <code>{g.match}</code> → <span className="text-success fw-semibold">{g.suggestion}</span>
-                                <span className="text-body-secondary"> ({g.explanation})</span>
-                                {g.excerpt && g.excerpt !== g.section && (
-                                  <span className="d-block text-body-secondary" style={{ fontSize: ".74rem" }}>{g.excerpt}</span>
-                                )}
-                              </li>
-                            ))}
-                          </ul>
+                        {gramProgress && <div className="text-primary mb-2"><span className="spinner-border spinner-border-sm me-1" aria-hidden="true" />{gramProgress}</div>}
+                        {gramErr && <div className="alert alert-danger py-1 px-2 mb-2">{gramErr}</div>}
+                        {gramReport && (
+                          <>
+                            {gramReport.warnings.length > 0 && (
+                              <div className="alert alert-warning py-1 px-2 mb-2">
+                                {gramReport.warnings.map((w, i) => <div key={i}>{w}</div>)}
+                              </div>
+                            )}
+                            <div className="d-flex flex-wrap gap-2 mb-2">
+                              <span className="badge text-bg-light border">Engines: {gramReport.enginesUsed.join(" + ") || "Unavailable"}</span>
+                              <span className="badge text-bg-light border">Words: {gramReport.wordsChecked.toLocaleString()}</span>
+                              <span className="badge text-bg-light border">Avg words/sent: {gramReport.avgWordsPerSentence}</span>
+                              <span className={`badge ${gramReport.issues.length ? "text-bg-warning" : "text-bg-success-subtle text-success-emphasis"}`}>Findings: {gramReport.issues.length}</span>
+                            </div>
+                            {gramReport.issues.length === 0 ? (
+                              <div className="text-success">No grammar, spelling, punctuation, or academic-style issues reported by {gramReport.enginesUsed.join(" + ") || "the linguistic engine"}.</div>
+                            ) : (
+                              <ul className="mb-0 ps-3" style={{ maxHeight: 240, overflowY: "auto" }}>
+                                {gramReport.issues.slice(0, 40).map((g) => (
+                                  <li key={g.id} className="mb-2">
+                                    <span className={`badge me-1 ${g.engine === "NDUVEX AI" ? "text-bg-primary" : "text-bg-secondary"}`}>{g.engine}</span>
+                                    <span className="badge text-bg-light border me-1">{g.category}</span>
+                                    <strong>{g.section}:</strong> <code>{g.match}</code>
+                                    <span className="text-body-secondary"> — {g.explanation}</span>
+                                    {g.replacements.length > 0 && ed && (
+                                      <div className="d-flex flex-wrap gap-1 mt-1">
+                                        {g.replacements.map((rep) => (
+                                          <button key={rep} type="button" className="btn btn-outline-success btn-sm py-0 px-2" style={{ fontSize: ".74rem" }} onClick={() => {
+                                            const { html, applied } = applySingleReplacement(ed.getHTML(), g.match, rep);
+                                            if (applied) {
+                                              ed.commands.setContent(html);
+                                              setD((x) => ({ ...x, doc: ed.getJSON() }));
+                                              setGramReport((prev) => prev ? { ...prev, issues: prev.issues.filter((i) => i.id !== g.id) } : prev);
+                                              note(`Applied “${rep}”`);
+                                              logAgent("research", "Applied grammar fix", `${g.engine} (${g.section}): “${g.match}” → “${rep}”`, "done", "research");
+                                            } else {
+                                              note("Could not locate that exact phrase in the editor");
+                                            }
+                                          }}>
+                                            Apply “{rep}”
+                                          </button>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </>
                         )}
                       </div>
                     </motion.div>
@@ -459,46 +496,56 @@ export function PaperWriter() {
                       <div className="card-body py-2 px-3 small">
                         <div className="d-flex flex-wrap align-items-center gap-2 mb-2">
                           <i className="bi bi-shield-check text-primary" />
-                          <strong>Agentic Originality &amp; Integrity Audit</strong>
-                          <span className="text-body-secondary">({origReport.wordsChecked.toLocaleString()} words scanned locally)</span>
-                          <button type="button" className="btn btn-outline-primary btn-sm py-0 px-2" disabled={liveOrigBusy} onClick={async () => {
+                          <strong>Evidence-Grounded Originality &amp; Integrity Audit</strong>
+                          <span className="text-body-secondary">({origReport.wordsChecked.toLocaleString()} words checked)</span>
+                          <button type="button" className="btn btn-primary btn-sm py-0 px-2" disabled={liveOrigBusy} onClick={async () => {
                             const list = [...secs.entries()].filter(([k, v]) => !isRefs(k) && v.trim()).map(([k, v]) => ({ title: titleOf(k), text: v }));
                             setLiveOrigBusy(true);
                             setLiveOrigErr("");
+                            setLiveOrigCritique("");
+                            setLiveOrigProgress("Selecting most informative sentences…");
                             try {
-                              const res = await runLiveOriginalityScan(list);
+                              const res = await runLiveOriginalityScan(list, {
+                                maxSentences: 8,
+                                includeAiCritique: !!PROXY,
+                                onProgress: (_d, _t, label) => setLiveOrigProgress(label),
+                              });
                               setLiveOrigHits(res.hits);
                               setLiveOrigMeta({ checkedSentences: res.checkedSentences, papersCompared: res.papersCompared });
-                              logAgent("research", "Ran live originality scan", `Checked ${res.checkedSentences} longest sentences vs ${res.papersCompared} papers across 7 DBs · ${res.hits.length} match${res.hits.length === 1 ? "" : "es"}`, "done", "research");
+                              if (res.aiCritique) setLiveOrigCritique(res.aiCritique);
+                              logAgent("research", "Ran live originality scan", `Checked ${res.checkedSentences} informative sentences vs ${res.papersCompared} papers across 7 DBs · ${res.hits.length} evidence match${res.hits.length === 1 ? "" : "es"}`, "done", "research");
                             } catch (e) {
                               setLiveOrigErr(e instanceof Error ? e.message : "Live originality scan failed");
                             } finally {
                               setLiveOrigBusy(false);
+                              setLiveOrigProgress("");
                             }
                           }}>
-                            {liveOrigBusy ? <><span className="spinner-border spinner-border-sm me-1" aria-hidden="true" />Scanning 7 DBs…</> : <><i className="bi bi-globe2 me-1" />Run live 7-DB originality scan</>}
+                            {liveOrigBusy ? <><span className="spinner-border spinner-border-sm me-1" aria-hidden="true" />Scanning 7 DBs…</> : <><i className="bi bi-globe2 me-1" />Run live 7-DB evidence scan</>}
                           </button>
                           <button type="button" className="btn-close btn-sm ms-auto" aria-label="Close originality check" onClick={() => setOrigOpen(false)} />
                         </div>
                         <div className="d-flex flex-wrap gap-2 mb-2">
                           <span className={`badge ${origReport.libraryHits ? "text-bg-warning" : "text-bg-success-subtle text-success-emphasis"}`}>Library overlap: {origReport.libraryHits}</span>
-                          <span className={`badge ${origReport.aiHits ? "text-bg-info" : "text-bg-success-subtle text-success-emphasis"}`}>AI wording: {origReport.aiHits}</span>
-                          <span className={`badge ${origReport.buzzwordHits ? "text-bg-warning" : "text-bg-success-subtle text-success-emphasis"}`}>AI buzzwords: {origReport.buzzwordHits}</span>
+                          <span className={`badge ${origReport.aiHits ? "text-bg-info" : "text-bg-success-subtle text-success-emphasis"}`}>AI draft overlap: {origReport.aiHits}</span>
+                          <span className={`badge ${origReport.citationGroundingFlags ? "text-bg-danger" : "text-bg-success-subtle text-success-emphasis"}`}>Citation grounding flags: {origReport.citationGroundingFlags}</span>
                           <span className={`badge ${origReport.repeatHits ? "text-bg-warning" : "text-bg-success-subtle text-success-emphasis"}`}>Repeats: {origReport.repeatHits}</span>
                           <span className={`badge ${origReport.citationNeededCount ? "text-bg-secondary" : "text-bg-success-subtle text-success-emphasis"}`}>[citation needed]: {origReport.citationNeededCount}</span>
                           <span className={`badge ${origReport.blankCount ? "text-bg-secondary" : "text-bg-success-subtle text-success-emphasis"}`}>[blank]: {origReport.blankCount}</span>
-                          {origReport.uncitedStatCount > 0 && <span className="badge text-bg-danger-subtle text-danger-emphasis">Uncited stats: {origReport.uncitedStatCount}</span>}
+                          {origReport.uncitedNumericCount > 0 && <span className="badge text-bg-danger-subtle text-danger-emphasis">Uncited numbers: {origReport.uncitedNumericCount}</span>}
                         </div>
+                        {liveOrigProgress && <div className="text-primary mb-2"><span className="spinner-border spinner-border-sm me-1" aria-hidden="true" />{liveOrigProgress}</div>}
                         {origReport.hits.length === 0 ? (
-                          <div className="text-success">Clean local pass: no library overlaps, AI wording matches, duplicated sentences, or AI buzzwords detected.</div>
+                          <div className="text-success">Clean evidence check against your Source Library, saved AI drafts, and explicit citations.</div>
                         ) : (
                           <ul className="mb-0 ps-3" style={{ maxHeight: 200, overflowY: "auto" }}>
                             {origReport.hits.slice(0, 20).map((h, i) => (
                               <li key={i} className="mb-1">
-                                <span className={`badge me-1 ${h.kind === "library" ? "text-bg-warning" : h.kind === "ai" ? "text-bg-info" : h.kind === "repeat" ? "text-bg-danger" : "text-bg-secondary"}`}>
-                                  {h.kind === "library" ? `Library @${h.source?.key}` : h.kind === "ai" ? "AI wording" : h.kind === "repeat" ? "Repeated" : "Buzzword"}
+                                <span className={`badge me-1 ${h.kind === "library" ? "text-bg-warning" : h.kind === "ai" ? "text-bg-info" : h.kind === "repeat" ? "text-bg-danger" : "text-bg-danger"}`}>
+                                  {h.kind === "library" ? `Library @${h.source?.key}` : h.kind === "ai" ? "AI draft" : h.kind === "repeat" ? "Repeated" : "Citation check"}
                                 </span>
                                 <strong>{h.section}:</strong> {h.sentence.slice(0, 140)}{h.sentence.length > 140 ? "…" : ""}
+                                {h.matchedPhrase && <span className="d-block text-warning-emphasis" style={{ fontSize: ".74rem" }}>Verbatim match: “{h.matchedPhrase}”</span>}
                                 {h.note && <span className="d-block text-body-secondary" style={{ fontSize: ".74rem" }}>{h.note}</span>}
                               </li>
                             ))}
@@ -508,21 +555,34 @@ export function PaperWriter() {
                         {liveOrigMeta && liveOrigHits && (
                           <div className="border-top mt-2 pt-2">
                             <div className="fw-semibold mb-1">
-                              Live 7-database check ({liveOrigMeta.checkedSentences} longest sentences vs {liveOrigMeta.papersCompared} retrieved papers, 7-word n-gram overlap)
+                              Live 7-database evidence check ({liveOrigMeta.checkedSentences} informative sentences vs {liveOrigMeta.papersCompared} retrieved papers)
                             </div>
                             {liveOrigHits.length === 0 ? (
-                              <div className="text-success">No 7-word verbatim overlap found across the retrieved literature.</div>
+                              <div className="text-success">No verbatim or high lexical-overlap matches found across the retrieved literature.</div>
                             ) : (
-                              <ul className="mb-0 ps-3" style={{ maxHeight: 180, overflowY: "auto" }}>
+                              <ul className="mb-0 ps-3" style={{ maxHeight: 200, overflowY: "auto" }}>
                                 {liveOrigHits.map((lh, i) => (
                                   <li key={i} className="mb-1">
-                                    <span className="badge text-bg-warning me-1">{lh.overlapPct}%</span>
+                                    <span className={`badge me-1 ${lh.matchType === "verbatim" ? "text-bg-warning" : "text-bg-info"}`}>
+                                      {lh.overlapPct}% {lh.matchType}
+                                    </span>
                                     <span className="badge text-bg-light border me-1">{lh.matchedSource}{lh.year ? ` ${lh.year}` : ""}</span>
-                                    <strong>{lh.section}:</strong> matched phrase “{lh.matchedPhrase}” in{" "}
+                                    <strong>{lh.section}:</strong>{" "}
                                     {lh.matchedUrl ? <a href={lh.matchedUrl} target="_blank" rel="noopener noreferrer">{lh.matchedTitle}</a> : lh.matchedTitle}
+                                    {lh.matchedPhrase ? (
+                                      <span className="d-block text-body-secondary" style={{ fontSize: ".74rem" }}>Verbatim overlap: “{lh.matchedPhrase}”</span>
+                                    ) : (
+                                      <span className="d-block text-body-secondary" style={{ fontSize: ".74rem" }}>Shared key terms: {lh.sharedTerms.join(", ")}</span>
+                                    )}
                                   </li>
                                 ))}
                               </ul>
+                            )}
+                            {liveOrigCritique && (
+                              <div className="alert alert-light border mt-2 mb-0 py-2 px-2">
+                                <div className="fw-semibold mb-1"><i className="bi bi-stars text-primary me-1" />AI Evidence-Grounded Review</div>
+                                <div style={{ whiteSpace: "pre-wrap" }}>{liveOrigCritique}</div>
+                              </div>
                             )}
                           </div>
                         )}
