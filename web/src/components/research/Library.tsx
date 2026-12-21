@@ -10,6 +10,7 @@ import {
 import { MAX_FILE, allText, deleteFile, isPdf, persist, putFile, readPdf, sizeText, usage } from "./files";
 import { PaperEditor } from "./PaperEditor";
 import { PdfViewer } from "./PdfViewer";
+import { validateLibraryDois, type DoiCheckResult } from "./doiValidator";
 
 // The library, a reference manager in the browser: find papers or add your own files, keep them in
 // folders with tags, notes and a reading status, read PDFs and quote from them, cite them while
@@ -41,7 +42,7 @@ const who = (p: Paper) => (p.authors.length ? `${p.authors[0].family}${p.authors
 const blank = (): Paper => ({ id: newId("m"), key: "", title: "", authors: [], year: "", journal: "", journalAbbr: "", volume: "", issue: "", pages: "", doi: "", pmid: "", url: "", abstract: "", source: "Manual", kind: "article" });
 
 export function Library() {
-  const { publishAsset, sendAssetToPaper } = useProject();
+  const { publishAsset, sendAssetToPaper, logAgent } = useProject();
   const [list, setList] = useState<Paper[]>(loadLibrary);
   const [folders, setFolders] = useState<Folder[]>(loadFolders);
   const [style, setStyle] = useState<Style>(() => (STYLES.some((s) => s.key === localStorage.getItem(STYLE_KEY)) ? (localStorage.getItem(STYLE_KEY) as Style) : "vancouver"));
@@ -96,6 +97,10 @@ export function Library() {
     return [...m].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   }, [list]);
   const dupes = useMemo(() => findDuplicates(list), [list]);
+  const [doiBusy, setDoiBusy] = useState(false);
+  const [doiProgress, setDoiProgress] = useState("");
+  const [doiResults, setDoiResults] = useState<DoiCheckResult[] | null>(null);
+  const [showDoiCheck, setShowDoiCheck] = useState(false);
   const weekAgo = useMemo(() => Date.now() - 7 * 86_400_000, []);
   const inView = (p: Paper, v: View) => v === "all" ? true
     : v === "recent" ? (!!p.addedAt && Date.parse(p.addedAt) >= weekAgo)
@@ -405,6 +410,29 @@ export function Library() {
                   <i className="bi bi-layers me-1" />Duplicates{dupes.length ? ` (${dupes.length})` : ""}
                 </button>
               )}
+              {list.some((p) => p.doi?.trim()) && (
+                <button type="button" className="btn btn-sm btn-outline-primary" disabled={doiBusy} onClick={async () => {
+                  setShowDoiCheck(true);
+                  setDoiBusy(true);
+                  setDoiProgress("Starting Crossref DOI check…");
+                  try {
+                    const res = await validateLibraryDois(list, {
+                      onProgress: (done, total, cur) => setDoiProgress(`Checked ${done}/${total} (${cur.key})…`),
+                    });
+                    setDoiResults(res);
+                    const bad = res.filter((r) => r.status === "retracted" || r.status === "broken" || r.status === "mismatch").length;
+                    note(`Verified ${res.length} DOI${res.length === 1 ? "" : "s"}${bad ? ` · ${bad} need attention` : ""}`);
+                    logAgent("research", "Verified library DOIs", `Checked ${res.length} DOIs on Crossref · ${bad} alert${bad === 1 ? "" : "s"}`, "done", "research");
+                  } catch {
+                    note("DOI verification cancelled or failed.");
+                  } finally {
+                    setDoiBusy(false);
+                    setDoiProgress("");
+                  }
+                }}>
+                  {doiBusy ? <><span className="spinner-border spinner-border-sm me-1" aria-hidden="true" />Verifying…</> : <><i className="bi bi-patch-check me-1" />Verify DOIs</>}
+                </button>
+              )}
             </div>
           </div>
           <AnimatePresence>
@@ -415,6 +443,51 @@ export function Library() {
                   <button type="button" className="btn btn-outline-primary btn-sm py-0 px-2" onClick={undoDelete}>
                     <i className="bi bi-arrow-counterclockwise me-1" />Undo
                   </button>
+                )}
+              </motion.div>
+            )}
+          </AnimatePresence>
+          <AnimatePresence>
+            {showDoiCheck && (
+              <motion.div className="alert alert-light border small mb-3" initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
+                <div className="d-flex align-items-center justify-content-between mb-2">
+                  <strong><i className="bi bi-patch-check me-1 text-primary" />Live Crossref DOI &amp; Retraction Check</strong>
+                  <button type="button" className="btn-close btn-sm" aria-label="Close DOI check panel" onClick={() => setShowDoiCheck(false)} />
+                </div>
+                {doiProgress && <div className="text-primary mb-2"><span className="spinner-border spinner-border-sm me-1" aria-hidden="true" />{doiProgress}</div>}
+                {doiResults && (
+                  <>
+                    <div className="d-flex flex-wrap gap-2 mb-2">
+                      <span className="badge text-bg-success-subtle text-success-emphasis">OK: {doiResults.filter((r) => r.status === "ok").length}</span>
+                      <span className={`badge ${doiResults.some((r) => r.status === "retracted") ? "text-bg-danger" : "text-bg-light border"}`}>Retracted: {doiResults.filter((r) => r.status === "retracted").length}</span>
+                      <span className={`badge ${doiResults.some((r) => r.status === "mismatch") ? "text-bg-warning" : "text-bg-light border"}`}>Title mismatch: {doiResults.filter((r) => r.status === "mismatch").length}</span>
+                      <span className={`badge ${doiResults.some((r) => r.status === "broken") ? "text-bg-danger" : "text-bg-light border"}`}>Broken (404): {doiResults.filter((r) => r.status === "broken").length}</span>
+                      <span className="badge text-bg-info-subtle text-info-emphasis">Updates available: {doiResults.filter((r) => r.status === "updated").length}</span>
+                    </div>
+                    {doiResults.every((r) => r.status === "ok") ? (
+                      <div className="text-success">All checked DOIs resolve cleanly on Crossref with matching titles and no retraction notices.</div>
+                    ) : (
+                      <ul className="mb-0 ps-3" style={{ maxHeight: 200, overflowY: "auto" }}>
+                        {doiResults.filter((r) => r.status !== "ok").map((r) => (
+                          <li key={r.paperId} className="mb-1">
+                            <span className={`badge me-1 ${r.status === "retracted" || r.status === "broken" ? "text-bg-danger" : r.status === "mismatch" ? "text-bg-warning" : "text-bg-info"}`}>
+                              {r.status}
+                            </span>
+                            <strong>@{r.key}</strong> (<code>{r.doi}</code>): {r.summary}
+                            {r.patch && (
+                              <button type="button" className="btn btn-outline-primary btn-sm py-0 px-2 ms-2" style={{ fontSize: ".72rem" }} onClick={() => {
+                                update(r.paperId, r.patch!);
+                                setDoiResults((prev) => prev ? prev.map((x) => x.paperId === r.paperId ? { ...x, status: "ok", patch: undefined, summary: "Metadata updated from Crossref." } : x) : prev);
+                                note(`Updated metadata for @${r.key}`);
+                              }}>
+                                Update metadata
+                              </button>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </>
                 )}
               </motion.div>
             )}
