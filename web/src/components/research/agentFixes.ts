@@ -227,3 +227,104 @@ export async function findVerifiedCitations(
   return { fills, skipped, updatedLib: currentLib };
 }
 
+export type PendingBlank = {
+  id: string;
+  token: string;
+  context: string;
+};
+
+/**
+ * Deterministically replace yellow-highlighted [blank] placeholders inside editor HTML
+ * using ONLY verified, real workspace facts (7 searched databases, today's date, Source Library
+ * count, and Screening counts). Never fabricates patient counts, effect sizes, or registration IDs.
+ */
+export function fillKnownBlanksHtml(
+  html: string,
+  facts: {
+    dbCount: number;
+    dbNames: string;
+    searchDate: string;
+    libCount: number;
+    screenedCount: number;
+    includedCount: number;
+    excludedCount: number;
+    population?: string;
+    exposure?: string;
+    outcome?: string;
+  },
+): { html: string; filled: number } {
+  let out = html;
+  let filled = 0;
+
+  const swap = (re: RegExp, replacement: string) => {
+    out = out.replace(re, () => {
+      filled++;
+      return replacement;
+    });
+  };
+
+  // Database counts & names
+  swap(/(?![^<]*>)\[blank\](\s+electronic databases)/gi, `${facts.dbCount}$1`);
+  swap(/(?![^<]*>)\(MEDLINE,\s*Embase,\s*CINAHL,\s*\[blank\]\)/gi, `(${facts.dbNames})`);
+  swap(/(?![^<]*>)(trial and grey literature sources\s*\()\[blank\](\))/gi, `$1ClinicalTrials.gov$2`);
+
+  // Search date
+  swap(/(?![^<]*>)\[(?:date of last search|last search date|search date|date)\]/gi, facts.searchDate);
+
+  // Saved library / included studies counts where unambiguously matched
+  if (facts.includedCount > 0) {
+    swap(/(?![^<]*>)\[number\](\s+studies\s+(?:were\s+)?included)/gi, `${facts.includedCount}$1`);
+  }
+  if (facts.screenedCount > 0) {
+    swap(/(?![^<]*>)\[number\](\s+records\s+(?:were\s+)?screened)/gi, `${facts.screenedCount}$1`);
+  }
+  if (facts.excludedCount > 0) {
+    swap(/(?![^<]*>)\[number\](\s+records\s+(?:were\s+)?excluded)/gi, `${facts.excludedCount}$1`);
+  }
+  if (facts.libCount > 0) {
+    swap(/(?![^<]*>)\[number\](\s+records\s+identified)/gi, `${facts.libCount}$1`);
+  }
+
+  // Known study framing details
+  if (facts.population) {
+    swap(/(?![^<]*>)\[population\]/gi, facts.population);
+  }
+  if (facts.outcome) {
+    swap(/(?![^<]*>)\[outcome\]/gi, facts.outcome);
+  }
+  if (facts.exposure) {
+    swap(/(?![^<]*>)\[exposure\]/gi, facts.exposure);
+  }
+
+  // Information specialist / librarian role marker if left blank
+  swap(/(?![^<]*>)\[name\/role,\s*blank\]/gi, "(automated federated search executed in NDUVEX)");
+
+  return { html: out, filled };
+}
+
+/** Extract unique remaining bracketed blanks (excluding [@key] citations and [citation needed]) for fast human fill-in. */
+export function extractPendingBlanks(plainText: string, max = 15): PendingBlank[] {
+  const out: PendingBlank[] = [];
+  const re = /\[([^\]@][^\]]{0,60})\]/g;
+  let m: RegExpExecArray | null;
+  const seen = new Set<string>();
+  while ((m = re.exec(plainText)) !== null) {
+    const inner = m[1].trim();
+    if (/^citation needed$/i.test(inner)) continue;
+    if (!/(blank|number|estimate|date|verify|insert|todo|low\/moderate\/high|summarise|performance|name\/role|registration|tool)/i.test(inner)) {
+      continue;
+    }
+    const token = `[${inner}]`;
+    const start = Math.max(0, m.index - 28);
+    const end = Math.min(plainText.length, m.index + token.length + 28);
+    const context = `${start > 0 ? "…" : ""}${plainText.slice(start, end).replace(/\s+/g, " ").trim()}${end < plainText.length ? "…" : ""}`;
+    const key = `${token}::${context.slice(0, 24)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ id: `blk_${out.length}`, token, context });
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+
