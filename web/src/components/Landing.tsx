@@ -5,8 +5,10 @@ import { EASE_SCI, InstrumentCard } from "./MotionPrimitives";
 
 const SAMPLES = [
   { file: "clinical.csv", title: "Clinical visits", desc: "1,173 rows · repeated patients, units, censoring", icon: "bi-heart-pulse" },
-  { file: "genomics.csv", title: "Gene expression", desc: "121 × 300 genes · batches, duplicates, gaps", icon: "bi-diagram-3" },
   { file: "clinical_trial.csv", title: "Clinical trial", desc: "646 rows · 2-arm RCT, survival, duplicates, labels", icon: "bi-clipboard2-pulse" },
+  { file: "epidemiology.csv", title: "Epidemiological outbreak", desc: "724 rows · exposures, incubation, lab & outcomes", icon: "bi-shield-plus" },
+  { file: "clinical_ai_ml.csv", title: "Clinical AI / ML cohort", desc: "1,000 rows · train/val/test splits & predicted probs", icon: "bi-cpu" },
+  { file: "genomics.csv", title: "Gene expression", desc: "121 × 300 genes · batches, duplicates, gaps", icon: "bi-diagram-3" },
 ];
 
 const AREAS: {

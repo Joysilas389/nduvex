@@ -1,0 +1,725 @@
+record_id,district,age_group,sex,water_source,vaccinated,case_status,onset_date,incubation_days,hospitalised,lab_result,outcome
+EPI-0001,East Valley,5-14,Male,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0002,Central Metro,30-49,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0003,Coastal Ward,15-29,Male,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0004,North Basin,30-49,Male,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0005,Coastal Ward,15-29,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0006,North Basin,15-29,Male,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0007,East Valley,0-4,Female,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0008,Coastal Ward,0-4,Female,River water,Yes,Case,2026-02-28,2.8,No,Positive,Recovered
+EPI-0009,Central Metro,30-49,Male,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0010,Central Metro,15-29,Female,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0011,Coastal Ward,50-64,Female,Shallow well,No,Case,2026-03-17,3.2,No,Positive,Recovered
+EPI-0012,Coastal Ward,5-14,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0013,Central Metro,0-4,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0014,East Valley,30-49,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0015,North Basin,65+,Male,Piped municipal,No,Case,2026-03-23,3.3,No,Positive,Recovered
+EPI-0016,North Basin,0-4,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0017,East Valley,5-14,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0018,East Valley,0-4,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0019,East Valley,5-14,Female,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0020,Central Metro,30-49,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0021,North Basin,50-64,Female,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0022,Coastal Ward,50-64,Male,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0021,North Basin,50-64,Female,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0023,Central Metro,30-49,Female,River water,Yes,Case,2026-02-07,4.6,No,Positive,Recovered
+EPI-0024,Coastal Ward,50-64,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0025,Coastal Ward,15-29,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0026,Central Metro,30-49,Female,Shallow well,No,Case,2026-03-21,2.6,No,Positive,Recovered
+EPI-0027,Coastal Ward,0-4,Male,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0028,North Basin,65+,Male,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0029,Central Metro,0-4,Female,River water,Yes,Case,2026-03-07,5.2,No,Positive,Recovered
+EPI-0030,East Valley,5-14,Male,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0031,Central Metro,15-29,Male,River water,No,Case,2026-03-06,1.4,Yes,Pending,Recovered
+EPI-0032,North Basin,0-4,Female,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0033,East Valley,15-29,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0034,North Basin,50-64,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0035,Central Metro,30-49,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0036,East Valley,15-29,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0037,Coastal Ward,30-49,Female,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0038,East Valley,15-29,Female,Piped municipal,Yes,Case,2026-05-02,2.8,Yes,Positive,Recovered
+EPI-0039,Coastal Ward,0-4,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0040,Central Metro,50-64,Male,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0041,East Valley,0-4,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0042,North Basin,5-14,Male,Shallow well,No,Case,2026-03-24,2.7,Yes,Positive,Recovered
+EPI-0043,East Valley,5-14,Male,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0044,Coastal Ward,5-14,Female,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0045,East Valley,5-14,Female,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0046,Central Metro,0-4,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0047,Coastal Ward,15-29,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0048,Coastal Ward,50-64,Male,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0049,East Valley,30-49,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0050,North Basin,15-29,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0051,East Valley,15-29,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0052,Coastal Ward,15-29,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0053,Central Metro,5-14,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0054,Central Metro,30-49,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0055,Coastal Ward,5-14,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0056,Central Metro,30-49,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0057,North Basin,0-4,Female,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0058,North Basin,0-4,Male,Protected borehole,No,Case,2026-02-28,2.1,No,Positive,Recovered
+EPI-0059,East Valley,30-49,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0060,Central Metro,5-14,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0061,east valley,5-14,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0062,Coastal Ward,15-29,Male,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0063,Coastal Ward,15-29,Female,River water,Yes,Case,2026-03-01,3.1,No,Positive,Recovered
+EPI-0064,Central Metro,50-64,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0065,Coastal Ward,30-49,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0066,Coastal Ward,50-64,Female,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0067,Central Metro,30-49,Female,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0068,Coastal Ward,30-49,Male,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0069,Coastal Ward,5-14,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0070,Central Metro,30-49,Female,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0071,Central Metro,30-49,Male,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0072,Coastal Ward,5-14,Male,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0073,Central Metro,0-4,Female,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0074,East Valley,15-29,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0075,Central Metro,15-29,Male,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0076,Coastal Ward,5-14,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0077,Coastal Ward,0-4,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0078,East Valley,65+,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0079,East Valley,5-14,Female,River water,No,Case,2026-02-19,1.3,No,Positive,Recovered
+EPI-0080,North Basin,15-29,Male,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0081,East Valley,0-4,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0082,North Basin,0-4,Male,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0083,Central Metro,15-29,Female,River water,No,Case,2026-03-24,3.6,No,Pending,Recovered
+EPI-0084,Central Metro,15-29,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0085,Coastal Ward,0-4,Female,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0086,Coastal Ward,15-29,Male,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0087,East Valley,15-29,Female,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0088,Coastal Ward,65+,Male,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0089,Coastal Ward,15-29,Male,River water,No,Case,2026-02-05,4.1,No,Negative,Recovered
+EPI-0090,Coastal Ward,15-29,Female,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0091,East Valley,65+,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0092,North Basin,0-4,Female,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0093,East Valley,15-29,Female,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0094,East Valley,50-64,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0095,North Basin,50-64,Male,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0096,Coastal Ward,30-49,Female,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0097,North Basin,50-64,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0098,East Valley,15-29,Female,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0099,Central Metro,30-49,Male,Protected borehole,No,Case,2026-02-28,5.1,No,Pending,Recovered
+EPI-0100,Central Metro,15-29,Male,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0101,Coastal Ward,50-64,Male,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0102,Central Metro,50-64,Female,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0103,East Valley,5-14,Male,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0104,East Valley,30-49,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0105,North Basin,15-29,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0106,East Valley,30-49,Male,Shallow well,No,Case,2026-03-09,1.9,No,Positive,Recovered
+EPI-0107,North Basin,15-29,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0108,Coastal Ward,50-64,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0109,North Basin,15-29,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0110,Coastal Ward,65+,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0111,East Valley,50-64,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0112,Coastal Ward,5-14,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0113,North Basin,0-4,Male,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0114,East Valley,5-14,Female,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0115,Central Metro,50-64,Male,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0116,North Basin,65+,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0117,North Basin,30-49,Male,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0118,Coastal Ward,65+,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0119,North Basin,30-49,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0120,East Valley,30-49,Female,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0121,Central Metro,15-29,Male,River water,No,Case,2026-03-11,3.6,No,Positive,Recovered
+EPI-0122,Coastal Ward,50-64,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0123,North Basin,30-49,Male,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0124,Coastal Ward,30-49,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0125,Coastal Ward,30-49,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0126,Central Metro,0-4,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0127,North Basin,30-49,Female,Protected borehole,No,Case,2026-03-24,3.6,No,Pending,Recovered
+EPI-0128,North Basin,5-14,Male,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0129,Central Metro,65+,Male,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0130,North Basin,0-4,Male,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0131,East Valley,30-49,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0132,East Valley,15-29,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0133,Central Metro,15-29,Male,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0134,East Valley,15-29,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0135,North Basin,15-29,Male,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0136,East Valley,30-49,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0137,North Basin,65+,Female,River water,Yes,Case,2026-03-19,3.4,No,Positive,Recovered
+EPI-0138,East Valley,15-29,Male,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0139,Central Metro,65+,Male,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0140,Central Metro,30-49,Female,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0141,East Valley,30-49,Female,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0142,Central Metro,30-49,Female,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0143,North Basin,30-49,Female,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0144,Coastal Ward,30-49,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0145,North Basin,30-49,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0146,Coastal Ward,65+,Female,Piped municipal,No,Case,2026-04-18,2.7,No,Positive,Recovered
+EPI-0145,North Basin,30-49,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0147,Central Metro,15-29,Male,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0148,Coastal Ward,0-4,Female,Shallow well,Yes,Case,2026-02-01,2.0,Yes,Positive,Recovered
+EPI-0149,Coastal Ward,5-14,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0150,East Valley,15-29,Female,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0151,North Basin,15-29,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0152,Central Metro,15-29,Male,Shallow well,Yes,Case,2026-04-13,3.9,No,Positive,Recovered
+EPI-0153,Central Metro,50-64,Female,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0154,North Basin,50-64,Male,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0155,North Basin,15-29,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0156,Coastal Ward,65+,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0157,Coastal Ward,50-64,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0158,Central Metro,5-14,Male,Shallow well,No,Case,2026-04-16,3.5,No,Positive,Recovered
+EPI-0159,North Basin,15-29,Female,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0160,Coastal Ward,65+,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0161,East Valley,15-29,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0162,North Basin,65+,Male,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0163,Central Metro,15-29,Female,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0164,Coastal Ward,50-64,Female,River water,Yes,Case,2026-03-03,3.9,No,Positive,Recovered
+EPI-0165,North Basin,5-14,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0166,North Basin,50-64,Female,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0167,Coastal Ward,5-14,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0168,East Valley,15-29,Female,River water,No,Case,2026-02-19,2.7,No,Pending,Recovered
+EPI-0169,East Valley,5-14,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0170,North Basin,30-49,Female,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0171,Coastal Ward,15-29,Male,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0172,Coastal Ward,15-29,Male,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0173,Coastal Ward,0-4,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0174,Central Metro,30-49,Male,Shallow well,No,Case,2026-02-28,5.6,No,Positive,Recovered
+EPI-0175,Coastal Ward,15-29,Female,Protected borehole,Yes,Case,2026-03-25,4.2,No,Positive,Recovered
+EPI-0176,Central Metro,15-29,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0177,Coastal Ward,5-14,Female,Shallow well,No,Case,2026-03-23,1.8,No,Positive,Recovered
+EPI-0178,East Valley,5-14,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0179,East Valley,50-64,Female,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0180,Central Metro,15-29,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0181,Coastal Ward,30-49,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0182,Coastal Ward,30-49,Female,Shallow well,No,Case,2026-03-31,3.9,No,Pending,Recovered
+EPI-0183,Coastal Ward,15-29,Female,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0184,Central Metro,30-49,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0185,East Valley,30-49,Male,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0186,Central Metro,0-4,Female,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0187,East Valley,30-49,Male,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0188,Coastal Ward,0-4,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0189,North Basin,5-14,Female,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0190,East Valley,15-29,Male,River water,Yes,Case,2026-03-27,2.4,Yes,Positive,Recovered
+EPI-0191,North Basin,0-4,Female,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0192,East Valley,15-29,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0193,Central Metro,65+,Male,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0194,East Valley,50-64,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0195,Coastal Ward,5-14,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0196,North Basin,30-49,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0197,North Basin,15-29,Female,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0198,Coastal Ward,65+,Female,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0199,North Basin,50-64,Male,Shallow well,No,Case,2026-04-08,1.0,No,Positive,Recovered
+EPI-0200,North Basin,30-49,Male,Protected borehole,Yes,Case,2026-03-03,2.2,No,Positive,Recovered
+EPI-0201,Central Metro,15-29,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0202,North Basin,50-64,Female,River water,No,Case,2026-04-13,2.9,No,Positive,Recovered
+EPI-0203,East Valley,0-4,Male,River water,No,Case,2026-03-02,3.9,Yes,Positive,Died
+EPI-0204,Central Metro,15-29,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0205,North Basin,5-14,Female,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0206,East Valley,50-64,Female,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0207,North Basin,0-4,Male,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0208,Central Metro,0-4,Male,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0209,North Basin,30-49,Female,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0210,East Valley,0-4,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0211,North Basin,50-64,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0212,Coastal Ward,30-49,Female,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0213,North Basin,15-29,Male,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0214,North Basin,50-64,Male,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0215,Central Metro,0-4,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0216,East Valley,50-64,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0217,East Valley,5-14,Female,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0218,Coastal Ward,0-4,Male,Shallow well,No,Case,2026-02-28,0.5,Yes,Pending,Recovered
+EPI-0219,Coastal Ward,5-14,Female,Protected borehole,No,Case,2026-03-06,3.9,No,Positive,Recovered
+EPI-0220,North Basin,15-29,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0221,East Valley,65+,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0222,North Basin,65+,Female,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0223,East Valley,50-64,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0224,Central Metro,0-4,Female,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0225,North Basin,30-49,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0226,North Basin,0-4,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0227,North Basin,0-4,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0228,North Basin,65+,Male,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0229,East Valley,5-14,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0230,Coastal Ward,15-29,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0231,East Valley,30-49,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0232,Coastal Ward,30-49,Male,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0233,Coastal Ward,15-29,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0234,North Basin,50-64,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0235,Central Metro,30-49,Male,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0236,Coastal Ward,0-4,Male,Shallow well,Yes,Case,2026-03-23,3.9,Yes,Pending,Recovered
+EPI-0237,Central Metro,15-29,Male,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0238,North Basin,15-29,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0239,Coastal Ward,15-29,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0240,north basin,30-49,Male,Shallow well,No,Case,2026-02-23,3.4,No,Positive,Recovered
+EPI-0241,North Basin,0-4,Female,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0242,East Valley,50-64,Male,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0243,North Basin,30-49,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0244,North Basin,15-29,Male,Shallow well,No,Case,2026-03-06,1.7,No,Pending,Recovered
+EPI-0245,East Valley,5-14,Female,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0246,North Basin,30-49,Male,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0247,Coastal Ward,5-14,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0248,East Valley,15-29,Male,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0249,East Valley,5-14,Male,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0250,Coastal Ward,5-14,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0251,North Basin,65+,Female,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0252,Coastal Ward,5-14,Male,Piped municipal,No,Case,2026-03-09,0.5,No,Pending,Recovered
+EPI-0253,East Valley,0-4,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0254,North Basin,30-49,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0255,East Valley,0-4,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0256,North Basin,15-29,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0257,Coastal Ward,65+,Female,Shallow well,No,Case,2026-05-02,1.4,Yes,Negative,Recovered
+EPI-0258,Coastal Ward,0-4,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0259,North Basin,0-4,Male,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0260,East Valley,5-14,Male,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0261,Central Metro,5-14,Female,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0262,Coastal Ward,15-29,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0263,North Basin,30-49,Female,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0264,East Valley,65+,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0265,Central Metro,50-64,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0266,North Basin,15-29,Male,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0267,North Basin,0-4,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0268,North Basin,30-49,Male,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0269,East Valley,15-29,Female,River water,No,Case,2026-03-15,5.2,No,Positive,Recovered
+EPI-0270,North Basin,50-64,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0271,East Valley,15-29,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0272,Coastal Ward,50-64,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0273,Central Metro,0-4,Female,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0274,Coastal Ward,50-64,Male,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0275,Coastal Ward,50-64,Female,River water,No,Case,2026-04-08,1.4,Yes,Pending,Recovered
+EPI-0276,North Basin,30-49,Female,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0277,North Basin,30-49,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0278,Central Metro,15-29,Female,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0279,Central Metro,65+,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0280,North Basin,15-29,Male,Shallow well,No,Case,2026-03-15,3.3,No,Positive,Recovered
+EPI-0281,North Basin,50-64,Female,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0282,Central Metro,30-49,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0283,Coastal Ward,15-29,Male,River water,No,Case,2026-04-12,1.7,No,Pending,Recovered
+EPI-0284,Central Metro,50-64,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0285,North Basin,15-29,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0286,Central Metro,15-29,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0287,North Basin,30-49,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0288,Coastal Ward,0-4,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0289,Central Metro,50-64,Male,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0290,North Basin,30-49,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0291,Coastal Ward,30-49,Female,River water,No,Case,2026-03-18,3.9,No,Positive,Recovered
+EPI-0292,North Basin,5-14,Female,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0293,North Basin,0-4,Male,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0294,East Valley,30-49,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0295,North Basin,50-64,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0296,North Basin,0-4,Female,River water,Yes,Case,2026-03-01,3.7,Yes,Positive,Recovered
+EPI-0297,North Basin,65+,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0298,Central Metro,5-14,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0299,North Basin,0-4,Male,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0300,Central Metro,30-49,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0301,East Valley,5-14,Male,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0302,East Valley,0-4,Male,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0303,North Basin,5-14,Male,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0304,Coastal Ward,30-49,Female,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0305,Central Metro,0-4,Male,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0306,Coastal Ward,15-29,Male,Piped municipal,No,Case,2026-02-01,6.0,No,Negative,Recovered
+EPI-0307,East Valley,5-14,Female,River water,No,Case,2026-02-21,3.6,No,Positive,Recovered
+EPI-0308,East Valley,30-49,Male,Shallow well,No,Case,2026-02-26,2.2,No,Positive,Recovered
+EPI-0309,North Basin,50-64,Male,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0310,North Basin,15-29,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0309,North Basin,50-64,Male,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0311,Coastal Ward,0-4,Male,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0312,Central Metro,15-29,Male,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0313,Coastal Ward,50-64,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0314,East Valley,0-4,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0315,East Valley,15-29,Female,Shallow well,No,Case,2026-03-24,3.4,No,Positive,Recovered
+EPI-0316,North Basin,30-49,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0317,Central Metro,5-14,Female,River water,No,Case,2026-03-04,1.5,No,Negative,Recovered
+EPI-0318,East Valley,5-14,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0319,Coastal Ward,30-49,Male,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0320,East Valley,5-14,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0321,East Valley,5-14,Male,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0322,North Basin,0-4,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0323,Coastal Ward,30-49,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0324,Central Metro,50-64,Male,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0325,Coastal Ward,15-29,Female,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0326,East Valley,50-64,Female,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0327,East Valley,0-4,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0328,Coastal Ward,5-14,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0329,East Valley,15-29,Male,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0330,Coastal Ward,50-64,Female,Shallow well,No,Case,2026-03-11,2.1,No,Positive,Recovered
+EPI-0331,East Valley,30-49,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0332,East Valley,15-29,Female,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0333,North Basin,50-64,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0334,East Valley,5-14,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0335,East Valley,30-49,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0336,Central Metro,15-29,Female,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0337,East Valley,30-49,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0338,North Basin,30-49,Female,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0339,Coastal Ward,65+,Male,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0340,Central Metro,5-14,Male,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0341,East Valley,15-29,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0342,North Basin,30-49,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0343,Central Metro,5-14,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0344,East Valley,15-29,Male,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0345,North Basin,30-49,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0346,Coastal Ward,5-14,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0347,Coastal Ward,5-14,Male,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0348,East Valley,30-49,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0349,Central Metro,0-4,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0350,North Basin,50-64,Male,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0351,East Valley,15-29,Male,Shallow well,Yes,Case,2026-03-17,5.3,No,Positive,Recovered
+EPI-0352,Coastal Ward,5-14,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0353,North Basin,0-4,Female,Piped municipal,Yes,Case,2026-03-08,1.8,Yes,Positive,Recovered
+EPI-0354,East Valley,30-49,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0355,Coastal Ward,65+,Female,River water,No,Case,2026-02-20,2.9,Yes,Positive,Recovered
+EPI-0356,Central Metro,50-64,Male,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0357,Central Metro,5-14,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0358,North Basin,30-49,Female,Shallow well,No,Case,2026-03-07,2.1,Yes,Positive,Recovered
+EPI-0359,Central Metro,30-49,Female,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0360,East Valley,50-64,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0361,East Valley,0-4,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0362,North Basin,50-64,Male,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0363,Central Metro,65+,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0364,Coastal Ward,15-29,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0365,North Basin,50-64,Male,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0366,North Basin,0-4,Male,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0367,Central Metro,5-14,Male,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0368,Coastal Ward,30-49,Female,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0369,East Valley,5-14,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0370,East Valley,30-49,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0371,Coastal Ward,0-4,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0372,East Valley,65+,Male,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0373,Central Metro,15-29,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0374,North Basin,5-14,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0375,North Basin,65+,Male,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0376,Central Metro,50-64,Male,River water,Yes,Case,2026-04-12,4.2,No,Positive,Recovered
+EPI-0377,East Valley,0-4,Male,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0378,East Valley,30-49,Female,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0379,North Basin,15-29,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0380,East Valley,30-49,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0381,East Valley,5-14,Female,Shallow well,No,Case,2026-02-05,3.9,No,Negative,Recovered
+EPI-0382,Central Metro,5-14,Female,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0383,North Basin,50-64,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0384,East Valley,30-49,Male,Protected borehole,Yes,Case,2026-03-01,4.0,No,Negative,Recovered
+EPI-0385,Coastal Ward,30-49,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0386,North Basin,5-14,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0387,East Valley,65+,Female,Shallow well,No,Case,2026-03-23,0.5,No,Negative,Recovered
+EPI-0388,Coastal Ward,5-14,Male,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0389,North Basin,30-49,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0390,East Valley,65+,Male,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0391,North Basin,5-14,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0392,North Basin,15-29,Female,River water,No,Case,2026-02-12,0.5,No,Positive,Recovered
+EPI-0393,East Valley,15-29,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0394,East Valley,65+,Male,Piped municipal,No,Case,2026-03-09,3.8,Yes,Pending,Recovered
+EPI-0395,Coastal Ward,5-14,Female,Shallow well,No,Case,2026-03-06,1.7,No,Pending,Recovered
+EPI-0396,North Basin,15-29,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0397,North Basin,50-64,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0398,Coastal Ward,5-14,Male,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0399,Central Metro,30-49,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0400,North Basin,15-29,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0401,Coastal Ward,15-29,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0402,East Valley,5-14,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0403,East Valley,50-64,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0404,North Basin,5-14,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0405,Coastal Ward,0-4,Male,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0406,Coastal Ward,5-14,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0407,Coastal Ward,0-4,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0408,Central Metro,5-14,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0409,Coastal Ward,50-64,Male,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0410,Coastal Ward,30-49,Male,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0411,Central Metro,30-49,Female,Shallow well,No,Case,2026-03-01,4.9,No,Negative,Recovered
+EPI-0412,Central Metro,15-29,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0413,East Valley,15-29,Male,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0414,North Basin,15-29,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0415,East Valley,50-64,Female,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0416,Central Metro,30-49,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0417,North Basin,65+,Female,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0418,Central Metro,0-4,Female,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0419,North Basin,15-29,Female,River water,No,Case,2026-02-25,3.1,No,Negative,Recovered
+EPI-0420,East Valley,15-29,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0421,Coastal Ward,5-14,Male,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0422,Central Metro,30-49,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0423,East Valley,15-29,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0424,Coastal Ward,15-29,Female,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0425,Coastal Ward,0-4,Male,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0426,Coastal Ward,30-49,Female,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0427,Central Metro,0-4,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0428,North Basin,30-49,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0429,Coastal Ward,30-49,Male,River water,No,Case,2026-03-16,3.3,No,Positive,Recovered
+EPI-0430,Central Metro,30-49,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0431,Coastal Ward,5-14,Male,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0432,Coastal Ward,5-14,Male,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0433,Central Metro,30-49,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0434,Coastal Ward,0-4,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0435,East Valley,50-64,Male,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0436,North Basin,0-4,Male,Piped municipal,No,Case,2026-03-21,4.0,No,Pending,Recovered
+EPI-0437,East Valley,30-49,Male,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0438,East Valley,30-49,Male,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0439,Central Metro,15-29,Male,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0440,East Valley,0-4,Male,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0441,North Basin,15-29,Female,Shallow well,No,Case,2026-04-15,4.4,No,Pending,Recovered
+EPI-0442,Central Metro,50-64,Male,Shallow well,No,Case,2026-04-19,1.1,No,Positive,Recovered
+EPI-0443,Coastal Ward,15-29,Male,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0444,Coastal Ward,15-29,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0445,Coastal Ward,30-49,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0446,East Valley,15-29,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0447,Coastal Ward,5-14,Male,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0448,East Valley,0-4,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0449,East Valley,30-49,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0450,Central Metro,30-49,Male,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0451,North Basin,0-4,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0452,North Basin,15-29,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0453,Central Metro,5-14,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0454,Central Metro,50-64,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0455,East Valley,15-29,Male,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0456,Central Metro,5-14,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0457,Central Metro,15-29,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0458,Coastal Ward,15-29,Male,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0459,Central Metro,0-4,Female,River water,No,Case,2026-03-04,3.1,No,Positive,Recovered
+EPI-0460,East Valley,30-49,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0461,Coastal Ward,30-49,Female,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0462,North Basin,0-4,Female,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0463,East Valley,30-49,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0464,North Basin,0-4,Male,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0465,Central Metro,5-14,Female,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0466,North Basin,30-49,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0467,North Basin,5-14,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0468,East Valley,15-29,Male,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0469,Coastal Ward,0-4,Female,Shallow well,No,Case,2026-03-13,2.6,Yes,Positive,Recovered
+EPI-0470,Central Metro,15-29,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0471,East Valley,30-49,Male,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0472,Coastal Ward,30-49,Female,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0473,Coastal Ward,15-29,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0474,Coastal Ward,5-14,Female,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0475,Coastal Ward,15-29,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0476,Central Metro,5-14,Male,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0477,East Valley,0-4,Male,River water,No,Case,2026-03-31,2.1,No,Pending,Recovered
+EPI-0478,Coastal Ward,65+,Male,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0479,Coastal Ward,50-64,Male,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0480,Central Metro,50-64,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0481,Coastal Ward,5-14,Male,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0482,North Basin,0-4,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0483,Coastal Ward,65+,Female,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0484,East Valley,15-29,Female,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0485,Coastal Ward,5-14,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0486,Coastal Ward,30-49,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0487,North Basin,15-29,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0486,Coastal Ward,30-49,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0488,Central Metro,15-29,Female,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0489,North Basin,0-4,Female,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0490,North Basin,15-29,Male,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0491,Coastal Ward,5-14,Female,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0492,Central Metro,30-49,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0493,North Basin,0-4,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0494,Central Metro,30-49,Female,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0495,North Basin,30-49,Male,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0496,East Valley,5-14,Female,River water,No,Case,2026-02-22,2.3,No,Negative,Recovered
+EPI-0497,East Valley,15-29,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0498,Central Metro,0-4,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0499,East Valley,65+,Female,Shallow well,No,Case,2026-02-16,3.8,No,Positive,Recovered
+EPI-0500,Central Metro,30-49,Male,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0501,North Basin,0-4,Female,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0502,north basin,50-64,Female,Shallow well,No,Case,2026-04-13,3.3,No,Positive,Recovered
+EPI-0503,Central Metro,30-49,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0504,Coastal Ward,30-49,Female,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0505,Coastal Ward,30-49,Male,Protected borehole,No,Case,2026-04-03,2.2,Yes,Pending,Recovered
+EPI-0506,North Basin,15-29,Male,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0507,Central Metro,50-64,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0508,North Basin,15-29,Female,River water,No,Case,2026-03-08,3.5,No,Positive,Recovered
+EPI-0509,Central Metro,5-14,Female,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0510,East Valley,30-49,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0511,Central Metro,5-14,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0512,Central Metro,5-14,Female,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0513,North Basin,15-29,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0514,Central Metro,15-29,Male,Protected borehole,Yes,Case,2026-04-07,3.9,No,Pending,Recovered
+EPI-0515,Central Metro,50-64,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0516,East Valley,15-29,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0517,Central Metro,5-14,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0518,East Valley,65+,Female,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0519,East Valley,30-49,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0520,North Basin,15-29,Female,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0521,Coastal Ward,50-64,Female,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0522,Coastal Ward,30-49,Male,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0523,Coastal Ward,30-49,Male,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0524,Central Metro,5-14,Female,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0525,North Basin,30-49,Female,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0526,Coastal Ward,5-14,Male,Shallow well,No,Case,2026-03-18,2.3,No,Positive,Recovered
+EPI-0527,North Basin,15-29,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0528,North Basin,15-29,Female,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0529,North Basin,15-29,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0530,Central Metro,30-49,Female,River water,No,Case,2026-03-15,2.7,No,Negative,Recovered
+EPI-0531,East Valley,15-29,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0532,Coastal Ward,65+,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0533,North Basin,5-14,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0534,North Basin,15-29,Male,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0535,East Valley,30-49,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0536,North Basin,5-14,Male,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0537,Central Metro,50-64,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0538,Central Metro,15-29,Female,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0539,Central Metro,5-14,Female,Shallow well,Yes,Case,2026-03-08,4.0,No,Positive,Recovered
+EPI-0540,Central Metro,0-4,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0541,East Valley,5-14,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0542,East Valley,0-4,Male,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0543,North Basin,65+,Female,River water,No,Case,2026-03-27,2.0,No,Negative,Recovered
+EPI-0544,Central Metro,15-29,Male,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0545,North Basin,5-14,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0546,Central Metro,50-64,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0547,East Valley,5-14,Male,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0548,East Valley,0-4,Male,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0549,Coastal Ward,30-49,Male,Piped municipal,No,Case,2026-03-06,2.4,No,Positive,Recovered
+EPI-0550,Central Metro,65+,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0551,Central Metro,15-29,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0552,East Valley,65+,Male,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0553,Central Metro,30-49,Male,River water,No,Case,2026-04-01,0.8,Yes,Pending,Recovered
+EPI-0554,Central Metro,30-49,Female,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0555,Coastal Ward,15-29,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0556,North Basin,15-29,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0557,North Basin,0-4,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0558,North Basin,15-29,Male,Shallow well,No,Case,2026-03-06,3.6,No,Pending,Recovered
+EPI-0559,Central Metro,5-14,Female,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0560,Coastal Ward,0-4,Female,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0561,North Basin,15-29,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0562,Central Metro,5-14,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0563,North Basin,65+,Male,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0564,Coastal Ward,30-49,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0565,East Valley,50-64,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0566,North Basin,30-49,Male,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0567,North Basin,5-14,Female,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0568,Central Metro,65+,Male,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0569,North Basin,5-14,Male,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0570,Central Metro,15-29,Male,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0571,Central Metro,0-4,Female,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0572,Central Metro,15-29,Male,Shallow well,Yes,Case,2026-04-09,3.0,Yes,Negative,Recovered
+EPI-0573,East Valley,15-29,Female,Piped municipal,Yes,Case,2026-03-28,1.9,No,Positive,Recovered
+EPI-0574,Coastal Ward,5-14,Female,Shallow well,No,Case,2026-02-26,4.2,No,Positive,Recovered
+EPI-0575,East Valley,30-49,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0576,Coastal Ward,30-49,Female,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0577,Coastal Ward,15-29,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0578,East Valley,5-14,Male,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0579,Central Metro,0-4,Female,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0580,East Valley,5-14,Male,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0581,Central Metro,0-4,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0582,North Basin,50-64,Female,Piped municipal,Yes,Case,2026-03-27,3.2,No,Positive,Recovered
+EPI-0583,Central Metro,15-29,Female,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0584,North Basin,5-14,Male,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0585,Coastal Ward,30-49,Female,Shallow well,Yes,Case,2026-03-19,2.4,No,Pending,Recovered
+EPI-0586,North Basin,50-64,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0587,North Basin,65+,Male,River water,No,Case,2026-03-05,1.2,Yes,Pending,Died
+EPI-0588,Coastal Ward,50-64,Male,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0589,North Basin,5-14,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0590,Central Metro,30-49,Male,Protected borehole,Yes,Case,2026-03-05,3.7,No,Positive,Recovered
+EPI-0591,Coastal Ward,50-64,Female,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0592,East Valley,5-14,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0593,North Basin,15-29,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0594,East Valley,50-64,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0595,North Basin,0-4,Female,River water,No,Case,2026-03-18,5.8,Yes,Positive,Recovered
+EPI-0596,North Basin,15-29,Male,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0597,Central Metro,15-29,Female,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0598,East Valley,15-29,Male,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0599,North Basin,50-64,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0600,Central Metro,30-49,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0601,Coastal Ward,65+,Male,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0602,Central Metro,5-14,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0603,North Basin,65+,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0604,East Valley,50-64,Male,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0605,North Basin,30-49,Female,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0606,East Valley,15-29,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0607,Coastal Ward,30-49,Male,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0608,East Valley,30-49,Female,Piped municipal,Yes,Case,2026-04-01,0.5,No,Negative,Recovered
+EPI-0609,North Basin,30-49,Male,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0610,Central Metro,0-4,Female,River water,No,Case,2026-03-27,1.8,No,Positive,Recovered
+EPI-0611,North Basin,65+,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0612,North Basin,30-49,Female,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0613,Coastal Ward,65+,Male,Shallow well,Yes,Case,2026-03-03,5.0,Yes,Positive,Recovered
+EPI-0614,Coastal Ward,0-4,Male,Shallow well,No,Case,2026-03-16,5.2,Yes,Positive,Recovered
+EPI-0615,East Valley,15-29,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0616,Coastal Ward,5-14,Male,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0617,Central Metro,15-29,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0618,Coastal Ward,5-14,Female,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0619,Coastal Ward,30-49,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0620,Central Metro,30-49,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0621,North Basin,30-49,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0622,Central Metro,65+,Male,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0623,North Basin,50-64,Male,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0624,Central Metro,5-14,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0625,Coastal Ward,0-4,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0626,East Valley,65+,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0627,Central Metro,15-29,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0628,East Valley,30-49,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0629,Coastal Ward,0-4,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0630,Central Metro,15-29,Male,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0631,East Valley,15-29,Male,Piped municipal,Yes,Case,2026-04-12,3.4,No,Positive,Recovered
+EPI-0632,Central Metro,15-29,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0633,Central Metro,15-29,Male,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0634,North Basin,15-29,Female,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0635,North Basin,15-29,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0636,East Valley,50-64,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0637,East Valley,30-49,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0638,Coastal Ward,15-29,Male,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0639,Central Metro,5-14,Female,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0640,North Basin,15-29,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0641,Coastal Ward,30-49,Female,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0642,North Basin,50-64,Female,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0643,Central Metro,30-49,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0644,Coastal Ward,30-49,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0645,North Basin,5-14,Female,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0646,Central Metro,30-49,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0647,North Basin,50-64,Female,River water,Yes,Case,2026-03-17,2.3,No,Positive,Recovered
+EPI-0648,East Valley,15-29,Female,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0649,Central Metro,15-29,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0650,Coastal Ward,15-29,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0651,North Basin,0-4,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0652,Coastal Ward,30-49,Female,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0653,East Valley,30-49,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0654,Central Metro,15-29,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0655,North Basin,30-49,Female,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0656,North Basin,30-49,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0657,North Basin,65+,Male,Protected borehole,Yes,Case,2026-03-21,4.3,No,Positive,Recovered
+EPI-0658,Coastal Ward,5-14,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0659,North Basin,0-4,Female,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0660,East Valley,65+,Male,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0661,Coastal Ward,50-64,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0662,Coastal Ward,30-49,Female,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0663,Central Metro,0-4,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0664,East Valley,5-14,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0665,Coastal Ward,30-49,Male,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0666,East Valley,5-14,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0667,Central Metro,30-49,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0668,Coastal Ward,0-4,Male,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0669,North Basin,50-64,Female,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0670,Coastal Ward,65+,Female,Shallow well,No,Case,2026-02-01,5.0,Yes,Pending,Recovered
+EPI-0671,East Valley,30-49,Female,River water,No,Case,2026-02-15,1.5,Yes,Positive,Recovered
+EPI-0672,North Basin,50-64,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0673,Central Metro,15-29,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0674,East Valley,30-49,Female,Shallow well,Yes,Case,2026-03-18,2.0,No,Positive,Recovered
+EPI-0675,Coastal Ward,50-64,Male,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0676,East Valley,0-4,Male,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0677,Coastal Ward,15-29,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0678,North Basin,15-29,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0679,Central Metro,0-4,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0680,North Basin,15-29,Male,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0681,North Basin,30-49,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0682,North Basin,0-4,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0683,Coastal Ward,50-64,Male,Protected borehole,No,Case,2026-03-09,3.0,No,Positive,Recovered
+EPI-0684,East Valley,0-4,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0685,North Basin,50-64,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0686,Coastal Ward,30-49,Female,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0687,Coastal Ward,5-14,Male,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0688,Central Metro,15-29,Male,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0689,Coastal Ward,30-49,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0690,Central Metro,50-64,Female,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0691,East Valley,15-29,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0692,North Basin,15-29,Female,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0693,East Valley,5-14,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0694,Coastal Ward,15-29,Male,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0695,Coastal Ward,0-4,Male,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0696,East Valley,15-29,Female,River water,No,Control,,,No,Not tested,Unaffected
+EPI-0697,East Valley,5-14,Female,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0698,Coastal Ward,50-64,Male,Shallow well,No,Case,2026-03-25,5.4,No,Positive,Recovered
+EPI-0699,Central Metro,15-29,Male,River water,Yes,Control,,,No,Not tested,Unaffected
+EPI-0700,Coastal Ward,5-14,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0701,Central Metro,65+,Female,Shallow well,Yes,Control,,,No,Not tested,Unaffected
+EPI-0702,North Basin,5-14,Female,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0703,Central Metro,5-14,Male,Protected borehole,No,Case,2026-03-27,3.4,No,Positive,Recovered
+EPI-0704,North Basin,5-14,Male,Protected borehole,Yes,Case,2026-03-01,3.8,Yes,Positive,Recovered
+EPI-0705,East Valley,50-64,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0706,Coastal Ward,0-4,Female,River water,No,Case,2026-03-26,4.8,No,Positive,Recovered
+EPI-0707,Central Metro,5-14,Male,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0708,North Basin,0-4,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0709,North Basin,5-14,Female,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0710,Coastal Ward,5-14,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0711,Coastal Ward,5-14,Female,Protected borehole,No,Control,,,No,Not tested,Unaffected
+EPI-0712,Central Metro,5-14,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0713,Central Metro,15-29,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0714,Coastal Ward,65+,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0715,Coastal Ward,5-14,Male,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0716,Coastal Ward,30-49,Male,Shallow well,No,Control,,,No,Not tested,Unaffected
+EPI-0717,Central Metro,30-49,Female,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
+EPI-0718,North Basin,30-49,Female,Piped municipal,No,Control,,,No,Not tested,Unaffected
+EPI-0719,East Valley,15-29,Female,Protected borehole,Yes,Control,,,No,Not tested,Unaffected
+EPI-0720,Coastal Ward,5-14,Male,Piped municipal,Yes,Control,,,No,Not tested,Unaffected
