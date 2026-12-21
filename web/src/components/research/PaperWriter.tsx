@@ -11,7 +11,7 @@ import { STYLES, forAi, keysIn, loadFolders, loadLibrary, type Paper, type Style
 import { runOriginalityReport, runLiveOriginalityScan, aiStatement, type OriginalityReport, type LiveOriginalityHit } from "./originality";
 import { runDynamicGrammarCheck, applySingleReplacement, addIgnoredTerm, type GrammarLang, type GrammarReport } from "./grammar";
 import { MarkdownLite } from "./MarkdownLite";
-import { paraphraseWithAi, fixGrammarWithAi, findVerifiedCitations, type CitationFillResult } from "./agentFixes";
+import { paraphraseWithAi, fixGrammarWithAi, findVerifiedCitations, fillKnownBlanksHtml, extractPendingBlanks, type CitationFillResult } from "./agentFixes";
 import {
   blankDraft, cleanWriter, loadWriter, nodeText, outlineDoc, parseOutline, partId, resolveDoc, saveWriter, refOf, sectionsOf, templateOutline, titleOf, textToHtml, toDocx, toMarkdown, wordCount,
   type Part, type WriterDraft,
@@ -116,6 +116,8 @@ export function PaperWriter() {
   const [citeFillBusy, setCiteFillBusy] = useState(false);
   const [citeFillProgress, setCiteFillProgress] = useState("");
   const [citeFills, setCiteFills] = useState<CitationFillResult[] | null>(null);
+  const [blanksOpen, setBlanksOpen] = useState(false);
+  const [blankDrafts, setBlankDrafts] = useState<Record<string, string>>({});
   const [lib, setLib] = useState<Paper[]>(loadLibrary);
   const folders = useMemo(loadFolders, []);
   const t = TEMPLATES.find((x) => x.key === d.plan.tpl) ?? TEMPLATES[0];
@@ -781,15 +783,103 @@ export function PaperWriter() {
                               {citeFillBusy ? <><span className="spinner-border spinner-border-sm me-1" aria-hidden="true" />Finding…</> : <><i className="bi bi-journal-check me-1" />Fill verified citations ({origReport.citationNeededCount})</>}
                             </button>
                           )}
+                          {origReport.blankCount > 0 && ed && (
+                            <button type="button" className="btn btn-warning btn-sm py-0 px-2" onClick={() => {
+                              const today = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+                              let screenedCount = 0;
+                              let includedCount = 0;
+                              let excludedCount = 0;
+                              try {
+                                const saved = JSON.parse(localStorage.getItem("nduvex-screening-v1") ?? "{}") as Record<string, { final?: string }>;
+                                const rows = Object.values(saved);
+                                screenedCount = rows.length;
+                                includedCount = rows.filter((r) => r.final === "include").length;
+                                excludedCount = rows.filter((r) => r.final === "exclude").length;
+                              } catch { /* ignore */ }
+                              const { html, filled } = fillKnownBlanksHtml(ed.getHTML(), {
+                                dbCount: 7,
+                                dbNames: "Europe PMC, PubMed, OpenAlex, Crossref, Semantic Scholar, ClinicalTrials.gov, and DOAJ",
+                                searchDate: today,
+                                libCount: loadLibrary().length,
+                                screenedCount,
+                                includedCount,
+                                excludedCount,
+                                population: active?.meta.population,
+                                exposure: active?.meta.exposure,
+                                outcome: active?.meta.outcome,
+                              });
+                              if (filled > 0) {
+                                ed.commands.setContent(html);
+                                const updatedDoc = ed.getJSON();
+                                setD((x) => ({ ...x, doc: updatedDoc }));
+                                const fresh = [...sectionsOf(updatedDoc).entries()].filter(([k, v]) => !isRefs(k) && v.trim()).map(([k, v]) => ({ title: titleOf(k), text: v }));
+                                setOrigReport(runOriginalityReport(fresh, loadLibrary(), d.ai));
+                                note(`Auto-filled ${filled} known blank${filled === 1 ? "" : "s"} from your workspace`);
+                                logAgent("research", "Filled known blanks", `Replaced ${filled} placeholders using verified workspace facts`, "done", "research");
+                              } else {
+                                note("No auto-fillable blanks left — tap Review blanks to fill study-specific details");
+                              }
+                              setBlanksOpen(true);
+                            }}>
+                              <i className="bi bi-pencil-square me-1" />Fill blanks ({origReport.blankCount})
+                            </button>
+                          )}
                           <button type="button" className="btn-close btn-sm ms-auto" aria-label="Close originality check" onClick={() => setOrigOpen(false)} />
                         </div>
+                        {blanksOpen && ed && (() => {
+                          const pending = extractPendingBlanks(ed.getText(), 15);
+                          if (!pending.length) return null;
+                          return (
+                            <div className="alert alert-warning-subtle border border-warning-subtle py-2 px-2 mb-2">
+                              <div className="d-flex align-items-center justify-content-between mb-1">
+                                <strong>Remaining study-specific blanks (fill with your real values):</strong>
+                                <button type="button" className="btn-close btn-sm" aria-label="Close blanks list" onClick={() => setBlanksOpen(false)} />
+                              </div>
+                              <div className="d-flex flex-column gap-2" style={{ maxHeight: 220, overflowY: "auto" }}>
+                                {pending.map((b) => (
+                                  <div key={b.id} className="d-flex flex-column gap-1">
+                                    <div className="text-body-secondary" style={{ fontSize: ".74rem" }}>{b.context}</div>
+                                    <div className="input-group input-group-sm">
+                                      <input
+                                        className="form-control"
+                                        placeholder={`Replace ${b.token} with…`}
+                                        value={blankDrafts[b.id] ?? ""}
+                                        onChange={(e) => setBlankDrafts((prev) => ({ ...prev, [b.id]: e.target.value }))}
+                                      />
+                                      <button
+                                        type="button"
+                                        className="btn btn-primary"
+                                        disabled={!(blankDrafts[b.id] ?? "").trim()}
+                                        onClick={() => {
+                                          const val = (blankDrafts[b.id] ?? "").trim();
+                                          const res = applySingleReplacement(ed.getHTML(), b.token, val);
+                                          if (res.applied) {
+                                            ed.commands.setContent(res.html);
+                                            const updatedDoc = ed.getJSON();
+                                            setD((x) => ({ ...x, doc: updatedDoc }));
+                                            const fresh = [...sectionsOf(updatedDoc).entries()].filter(([k, v]) => !isRefs(k) && v.trim()).map(([k, v]) => ({ title: titleOf(k), text: v }));
+                                            setOrigReport(runOriginalityReport(fresh, loadLibrary(), d.ai));
+                                            setBlankDrafts((prev) => ({ ...prev, [b.id]: "" }));
+                                            note(`Replaced ${b.token}`);
+                                          }
+                                        }}
+                                      >
+                                        Apply
+                                      </button>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          );
+                        })()}
                         <div className="d-flex flex-wrap gap-2 mb-2">
                           <span className={`badge ${origReport.libraryHits ? "text-bg-warning" : "text-bg-success-subtle text-success-emphasis"}`}>Library overlap: {origReport.libraryHits}</span>
                           <span className={`badge ${origReport.aiHits ? "text-bg-info" : "text-bg-success-subtle text-success-emphasis"}`}>AI draft overlap: {origReport.aiHits}</span>
                           <span className={`badge ${origReport.citationGroundingFlags ? "text-bg-danger" : "text-bg-success-subtle text-success-emphasis"}`}>Citation grounding flags: {origReport.citationGroundingFlags}</span>
                           <span className={`badge ${origReport.repeatHits ? "text-bg-warning" : "text-bg-success-subtle text-success-emphasis"}`}>Repeats: {origReport.repeatHits}</span>
                           <span className={`badge ${origReport.citationNeededCount ? "text-bg-secondary" : "text-bg-success-subtle text-success-emphasis"}`}>[citation needed]: {origReport.citationNeededCount}</span>
-                          <span className={`badge ${origReport.blankCount ? "text-bg-secondary" : "text-bg-success-subtle text-success-emphasis"}`}>[blank]: {origReport.blankCount}</span>
+                          <span className={`badge ${origReport.blankCount ? "text-bg-warning" : "text-bg-success-subtle text-success-emphasis"}`} role="button" onClick={() => setBlanksOpen((v) => !v)}>[blank]: {origReport.blankCount}</span>
                           {origReport.uncitedNumericCount > 0 && <span className="badge text-bg-danger-subtle text-danger-emphasis">Uncited numbers: {origReport.uncitedNumericCount}</span>}
                           {PROXY && ed && origReport.hits.some((h) => h.kind !== "citation") && (
                             <button type="button" className="btn btn-primary btn-sm py-0 px-2 ms-auto" disabled={!!fixAllBusy} onClick={async () => {
