@@ -45,8 +45,47 @@ function writable(outline: Part[]): Part[] {
   return [...leaves.filter((p) => !abs.includes(p)), ...abs];
 }
 
+const STUDY_TO_TPL: Record<string, string> = {
+  cross_sectional: "strobe-cs",
+  cohort: "strobe-co",
+  case_control: "strobe-cc",
+  diagnostic: "stard",
+  rct: "consort",
+  systematic_review: "prisma",
+  scoping_review: "scr",
+  qualitative: "srqr",
+  mixed_methods: "strobe-cs",
+  case_report: "care",
+  lab_experimental: "strobe-cs",
+  audit: "strobe-cs",
+};
+
+function planFromProject(p: ReturnType<typeof useProject>["active"]): Partial<WriterDraft["plan"]> | null {
+  if (!p) return null;
+  const m = p.meta;
+  const title = (m.title || p.name || "").trim();
+  const tpl = STUDY_TO_TPL[p.studyType] ?? "strobe-cs";
+  const picoLines = [
+    m.population && `Population: ${m.population}`,
+    m.exposure && `Exposure / predictors: ${m.exposure}`,
+    m.comparator && `Comparator: ${m.comparator}`,
+    m.outcome && `Outcome: ${m.outcome}`,
+    m.timeframe && `Timeframe: ${m.timeframe}`,
+  ].filter(Boolean);
+  const question = [m.researchQuestion?.trim(), m.objectives?.trim()].filter(Boolean).join("\n") || picoLines.join("\n");
+  const methods = m.methodsNotes?.trim() || (picoLines.length ? `Planned study framing:\n${picoLines.join("\n")}` : "");
+  const results = m.resultsNotes?.trim() || "";
+  return {
+    ...(title ? { title } : {}),
+    tpl,
+    ...(question ? { question } : {}),
+    ...(methods ? { methods } : {}),
+    ...(results ? { results } : {}),
+  };
+}
+
 export function PaperWriter() {
-  const { assets, pendingInsert, consumePendingInsert, logAgent } = useProject();
+  const { active, assets, pendingInsert, consumePendingInsert, logAgent } = useProject();
   const [d, setD] = useState<WriterDraft>(loadWriter);
   const [ed, setEd] = useState<Editor | null>(null);
   const [flash, setFlash] = useState("");
@@ -74,6 +113,31 @@ export function PaperWriter() {
   const t = TEMPLATES.find((x) => x.key === d.plan.tpl) ?? TEMPLATES[0];
   useEffect(() => { const id = setTimeout(() => { if (!saveWriter(d)) note("Storage is full: save the draft to a file"); }, 400); return () => clearTimeout(id); }, [d]);
   const note = (m: string) => { setFlash(m); setTimeout(() => setFlash(""), 2600); };
+
+  // Auto-fill Plan fields from the active project folder (for any study type) whenever
+  // the user opens Paper Writer with blank fields or switches to a different project folder.
+  const syncedProjId = useRef<string | null>(null);
+  useEffect(() => {
+    if (!active) return;
+    const patch = planFromProject(active);
+    if (!patch) return;
+    const switched = syncedProjId.current !== null && syncedProjId.current !== active.id;
+    syncedProjId.current = active.id;
+    setD((x) => {
+      if (switched) {
+        return { ...x, plan: { ...x.plan, ...patch } };
+      }
+      // On initial load, only fill fields that are still blank (never overwrite user edits).
+      const next = { ...x.plan };
+      let changed = false;
+      if (!next.title.trim() && patch.title) { next.title = patch.title; changed = true; }
+      if (!next.question.trim() && patch.question) { next.question = patch.question; changed = true; }
+      if (!next.methods.trim() && patch.methods) { next.methods = patch.methods; changed = true; }
+      if (!next.results.trim() && patch.results) { next.results = patch.results; changed = true; }
+      if (!x.outline.length && patch.tpl && next.tpl !== patch.tpl) { next.tpl = patch.tpl; changed = true; }
+      return changed ? { ...x, plan: next } : x;
+    });
+  }, [active]);
 
   // In-app Research Agent: fulfill pending figure/table/snippet inserts into the live editor.
   useEffect(() => {
@@ -253,8 +317,24 @@ export function PaperWriter() {
           {d.step === "plan" && (
             <div className="card shadow-sm">
               <div className="card-body">
-                <h2 className="h6 fw-bold mb-1">1. Plan the paper</h2>
-                <p className="small text-body-secondary mb-3">Say what the study is. The more you give here (your question, what you did, your results), the less the AI has to leave as [blanks]. Nothing here is sent until you review it.</p>
+                <div className="d-flex flex-wrap align-items-center gap-2 mb-1">
+                  <h2 className="h6 fw-bold mb-0">1. Plan the paper</h2>
+                  {active && (
+                    <button
+                      type="button"
+                      className="btn btn-outline-primary btn-sm py-0 px-2 ms-auto"
+                      onClick={() => {
+                        const patch = planFromProject(active);
+                        if (!patch) return;
+                        setD((x) => ({ ...x, plan: { ...x.plan, ...patch } }));
+                        note(`Filled plan from “${active.name}”`);
+                      }}
+                    >
+                      <i className="bi bi-magic me-1" />Fill from project
+                    </button>
+                  )}
+                </div>
+                <p className="small text-body-secondary mb-3">Automatically synced from your active project folder (for any study type). Edit anything freely — nothing here is sent until you review it.</p>
                 <div className="row g-3">
                   <div className="col-md-7">
                     <label className="form-label small fw-semibold mb-1" htmlFor="wr-title">Working title or topic</label>
