@@ -6,7 +6,7 @@ import { EASE_SCI, InstrumentCard } from "./MotionPrimitives";
 const SAMPLES = [
   { file: "clinical.csv", title: "Clinical visits", desc: "1,173 rows · repeated patients, units, censoring", icon: "bi-heart-pulse" },
   { file: "genomics.csv", title: "Gene expression", desc: "121 × 300 genes · batches, duplicates, gaps", icon: "bi-diagram-3" },
-  { file: "orders.csv", title: "Retail orders", desc: "3,003 rows · formulas, duplicates, labels", icon: "bi-cart3" },
+  { file: "clinical_trial.csv", title: "Clinical trial", desc: "646 rows · 2-arm RCT, survival, duplicates, labels", icon: "bi-clipboard2-pulse" },
 ];
 
 const AREAS: {
