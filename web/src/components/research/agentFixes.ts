@@ -58,20 +58,45 @@ export type CitationFillResult = {
   paper: Paper;
 };
 
+const STOP = new Set([
+  "with", "from", "that", "this", "have", "were", "been", "they", "them", "their", "there", "these", "those",
+  "into", "over", "under", "about", "after", "before", "between", "among", "during", "within", "across",
+  "while", "where", "which", "when", "what", "will", "would", "could", "should", "also", "more", "most",
+  "some", "such", "than", "then", "both", "each", "only", "many", "much", "other", "very", "here", "used",
+  "using", "reported", "study", "studies", "systematic", "review", "meta", "analysis", "results", "methods",
+  "evidence", "associated", "conducted", "included", "including", "assessed", "background", "conclusion",
+]);
+
+function extractTerms(text: string, max = 8): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const w of text.replace(/\[[^\]]*\]/g, " ").replace(/[^a-zA-Z0-9\s-]/g, " ").split(/\s+/)) {
+    const clean = w.trim().replace(/^-+|-+$/g, "");
+    const lw = clean.toLowerCase();
+    if (lw.length < 3 || STOP.has(lw) || /^\d+$/.test(lw) || seen.has(lw)) continue;
+    seen.add(lw);
+    out.push(lw);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
 /**
- * Scan sentences containing [citation needed], query all 7 live academic databases
- * for genuine published papers matching each sentence's terms, save each verified paper
- * to the Source Library, and return exact replacement instructions.
+ * Scan sentences containing [citation needed], check the user's saved Source Library FIRST,
+ * then query all 7 live academic databases anchored strictly to the manuscript's topic.
+ * Never inserts off-topic papers: every candidate must pass a strict relevance gate
+ * (topic terms + sentence term overlap + optional AI support confirmation).
  */
 export async function findVerifiedCitations(
   sections: { title: string; text: string }[],
   existingLib: Paper[],
   opts: {
+    topic?: string;
     maxItems?: number;
     signal?: AbortSignal;
     onProgress?: (done: number, total: number, label: string) => void;
   } = {},
-): Promise<{ fills: CitationFillResult[]; updatedLib: Paper[] }> {
+): Promise<{ fills: CitationFillResult[]; skipped: number; updatedLib: Paper[] }> {
   const targets: { section: string; sentence: string }[] = [];
   for (const sec of sections) {
     for (const s of sentences(sec.text)) {
@@ -81,49 +106,108 @@ export async function findVerifiedCitations(
     }
   }
   const picked = targets.slice(0, opts.maxItems ?? 6);
-  if (!picked.length) return { fills: [], updatedLib: existingLib };
+  if (!picked.length) return { fills: [], skipped: 0, updatedLib: existingLib };
 
+  const topicTerms = extractTerms(opts.topic ?? "", 5);
   let currentLib = [...existingLib];
   const fills: CitationFillResult[] = [];
+  let skipped = 0;
+
+  const scorePaper = (p: Paper, sentTerms: string[]) => {
+    const titleText = p.title.toLowerCase();
+    const fullText = `${p.title} ${p.abstract ?? ""}`.toLowerCase();
+    const topicTitleHits = topicTerms.filter((t) => titleText.includes(t)).length;
+    const topicFullHits = topicTerms.filter((t) => fullText.includes(t)).length;
+    const sentHits = sentTerms.filter((t) => fullText.includes(t)).length;
+    const relevant =
+      topicTerms.length === 0
+        ? sentHits >= Math.min(3, sentTerms.length)
+        : (topicTitleHits >= 1 || topicFullHits >= 2) && sentHits >= Math.min(2, sentTerms.length);
+    return { p, relevant, score: topicTitleHits * 4 + topicFullHits * 2 + sentHits * 2 };
+  };
 
   for (let i = 0; i < picked.length; i++) {
     if (opts.signal?.aborted) break;
     const item = picked[i];
-    opts.onProgress?.(i, picked.length, `Searching 7 databases for citation ${i + 1}/${picked.length}…`);
+    opts.onProgress?.(i, picked.length, `Verifying citation ${i + 1}/${picked.length}…`);
 
-    const cleaned = item.sentence.replace(/\[[^\]]*\]/g, " ").replace(/[^a-zA-Z0-9\s-]/g, " ");
-    const tokens = cleaned
-      .split(/\s+/)
-      .filter((w) => w.length >= 4)
-      .slice(0, 9);
-    if (tokens.length < 3) continue;
+    const sentTerms = extractTerms(item.sentence, 7);
+    if (sentTerms.length < 2) {
+      skipped++;
+      continue;
+    }
 
     try {
-      const res = await search("all", tokens.join(" "), {}, opts.signal);
-      if (!res.papers.length) continue;
+      // 1. Check the researcher's already-saved Source Library first.
+      const libCandidates = currentLib
+        .map((p) => scorePaper(p, sentTerms))
+        .filter((x) => x.relevant)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 3);
 
-      // Pick best match based on token overlap with title/abstract.
-      const qSet = new Set(tokens.map((t) => t.toLowerCase()));
-      const best = [...res.papers]
-        .map((p) => {
-          const text = `${p.title} ${p.abstract ?? ""}`.toLowerCase();
-          let score = 0;
-          for (const tok of qSet) if (text.includes(tok)) score++;
-          return { p, score };
-        })
-        .sort((a, b) => b.score - a.score)[0]?.p;
+      let candidates = libCandidates.map((x) => x.p);
 
-      if (!best) continue;
+      // 2. If no strong library match, search 7 live databases anchored to the manuscript topic.
+      if (!candidates.length) {
+        const queryTerms = [...new Set([...topicTerms.slice(0, 3), ...sentTerms.slice(0, 5)])].join(" ");
+        const res = await search("all", queryTerms, {}, opts.signal);
+        candidates = res.papers
+          .map((p) => scorePaper(p, sentTerms))
+          .filter((x) => x.relevant)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, 4)
+          .map((x) => x.p);
+      }
+
+      if (!candidates.length) {
+        skipped++;
+        continue;
+      }
+
+      // 3. When AI proxy is configured, double-check which candidate ACTUALLY supports the sentence.
+      let best: Paper | null = candidates[0];
+      if (PROXY && candidates.length > 0) {
+        try {
+          const listText = candidates
+            .map((c, idx) => `[${idx}] "${c.title}" (${c.year}) — ${(c.abstract ?? "").slice(0, 260)}`)
+            .join("\n");
+          const verdict = await ask({
+            system:
+              "You verify whether a real published paper genuinely supports a manuscript sentence. " +
+              "Reply with ONLY a single integer index (0, 1, 2, or 3) of the best supporting ON-TOPIC paper, " +
+              "OR reply with the single word NONE if none of them actually match the claim and topic.",
+            user: `Manuscript topic: ${opts.topic || "unspecified"}\nClaim needing citation: ${item.sentence}\n\nCandidate papers:\n${listText}`,
+            prefs: loadPrefs(),
+            signal: opts.signal ?? new AbortController().signal,
+            onText: () => {},
+          });
+          const trimmed = verdict.trim().toUpperCase();
+          if (trimmed.includes("NONE")) {
+            best = null;
+          } else {
+            const idxMatch = trimmed.match(/\b([0-3])\b/);
+            best = idxMatch && candidates[Number(idxMatch[1])] ? candidates[Number(idxMatch[1])] : null;
+          }
+        } catch {
+          // If AI check fails, keep only if strongly matched by topic + sentence score.
+          best = scorePaper(candidates[0], sentTerms).score >= 8 ? candidates[0] : null;
+        }
+      }
+
+      if (!best) {
+        skipped++;
+        continue;
+      }
 
       // Ensure paper is saved in the Source Library so [@key] resolves on export.
       const matchExisting = currentLib.find(
-        (x) => (best.doi && x.doi === best.doi) || (best.pmid && x.pmid === best.pmid) || x.title.toLowerCase() === best.title.toLowerCase(),
+        (x) => (best!.doi && x.doi === best!.doi) || (best!.pmid && x.pmid === best!.pmid) || x.title.toLowerCase() === best!.title.toLowerCase(),
       );
       let saved = matchExisting;
       if (!saved) {
         const added = addPapers(currentLib, [best]);
         currentLib = added.list;
-        saved = currentLib.find((x) => (best.doi && x.doi === best.doi) || x.title.toLowerCase() === best.title.toLowerCase()) ?? best;
+        saved = currentLib.find((x) => (best!.doi && x.doi === best!.doi) || x.title.toLowerCase() === best!.title.toLowerCase()) ?? best;
       }
 
       fills.push({
@@ -134,11 +218,12 @@ export async function findVerifiedCitations(
         paper: saved,
       });
     } catch {
-      // Skip this citation if network call fails; never fabricate a source.
+      skipped++;
     }
   }
 
   saveLibrary(currentLib);
   opts.onProgress?.(picked.length, picked.length, "Done");
-  return { fills, updatedLib: currentLib };
+  return { fills, skipped, updatedLib: currentLib };
 }
+
