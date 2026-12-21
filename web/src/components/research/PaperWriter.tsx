@@ -11,7 +11,7 @@ import { STYLES, forAi, keysIn, loadFolders, loadLibrary, type Paper, type Style
 import { runOriginalityReport, runLiveOriginalityScan, aiStatement, type OriginalityReport, type LiveOriginalityHit } from "./originality";
 import { runDynamicGrammarCheck, applySingleReplacement, addIgnoredTerm, type GrammarLang, type GrammarReport } from "./grammar";
 import { MarkdownLite } from "./MarkdownLite";
-import { paraphraseWithAi, fixGrammarWithAi, findVerifiedCitations, fillKnownBlanksHtml, extractPendingBlanks, type CitationFillResult } from "./agentFixes";
+import { paraphraseWithAi, fixGrammarWithAi, findVerifiedCitations, fillKnownBlanksHtml, extractPendingBlanks, fillAllHighlightedWithAi, countHighlightedPlaceholders, type CitationFillResult } from "./agentFixes";
 import {
   blankDraft, cleanWriter, loadWriter, nodeText, outlineDoc, parseOutline, partId, resolveDoc, saveWriter, refOf, sectionsOf, templateOutline, titleOf, textToHtml, toDocx, toMarkdown, wordCount,
   type Part, type WriterDraft,
@@ -824,8 +824,62 @@ export function PaperWriter() {
                               <i className="bi bi-pencil-square me-1" />Fill blanks ({origReport.blankCount})
                             </button>
                           )}
+                          {PROXY && ed && countHighlightedPlaceholders(ed.getText()) > 0 && (
+                            <button type="button" className="btn btn-primary btn-sm py-0 px-2" disabled={!!fixAllBusy} onClick={async () => {
+                              setFixAllBusy("blanks");
+                              setFixAllProgress("Applying known workspace facts first…");
+                              try {
+                                const today = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+                                let screenedCount = 0;
+                                let includedCount = 0;
+                                let excludedCount = 0;
+                                try {
+                                  const saved = JSON.parse(localStorage.getItem("nduvex-screening-v1") ?? "{}") as Record<string, { final?: string }>;
+                                  const rows = Object.values(saved);
+                                  screenedCount = rows.length;
+                                  includedCount = rows.filter((r) => r.final === "include").length;
+                                  excludedCount = rows.filter((r) => r.final === "exclude").length;
+                                } catch { /* ignore */ }
+                                const step1 = fillKnownBlanksHtml(ed.getHTML(), {
+                                  dbCount: 7,
+                                  dbNames: "Europe PMC, PubMed, OpenAlex, Crossref, Semantic Scholar, ClinicalTrials.gov, and DOAJ",
+                                  searchDate: today,
+                                  libCount: loadLibrary().length,
+                                  screenedCount,
+                                  includedCount,
+                                  excludedCount,
+                                  population: active?.meta.population,
+                                  exposure: active?.meta.exposure,
+                                  outcome: active?.meta.outcome,
+                                });
+                                const libSummary = papers.map((p) => `[@${p.key}] ${p.title} (${p.year})`).join("\n").slice(0, 4500);
+                                const res = await fillAllHighlightedWithAi(step1.html, {
+                                  contextFacts: context(),
+                                  librarySummary: libSummary,
+                                  onProgress: (_d, _t, label) => setFixAllProgress(label),
+                                });
+                                ed.commands.setContent(res.html);
+                                const updatedDoc = ed.getJSON();
+                                setD((x) => ({ ...x, doc: updatedDoc }));
+                                const fresh = [...sectionsOf(updatedDoc).entries()].filter(([k, v]) => !isRefs(k) && v.trim()).map(([k, v]) => ({ title: titleOf(k), text: v }));
+                                setOrigReport(runOriginalityReport(fresh, loadLibrary(), d.ai));
+                                note(`AI completed ${res.updatedBlocks} highlighted passage${res.updatedBlocks === 1 ? "" : "s"}${res.remaining ? ` (${res.remaining} left)` : " — zero blanks left!"}`);
+                                logAgent("research", "AI filled all highlighted blanks", `Updated ${res.updatedBlocks} passages (+${step1.filled} exact facts) · ${res.remaining} placeholders remaining`, "done", "research");
+                              } catch (e) {
+                                note(e instanceof Error ? e.message : "AI blank filling failed");
+                              } finally {
+                                setFixAllBusy("");
+                                setFixAllProgress("");
+                              }
+                            }}>
+                              {fixAllBusy === "blanks" ? <><span className="spinner-border spinner-border-sm me-1" aria-hidden="true" />Filling…</> : <><i className="bi bi-stars me-1" />Fill all blanks with AI ({countHighlightedPlaceholders(ed.getText())})</>}
+                            </button>
+                          )}
                           <button type="button" className="btn-close btn-sm ms-auto" aria-label="Close originality check" onClick={() => setOrigOpen(false)} />
                         </div>
+                        {fixAllBusy === "blanks" && fixAllProgress && (
+                          <div className="text-primary mb-2"><span className="spinner-border spinner-border-sm me-1" aria-hidden="true" />{fixAllProgress}</div>
+                        )}
                         {blanksOpen && ed && (() => {
                           const pending = extractPendingBlanks(ed.getText(), 15);
                           if (!pending.length) return null;
