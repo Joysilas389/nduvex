@@ -91,8 +91,8 @@ export async function isExcel(f: File): Promise<boolean> {
 }
 export const isOldExcel = (f: File) => /\.xls$/i.test(f.name);
 
-/** Turn the first sheet that has data into a CSV file. */
-export async function excelToCsv(file: File): Promise<{ file: File; sheet: string; sheets: number; sheetNames: string[] }> {
+/** Turn a chosen sheet (or the first sheet with data) into a CSV file. */
+export async function excelToCsv(file: File, targetSheet?: string): Promise<{ file: File; sheet: string; sheets: number; sheetNames: string[] }> {
   const buf = await file.arrayBuffer();
   const z = entries(buf);
   const get = async (name: string) => { const e = z.get(name); return e ? read(buf, e) : ""; };
@@ -116,7 +116,11 @@ export async function excelToCsv(file: File): Promise<{ file: File; sheet: strin
     return DATE_IDS.has(id) || (custom.has(id) && isDateFormat(custom.get(id)!));
   });
 
-  for (const s of sheets) {
+  const ordered = targetSheet
+    ? [...sheets.filter((x) => x.name === targetSheet), ...sheets.filter((x) => x.name !== targetSheet)]
+    : sheets;
+
+  for (const s of ordered) {
     if (!s.path || !z.has(s.path)) continue;
     const doc = xml(await read(buf, z.get(s.path)!));
     const grid: string[][] = [];

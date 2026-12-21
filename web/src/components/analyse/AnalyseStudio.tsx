@@ -16,8 +16,9 @@ import { EpiTool } from "./EpiTool";
 import { AnalysisPlanner, type Plan } from "./AnalysisPlanner";
 import { ProceduresTool } from "./ProceduresTool";
 import { ChartBuilder } from "./builder/ChartBuilder";
+import { MissingDataTool } from "./MissingDataTool";
 
-type Tool = "procedures" | "builder" | "compare" | "paired" | "regress" | "survival" | "epi" | "charts" | "sample";
+type Tool = "procedures" | "builder" | "compare" | "paired" | "regress" | "survival" | "epi" | "missing" | "charts" | "sample";
 
 const TOOLS: { key: Tool; label: string; note: string; icon: string }[] = [
   { key: "procedures", label: "Statistical tests", note: "Tests, models, survival and more", icon: "bi-grid-3x3-gap" },
@@ -26,6 +27,7 @@ const TOOLS: { key: Tool; label: string; note: string; icon: string }[] = [
   { key: "regress", label: "Regression", note: "Linear and logistic, robust errors", icon: "bi-graph-up" },
   { key: "survival", label: "Survival", note: "Kaplan–Meier and log-rank", icon: "bi-activity" },
   { key: "epi", label: "Risk and tests", note: "Risk and odds ratios, test accuracy", icon: "bi-shield-plus" },
+  { key: "missing", label: "Missing data", note: "Missingness profile & sensitivity", icon: "bi-grid-3x3" },
   { key: "builder", label: "Chart builder", note: "40+ chart types: line, bar, pie and more", icon: "bi-palette" },
   { key: "charts", label: "Charts", note: "Suggested figures, journal export", icon: "bi-bar-chart-line" },
   { key: "sample", label: "Sample size", note: "For a protocol, with the formula", icon: "bi-people" },
@@ -63,7 +65,7 @@ export function AnalyseStudio({ p, file, onFile }: { p: DatasetProfile | null; f
         {p && PROXY && tool !== "sample" && tool !== "charts" && tool !== "procedures" && tool !== "builder" && <AnalysisPlanner p={p} onApply={apply} />}
         <AnimatePresence mode="wait">
           <motion.div key={pkey} ref={out} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.2 }}>
-            {tool === "sample" ? <SampleSizeTool /> : !p ? <NeedData tool={TOOLS.find((t) => t.key === tool)!.label} onFile={onFile} /> : tool === "compare" ? <CompareGroups p={p} file={file} preset={preset} /> : tool === "regress" ? <RegressionTool p={p} file={file} preset={preset} /> : tool === "paired" ? <PairedTool p={p} file={file} preset={preset} /> : tool === "survival" ? <SurvivalTool p={p} file={file} preset={preset} /> : tool === "epi" ? <EpiTool p={p} file={file} preset={preset} /> : tool === "charts" ? <ChartStudio p={p} file={file} /> : tool === "procedures" ? <ProceduresTool p={p} file={file} /> : tool === "builder" ? <ChartBuilder p={p} file={file} /> : null}
+            {tool === "sample" ? <SampleSizeTool /> : !p ? <NeedData tool={TOOLS.find((t) => t.key === tool)!.label} onFile={onFile} /> : tool === "missing" ? <MissingDataTool p={p} /> : tool === "compare" ? <CompareGroups p={p} file={file} preset={preset} /> : tool === "regress" ? <RegressionTool p={p} file={file} preset={preset} /> : tool === "paired" ? <PairedTool p={p} file={file} preset={preset} /> : tool === "survival" ? <SurvivalTool p={p} file={file} preset={preset} /> : tool === "epi" ? <EpiTool p={p} file={file} preset={preset} /> : tool === "charts" ? <ChartStudio p={p} file={file} /> : tool === "procedures" ? <ProceduresTool p={p} file={file} /> : tool === "builder" ? <ChartBuilder p={p} file={file} /> : null}
           </motion.div>
         </AnimatePresence>
         {p && tool !== "charts" && tool !== "sample" && tool !== "builder" && (

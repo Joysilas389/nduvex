@@ -48,7 +48,7 @@ function AppShell({ studio, setStudio }: { studio: Studio; setStudio: (s: Studio
   const [view, setView] = useState<View>({ kind: "landing" });
   const [versions, setVersions] = useState<CachedVersion[]>([]);
   const [agentsOpen, setAgentsOpen] = useState(false);
-  const [sheetInfo, setSheetInfo] = useState<{ loaded: string; all: string[]; fileName: string } | null>(null);
+  const [sheetInfo, setSheetInfo] = useState<{ loaded: string; all: string[]; fileName: string; rawFile: File } | null>(null);
   const [theme, toggle] = useTheme();
   const cancel = useRef<(() => void) | null>(null);
 
@@ -58,6 +58,24 @@ function AppShell({ studio, setStudio }: { studio: Studio; setStudio: (s: Studio
     setSheetInfo(null);
     setStudio("clean");
     setView({ kind: "landing" });
+  };
+
+  const switchSheet = (sheetName: string) => {
+    if (!sheetInfo || sheetName === sheetInfo.loaded) return;
+    cancel.current?.();
+    let live = true;
+    cancel.current = () => { live = false; };
+    setView({ kind: "working", p: { stage: "loading", fraction: 0, rows: 0, fileName: `${sheetInfo.fileName} (${sheetName})`, size: sheetInfo.rawFile.size, startedAt: performance.now() } });
+    excelToCsv(sheetInfo.rawFile, sheetName).then(
+      (x) => {
+        if (!live) return;
+        setSheetInfo({ loaded: x.sheet, all: x.sheetNames, fileName: sheetInfo.fileName, rawFile: sheetInfo.rawFile });
+        profile(x.file);
+      },
+      (e: unknown) => {
+        if (live) setView({ kind: "error", message: e instanceof Error ? e.message : "Could not load that sheet.", file: sheetInfo.fileName });
+      },
+    );
   };
 
   const run = (input: File) => {
@@ -78,7 +96,7 @@ function AppShell({ studio, setStudio }: { studio: Studio; setStudio: (s: Studio
       setView({ kind: "working", p: { stage: "loading", fraction: 0, rows: 0, fileName: input.name, size: input.size, startedAt: performance.now() } });
       excelToCsv(input).then((x) => {
         if (!live) return;
-        if (x.sheets > 1) setSheetInfo({ loaded: x.sheet, all: x.sheetNames, fileName: input.name });
+        if (x.sheets > 1) setSheetInfo({ loaded: x.sheet, all: x.sheetNames, fileName: input.name, rawFile: input });
         profile(x.file);
       }, fail);
     }, fail);
@@ -165,8 +183,18 @@ function AppShell({ studio, setStudio }: { studio: Studio; setStudio: (s: Studio
           <div className="alert alert-info alert-dismissible d-flex flex-wrap align-items-center gap-2 py-2 px-3 small mb-3" role="status">
             <i className="bi bi-file-earmark-spreadsheet-fill" />
             <span>
-              <strong>{sheetInfo.fileName}</strong> has <strong>{sheetInfo.all.length} sheets</strong>. Loaded <strong>{sheetInfo.loaded}</strong>. Other sheets: {sheetInfo.all.filter((s) => s !== sheetInfo.loaded).join(", ")}.
+              <strong>{sheetInfo.fileName}</strong> has <strong>{sheetInfo.all.length} sheets</strong>. Active:
             </span>
+            <select
+              className="form-select form-select-sm w-auto py-0"
+              aria-label="Switch Excel sheet"
+              value={sheetInfo.loaded}
+              onChange={(e) => switchSheet(e.target.value)}
+            >
+              {sheetInfo.all.map((s) => (
+                <option key={s} value={s}>{s}</option>
+              ))}
+            </select>
             <button type="button" className="btn-close py-2" aria-label="Dismiss sheet notice" onClick={() => setSheetInfo(null)} />
           </div>
         )}
@@ -174,7 +202,7 @@ function AppShell({ studio, setStudio }: { studio: Studio; setStudio: (s: Studio
         <AnimatePresence mode="wait">
           <motion.div key={studio === "clean" ? view.kind : (studio === "analyse" || studio === "code") && view.kind === "working" ? "working" : studio} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
             {studio === "research" ? (
-              <Suspense fallback={<StudioFallback name="Research studio" />}><ResearchStudio /></Suspense>
+              <Suspense fallback={<StudioFallback name="Research studio" />}><ResearchStudio profile={view.kind === "done" ? view.profile : null} /></Suspense>
             ) : view.kind === "working" ? (
               <ProgressView p={view.p} />
             ) : view.kind === "error" ? (
