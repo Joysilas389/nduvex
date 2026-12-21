@@ -565,6 +565,11 @@ export function PaperWriter() {
                               <span className="badge text-bg-light border">Words: {gramReport.wordsChecked.toLocaleString()}</span>
                               <span className="badge text-bg-light border">Avg words/sent: {gramReport.avgWordsPerSentence}</span>
                               <span className={`badge ${gramReport.issues.length ? "text-bg-warning" : "text-bg-success-subtle text-success-emphasis"}`}>Findings: {gramReport.issues.length}</span>
+                              {gramReport.filteredTermsCount > 0 && (
+                                <span className="badge text-bg-success-subtle text-success-emphasis" title="Legitimate scientific, medical, acronym, and domain terms automatically shielded from false-positive typo flags">
+                                  Protected terms: {gramReport.filteredTermsCount}
+                                </span>
+                              )}
                               {ed && gramReport.issues.some((i) => !i.isSpellingGuess && i.replacements.length > 0) && (
                                 <button type="button" className="btn btn-success btn-sm py-0 px-2 ms-auto" title="Applies safe grammar/punctuation/style fixes only; skips unknown-word spelling guesses" onClick={() => {
                                   let html = ed.getHTML();

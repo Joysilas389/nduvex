@@ -49,6 +49,7 @@ export type GrammarReport = {
   language: GrammarLang;
   checkedAt: string;
   warnings: string[];
+  filteredTermsCount: number;
 };
 
 type LtMatch = {
@@ -132,6 +133,7 @@ export async function runDynamicGrammarCheck(
   const ignored = loadIgnoredTerms();
   const known = opts.knownTerms ?? new Set<string>();
   let seq = 0;
+  let filteredTermsCount = 0;
 
   // Dynamically detect acronyms defined in parentheses inside the manuscript (e.g. "(IUFD)", "(GDM)").
   const definedAcronyms = new Set<string>();
@@ -187,6 +189,7 @@ export async function runDynamicGrammarCheck(
             const isAcronym = /^[A-Z0-9-]{2,10}$/.test(exactMatch) || /\d/.test(exactMatch) || definedAcronyms.has(lower);
             // Skip if user explicitly ignored it, it's an acronym, or it appears verbatim in the saved Source Library!
             if (ignored.has(lower) || isAcronym || known.has(lower)) {
+              filteredTermsCount++;
               continue;
             }
           }
@@ -212,6 +215,71 @@ export async function runDynamicGrammarCheck(
   }
 
   if (ltSucceeded) enginesUsed.push("LanguageTool API");
+
+  // Layer 2 (permanent protection against false-positive scientific/medical typos):
+  // Dynamically verify every remaining unknown-word flag in ONE batch call.
+  // Legitimate English, Latin, biomedical, statistical, drug, anatomical, UK/US, and proper-noun
+  // terms are silently removed. If AI verification is unavailable, suppress unverified spellcheck
+  // guesses rather than falsely flagging real research terminology.
+  const spellFlags = issues.filter((i) => i.isSpellingGuess);
+  if (spellFlags.length > 0 && !opts.signal?.aborted) {
+    const uniqueWords = [...new Set(spellFlags.map((i) => i.match))];
+    const verifiedTypos = new Map<string, { suggestion: string; reason: string }>();
+    if (PROXY) {
+      opts.onProgress?.(doneSteps, totalSteps, `Verifying ${uniqueWords.length} unfamiliar term${uniqueWords.length === 1 ? "" : "s"}…`);
+      try {
+        const raw = await ask({
+          system:
+            "You are a scientific and medical copyeditor verifying spellcheck flags. " +
+            "You will receive a JSON array of words that a general-purpose English spellchecker did not recognize. " +
+            "Return ONLY a JSON array of objects for words that are GENUINE misspellings or typos: " +
+            '[{"word": string, "suggestion": string, "reason": string}]. ' +
+            "STRICTLY EXCLUDE every legitimate word: English (US or UK spelling), medical/clinical/anatomical/biomedical/Latin terms " +
+            "(e.g. mellitus, hyperglycaemia, preeclampsia, nulliparous, macrosomia, utero), drug names, statistical/method terms, " +
+            "acronyms/abbreviations, author/journal/place/organization names, and hyphenated compounds. " +
+            "If all words are legitimate, return [].",
+          user: JSON.stringify(uniqueWords.slice(0, 120)),
+          prefs: loadPrefs(),
+          signal: opts.signal ?? new AbortController().signal,
+          onText: () => {},
+        });
+        const matchArr = raw.match(/\[[\s\S]*\]/);
+        if (matchArr) {
+          const parsed = JSON.parse(matchArr[0]) as Array<{ word?: string; suggestion?: string; reason?: string }>;
+          if (Array.isArray(parsed)) {
+            for (const p of parsed) {
+              if (p.word && p.suggestion) {
+                verifiedTypos.set(p.word.toLowerCase(), { suggestion: p.suggestion, reason: p.reason || "Verified misspelling" });
+              }
+            }
+          }
+        }
+      } catch {
+        // On network/parse error, keep verifiedTypos empty so no legitimate term is falsely flagged.
+      }
+    }
+    const kept: GrammarIssue[] = [];
+    for (const iss of issues) {
+      if (!iss.isSpellingGuess) {
+        kept.push(iss);
+        continue;
+      }
+      const v = verifiedTypos.get(iss.match.toLowerCase());
+      if (v) {
+        kept.push({
+          ...iss,
+          category: "Verified Typo",
+          replacements: [v.suggestion],
+          explanation: v.reason,
+          isSpellingGuess: false,
+        });
+      } else {
+        filteredTermsCount++;
+      }
+    }
+    issues.length = 0;
+    issues.push(...kept);
+  }
 
   // Optional dynamic AI academic-register & cross-section consistency critique.
   if (opts.includeAiReview && PROXY && nonEmpty.length > 0 && !opts.signal?.aborted) {
@@ -279,6 +347,7 @@ export async function runDynamicGrammarCheck(
     language,
     checkedAt: new Date().toISOString(),
     warnings,
+    filteredTermsCount,
   };
 }
 
