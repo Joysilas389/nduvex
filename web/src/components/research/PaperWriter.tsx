@@ -745,7 +745,8 @@ export function PaperWriter() {
                               setCiteFillBusy(true);
                               setCiteFillProgress("Searching 7 databases for verified citations…");
                               try {
-                                const { fills, updatedLib } = await findVerifiedCitations(list, loadLibrary(), {
+                                const { fills, skipped, updatedLib } = await findVerifiedCitations(list, loadLibrary(), {
+                                  topic: d.plan.title || d.plan.question,
                                   maxItems: 6,
                                   onProgress: (_d, _t, label) => setCiteFillProgress(label),
                                 });
@@ -765,10 +766,10 @@ export function PaperWriter() {
                                     const fresh = [...sectionsOf(updatedDoc).entries()].filter(([k, v]) => !isRefs(k) && v.trim()).map(([k, v]) => ({ title: titleOf(k), text: v }));
                                     setOrigReport(runOriginalityReport(fresh, updatedLib, d.ai));
                                   }
-                                  note(`Added ${fills.length} verified citation${fills.length === 1 ? "" : "s"} from live databases`);
-                                  logAgent("research", "Filled verified citations", `Resolved ${replaced} [citation needed] markers from 7 live DBs`, "done", "research");
+                                  note(`Added ${fills.length} verified on-topic citation${fills.length === 1 ? "" : "s"}${skipped ? ` (${skipped} left [citation needed] — no strong match)` : ""}`);
+                                  logAgent("research", "Filled verified citations", `Resolved ${replaced} [citation needed] markers (${skipped} skipped for low relevance)`, "done", "research");
                                 } else {
-                                  note("No verified matches found for those claims");
+                                  note(`No strongly relevant papers found${skipped ? ` (${skipped} left [citation needed] honestly)` : ""}`);
                                 }
                               } catch {
                                 note("Verified citation search failed");
