@@ -7,7 +7,7 @@
   "license": "Apache-2.0",
   "scripts": {
     "wasm": "cd .. && cargo build -p nduvex-wasm --profile wasm --target wasm32-unknown-unknown && mkdir -p web/public && cp target/wasm32-unknown-unknown/wasm/nduvex_wasm.wasm web/public/nduvex.wasm",
-    "samples": "mkdir -p public/samples && cp ../testdata/clinical.csv ../testdata/genomics.csv ../testdata/orders.csv public/samples/",
+    "samples": "mkdir -p public/samples && cp ../testdata/clinical.csv ../testdata/genomics.csv ../testdata/clinical_trial.csv public/samples/",
     "dev": "vite",
     "preview": "vite preview",
     "typecheck": "tsc -b",
