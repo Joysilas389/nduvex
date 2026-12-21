@@ -129,14 +129,24 @@ export function Landing({ onFile, onNavigate }: { onFile: (f: File) => void; onN
               <i className="bi bi-cloud-arrow-up me-2" />Upload dataset
             </motion.button>
             {onNavigate && (
-              <motion.button
-                type="button"
-                className="btn btn-outline-primary btn-lg px-4"
-                whileTap={reduce ? undefined : { scale: 0.97 }}
-                onClick={() => onNavigate("research")}
-              >
-                <i className="bi bi-folder-plus me-2" />Start a study
-              </motion.button>
+              <>
+                <motion.button
+                  type="button"
+                  className="btn btn-outline-primary btn-lg px-4"
+                  whileTap={reduce ? undefined : { scale: 0.97 }}
+                  onClick={() => onNavigate("research")}
+                >
+                  <i className="bi bi-journal-plus me-2" />Start with a topic
+                </motion.button>
+                <motion.button
+                  type="button"
+                  className="btn btn-outline-secondary btn-lg px-3"
+                  whileTap={reduce ? undefined : { scale: 0.97 }}
+                  onClick={() => onNavigate("code")}
+                >
+                  <i className="bi bi-terminal me-2" />Open notebook
+                </motion.button>
+              </>
             )}
           </motion.div>
 

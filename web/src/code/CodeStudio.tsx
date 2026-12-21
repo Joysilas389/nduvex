@@ -4,7 +4,6 @@ import { AiAssist } from "../ai/AiAssist";
 import { PROXY } from "../ai/client";
 import { profileSummary } from "../ai/payloads";
 import type { CleanLog } from "../components/CleanView";
-import { NeedData } from "../components/NeedData";
 import { int } from "../format";
 import { useProject } from "../project/store";
 import type { DatasetProfile } from "../types";
@@ -117,7 +116,10 @@ export function CodeStudio({ p, file, onFile, onApply }: { p: DatasetProfile | n
     consumePendingCodeCell();
   }, [pendingCodeCell, consumePendingCodeCell]);
 
-  const data: Data | null = useMemo(() => (file ? { key: `${file.name}|${file.size}|${file.lastModified}`, file } : null), [file]);
+  const data: Data = useMemo(
+    () => (file ? { key: `${file.name}|${file.size}|${file.lastModified}`, file } : { key: "__scratch__", file: new File(["note\n"], "scratch.csv", { type: "text/csv" }) }),
+    [file],
+  );
   const nextId = () => Math.max(0, ...cells.map((c) => c.id)) + 1;
   const edit = (id: number, patch: Partial<Cell>) => setCells((cs) => cs.map((c) => (c.id === id ? { ...c, ...patch } : c)));
   const add = (lang: Lang, code = "", after?: number) => {
@@ -152,7 +154,7 @@ export function CodeStudio({ p, file, onFile, onApply }: { p: DatasetProfile | n
   };
 
   const run = async (c: Cell) => {
-    if (!data || runs[c.id]?.busy) return;
+    if (runs[c.id]?.busy) return;
     setActiveCellId(c.id);
     setRuns((r) => ({ ...r, [c.id]: { busy: true, result: r[c.id]?.result } }));
     const result = await runtime(c.lang).run(c.code, data);
@@ -167,12 +169,11 @@ export function CodeStudio({ p, file, onFile, onApply }: { p: DatasetProfile | n
   };
 
   const useTable = async (c: Cell, t: Table) => {
-    if (!p || !file) return;
     const csv = await runtime(c.lang).csv(t.ref);
-    const stem = file.name.replace(/\.[^.]+$/, "").replace(/\.(cleaned|code)(-\d+)?$/, "");
+    const stem = (file?.name ?? "notebook").replace(/\.[^.]+$/, "").replace(/\.(cleaned|code)(-\d+)?$/, "");
     const f = new File([csv], `${stem}.code.csv`, { type: "text/csv" });
     onApply(f, {
-      at: new Date().toISOString(), source: p.source.name, fingerprint: p.source.fingerprint, rows_in: p.rows, rows_out: t.total,
+      at: new Date().toISOString(), source: p?.source.name ?? "notebook", fingerprint: p?.source.fingerprint ?? "scratch", rows_in: p?.rows ?? 0, rows_out: t.total,
       steps: [{ step: { op: "code", lang: meta(c.lang).name, code: c.code }, summary: `Ran ${meta(c.lang).name} code in the Code studio`, changed: t.total, examples: [], warnings: [] }],
     });
   };
@@ -185,7 +186,7 @@ export function CodeStudio({ p, file, onFile, onApply }: { p: DatasetProfile | n
     if (!kind) return;
     const stem = (file?.name ?? "nduvex").replace(/\.[^.]+$/, "");
     if (kind === "md") {
-      const md = [`# NDUVEX Notebook — ${file?.name ?? "dataset"}`, "", ...cells.flatMap((c, i) => [`## Cell ${i + 1} (${meta(c.lang).name})`, "", "```" + c.lang, c.code, "```", ""])].join("\n");
+      const md = [`# NDUVEX Notebook — ${file?.name ?? "Scratchpad"}`, "", ...cells.flatMap((c, i) => [`## Cell ${i + 1} (${meta(c.lang).name})`, "", "```" + c.lang, c.code, "```", ""])].join("\n");
       downloadBlob(md, `${stem}-notebook.md`, "text/markdown");
     } else if (kind === "py") {
       const py = cells.filter((c) => c.lang === "python").map((c, i) => `# %% Cell ${i + 1}\n${c.code}`).join("\n\n");
@@ -212,20 +213,32 @@ export function CodeStudio({ p, file, onFile, onApply }: { p: DatasetProfile | n
     if (asset) sendAssetToPaper(asset.id, "Results", asset.caption);
   };
 
-  if (!p || !file) return <NeedData tool="The Code studio" onFile={onFile} />;
   const anyBusy = Object.values(runs).some((r) => r.busy);
 
   return (
     <div className="row g-3">
-      {/* Left sidebar: data, runtimes, click-to-insert columns */}
+      {/* Left sidebar: optional data, runtimes, click-to-insert columns */}
       <div className="col-lg-3">
         <div className="card nd-card">
           <div className="card-body">
             <div className="small text-body-secondary mb-1">Working data</div>
-            <div className="fw-semibold text-break">{file.name}</div>
-            <div className="small text-body-secondary mb-3">
-              <span className="num">{int(p.rows)}</span> rows · <span className="num">{int(p.columns.length)}</span> columns
-            </div>
+            {p && file ? (
+              <>
+                <div className="fw-semibold text-break">{file.name}</div>
+                <div className="small text-body-secondary mb-3">
+                  <span className="num">{int(p.rows)}</span> rows · <span className="num">{int(p.columns.length)}</span> columns
+                </div>
+              </>
+            ) : (
+              <div className="mb-3">
+                <div className="fw-semibold">No dataset attached</div>
+                <div className="small text-body-secondary mb-2">Write and run Python, R or SQL freely. Attach a CSV/Excel file anytime to analyse it as <code>df</code> or <code>data</code>.</div>
+                <label className="btn btn-outline-primary btn-sm w-100 mb-0">
+                  <i className="bi bi-paperclip me-1" />Attach dataset (optional)
+                  <input type="file" hidden accept=".csv,.tsv,.txt,.xlsx,.xlsm" onChange={(e) => { const f = e.target.files?.[0]; if (f) onFile(f); e.target.value = ""; }} />
+                </label>
+              </div>
+            )}
             <ul className="list-unstyled small mb-0 d-grid gap-2">
               {LANGS.map((l) => (
                 <li key={l.key} className="d-flex align-items-center gap-2">
@@ -239,25 +252,27 @@ export function CodeStudio({ p, file, onFile, onApply }: { p: DatasetProfile | n
           </div>
         </div>
 
-        <details className="card nd-card mt-3 code-cols" open={p.columns.length <= 16}>
-          <summary className="card-body py-2 small fw-semibold d-flex align-items-center justify-content-between">
-            <span><i className="bi bi-layout-three-columns me-1 text-primary" />Columns ({p.columns.length})</span>
-            <span className="text-body-secondary fw-normal" style={{ fontSize: "0.72rem" }}>tap to insert</span>
-          </summary>
-          <div className="px-3 pb-3 d-flex flex-wrap gap-1">
-            {p.columns.map((c) => (
-              <button
-                key={c.index}
-                type="button"
-                className="btn btn-sm btn-light border py-0 px-2 font-monospace nd-col-chip"
-                title={`Click to insert ${c.name}`}
-                onClick={() => insertColumn(c.name)}
-              >
-                {c.name}
-              </button>
-            ))}
-          </div>
-        </details>
+        {p && (
+          <details className="card nd-card mt-3 code-cols" open={p.columns.length <= 16}>
+            <summary className="card-body py-2 small fw-semibold d-flex align-items-center justify-content-between">
+              <span><i className="bi bi-layout-three-columns me-1 text-primary" />Columns ({p.columns.length})</span>
+              <span className="text-body-secondary fw-normal" style={{ fontSize: "0.72rem" }}>tap to insert</span>
+            </summary>
+            <div className="px-3 pb-3 d-flex flex-wrap gap-1">
+              {p.columns.map((c) => (
+                <button
+                  key={c.index}
+                  type="button"
+                  className="btn btn-sm btn-light border py-0 px-2 font-monospace nd-col-chip"
+                  title={`Click to insert ${c.name}`}
+                  onClick={() => insertColumn(c.name)}
+                >
+                  {c.name}
+                </button>
+              ))}
+            </div>
+          </details>
+        )}
 
         <p className="small text-body-secondary mt-3 mb-0">
           <i className="bi bi-lock-fill me-1" />Runs 100% in this browser. Languages download once and cache locally.
@@ -353,7 +368,7 @@ export function CodeStudio({ p, file, onFile, onApply }: { p: DatasetProfile | n
             task="write code"
             compact
             system={`Write code for a notebook cell that works on the researcher's dataset, from what they ask for below the dataset profile. Python: the data is the pandas DataFrame df; pandas, numpy, scipy, statsmodels and matplotlib are available; no internet and no other packages. R: the data is the data frame df; base R and its recommended packages only. SQL: DuckDB dialect; the data is the table data. Use only column names that appear in the profile. Reply with the code only, in one fenced block whose first line is \`\`\`python, \`\`\`r or \`\`\`sql, with short comments inside the code. If the request is unclear, choose the simplest reading and say so in a comment. Never drop or overwrite rows silently: make a new object and show it.`}
-            build={() => `${profileSummary(p)}\n\nLanguage: ${meta(lastLang).name} (unless I ask for another)\nWhat I want the code to do: [describe it here]`}
+            build={() => `${p ? profileSummary(p) : "No dataset attached (standalone notebook scratchpad)."}\n\nLanguage: ${meta(lastLang).name} (unless I ask for another)\nWhat I want the code to do: [describe it here]`}
             uses={[{ label: "Put in a new cell", icon: "bi-plus-square", run: (t) => { const x = fromReply(t, lastLang); add(x.lang, x.code); } }]}
           />
         )}
