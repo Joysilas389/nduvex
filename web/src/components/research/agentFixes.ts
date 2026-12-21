@@ -256,48 +256,49 @@ export function fillKnownBlanksHtml(
   let out = html;
   let filled = 0;
 
-  const swap = (re: RegExp, replacement: string) => {
-    out = out.replace(re, () => {
+  const swap = (re: RegExp, fn: (...m: string[]) => string) => {
+    out = out.replace(re, (...args) => {
       filled++;
-      return replacement;
+      return fn(...args);
     });
   };
+  const mk = (s: string) => `<mark>${s}</mark>`;
 
   // Database counts & names
-  swap(/(?![^<]*>)\[blank\](\s+electronic databases)/gi, `${facts.dbCount}$1`);
-  swap(/(?![^<]*>)\(MEDLINE,\s*Embase,\s*CINAHL,\s*\[blank\]\)/gi, `(${facts.dbNames})`);
-  swap(/(?![^<]*>)(trial and grey literature sources\s*\()\[blank\](\))/gi, `$1ClinicalTrials.gov$2`);
+  swap(/(?![^<]*>)\[blank\](\s+electronic databases)/gi, (_m, tail) => `${mk(String(facts.dbCount))}${tail}`);
+  swap(/(?![^<]*>)\(MEDLINE,\s*Embase,\s*CINAHL,\s*\[blank\]\)/gi, () => `(${mk(facts.dbNames)})`);
+  swap(/(?![^<]*>)(trial and grey literature sources\s*\()\[blank\](\))/gi, (_m, pre, post) => `${pre}${mk("ClinicalTrials.gov")}${post}`);
 
   // Search date
-  swap(/(?![^<]*>)\[(?:date of last search|last search date|search date|date)\]/gi, facts.searchDate);
+  swap(/(?![^<]*>)\[(?:date of last search|last search date|search date|date)\]/gi, () => mk(facts.searchDate));
 
   // Saved library / included studies counts where unambiguously matched
   if (facts.includedCount > 0) {
-    swap(/(?![^<]*>)\[number\](\s+studies\s+(?:were\s+)?included)/gi, `${facts.includedCount}$1`);
+    swap(/(?![^<]*>)\[number\](\s+studies\s+(?:were\s+)?included)/gi, (_m, tail) => `${mk(String(facts.includedCount))}${tail}`);
   }
   if (facts.screenedCount > 0) {
-    swap(/(?![^<]*>)\[number\](\s+records\s+(?:were\s+)?screened)/gi, `${facts.screenedCount}$1`);
+    swap(/(?![^<]*>)\[number\](\s+records\s+(?:were\s+)?screened)/gi, (_m, tail) => `${mk(String(facts.screenedCount))}${tail}`);
   }
   if (facts.excludedCount > 0) {
-    swap(/(?![^<]*>)\[number\](\s+records\s+(?:were\s+)?excluded)/gi, `${facts.excludedCount}$1`);
+    swap(/(?![^<]*>)\[number\](\s+records\s+(?:were\s+)?excluded)/gi, (_m, tail) => `${mk(String(facts.excludedCount))}${tail}`);
   }
   if (facts.libCount > 0) {
-    swap(/(?![^<]*>)\[number\](\s+records\s+identified)/gi, `${facts.libCount}$1`);
+    swap(/(?![^<]*>)\[number\](\s+records\s+identified)/gi, (_m, tail) => `${mk(String(facts.libCount))}${tail}`);
   }
 
   // Known study framing details
   if (facts.population) {
-    swap(/(?![^<]*>)\[population\]/gi, facts.population);
+    swap(/(?![^<]*>)\[population\]/gi, () => mk(facts.population!));
   }
   if (facts.outcome) {
-    swap(/(?![^<]*>)\[outcome\]/gi, facts.outcome);
+    swap(/(?![^<]*>)\[outcome\]/gi, () => mk(facts.outcome!));
   }
   if (facts.exposure) {
-    swap(/(?![^<]*>)\[exposure\]/gi, facts.exposure);
+    swap(/(?![^<]*>)\[exposure\]/gi, () => mk(facts.exposure!));
   }
 
   // Information specialist / librarian role marker if left blank
-  swap(/(?![^<]*>)\[name\/role,\s*blank\]/gi, "(automated federated search executed in NDUVEX)");
+  swap(/(?![^<]*>)\[name\/role,\s*blank\]/gi, () => mk("(automated federated search executed in NDUVEX)"));
 
   return { html: out, filled };
 }
@@ -427,6 +428,26 @@ export async function fillAllHighlightedWithAi(
     }
   }
 
+  /** Highlight only the changed word span between oldPlain and newText in yellow <mark> tags. */
+  const highlightDiffHtml = (oldText: string, newText: string): string => {
+    const oldW = oldText.trim().split(/\s+/).filter(Boolean);
+    const newW = newText.trim().split(/\s+/).filter(Boolean);
+    if (!newW.length) return "";
+    let p = 0;
+    while (p < oldW.length && p < newW.length && oldW[p] === newW[p]) p++;
+    let s = 0;
+    while (s < oldW.length - p && s < newW.length - p && oldW[oldW.length - 1 - s] === newW[newW.length - 1 - s]) s++;
+    const prefix = newW.slice(0, p).join(" ");
+    const changed = newW.slice(p, newW.length - s).join(" ");
+    const suffix = s > 0 ? newW.slice(newW.length - s).join(" ") : "";
+    if (!changed) return escHtml(newText);
+    return [
+      prefix ? escHtml(prefix) : "",
+      `<mark>${escHtml(changed)}</mark>`,
+      suffix ? escHtml(suffix) : "",
+    ].filter(Boolean).join(" ");
+  };
+
   // Rebuild HTML from back to front so character offsets stay exact.
   let out = html;
   let updatedBlocks = 0;
@@ -434,7 +455,7 @@ export async function fillAllHighlightedWithAi(
     const newText = replacements.get(i);
     if (!newText) continue;
     const blk = blocks[i];
-    out = out.slice(0, blk.start) + blk.open + escHtml(newText) + blk.close + out.slice(blk.end);
+    out = out.slice(0, blk.start) + blk.open + highlightDiffHtml(blk.plain, newText) + blk.close + out.slice(blk.end);
     updatedBlocks++;
   }
 
