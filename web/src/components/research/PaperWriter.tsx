@@ -111,6 +111,8 @@ export function PaperWriter() {
   const [gramErr, setGramErr] = useState("");
   const [gramReport, setGramReport] = useState<GrammarReport | null>(null);
   const [fixingKey, setFixingKey] = useState("");
+  const [fixAllBusy, setFixAllBusy] = useState("");
+  const [fixAllProgress, setFixAllProgress] = useState("");
   const [citeFillBusy, setCiteFillBusy] = useState(false);
   const [citeFillProgress, setCiteFillProgress] = useState("");
   const [citeFills, setCiteFills] = useState<CitationFillResult[] | null>(null);
@@ -580,7 +582,44 @@ export function PaperWriter() {
                                   <i className="bi bi-check2-all me-1" />Apply all top suggestions
                                 </button>
                               )}
+                              {PROXY && ed && gramReport.issues.length > 0 && (
+                                <button type="button" className="btn btn-primary btn-sm py-0 px-2" disabled={!!fixAllBusy} onClick={async () => {
+                                  setFixAllBusy("grammar");
+                                  let html = ed.getHTML();
+                                  let count = 0;
+                                  const fixedIds = new Set<string>();
+                                  const targets = gramReport.issues.slice(0, 20);
+                                  try {
+                                    for (let i = 0; i < targets.length; i++) {
+                                      const g = targets[i];
+                                      setFixAllProgress(`Fixing grammar ${i + 1}/${targets.length}…`);
+                                      const rep = g.replacements[0] || await fixGrammarWithAi(g.match, g.explanation, g.excerpt);
+                                      const res = applySingleReplacement(html, g.match, rep);
+                                      if (res.applied) { html = res.html; count++; fixedIds.add(g.id); }
+                                    }
+                                    if (count > 0) {
+                                      ed.commands.setContent(html);
+                                      setD((x) => ({ ...x, doc: ed.getJSON() }));
+                                      setGramReport((prev) => prev ? { ...prev, issues: prev.issues.filter((i) => !fixedIds.has(i.id)) } : prev);
+                                      note(`Fixed ${count} grammar issue${count === 1 ? "" : "s"} with AI`);
+                                      logAgent("research", "Fix all grammar (AI)", `Fixed ${count} of ${targets.length} findings in manuscript`, "done", "research");
+                                    } else {
+                                      note("No exact text matches could be auto-replaced");
+                                    }
+                                  } catch (e) {
+                                    note(e instanceof Error ? e.message : "Batch grammar fix failed");
+                                  } finally {
+                                    setFixAllBusy("");
+                                    setFixAllProgress("");
+                                  }
+                                }}>
+                                  {fixAllBusy === "grammar" ? <><span className="spinner-border spinner-border-sm me-1" aria-hidden="true" />Fixing…</> : <><i className="bi bi-stars me-1" />Fix all with AI</>}
+                                </button>
+                              )}
                             </div>
+                            {fixAllBusy === "grammar" && fixAllProgress && (
+                              <div className="text-primary mb-2"><span className="spinner-border spinner-border-sm me-1" aria-hidden="true" />{fixAllProgress}</div>
+                            )}
                             {gramReport.issues.length === 0 ? (
                               <div className="text-success">No grammar, spelling, punctuation, or academic-style issues reported by {gramReport.enginesUsed.join(" + ") || "the linguistic engine"}.</div>
                             ) : (
@@ -730,9 +769,49 @@ export function PaperWriter() {
                           <span className={`badge ${origReport.citationNeededCount ? "text-bg-secondary" : "text-bg-success-subtle text-success-emphasis"}`}>[citation needed]: {origReport.citationNeededCount}</span>
                           <span className={`badge ${origReport.blankCount ? "text-bg-secondary" : "text-bg-success-subtle text-success-emphasis"}`}>[blank]: {origReport.blankCount}</span>
                           {origReport.uncitedNumericCount > 0 && <span className="badge text-bg-danger-subtle text-danger-emphasis">Uncited numbers: {origReport.uncitedNumericCount}</span>}
+                          {PROXY && ed && origReport.hits.some((h) => h.kind !== "citation") && (
+                            <button type="button" className="btn btn-primary btn-sm py-0 px-2 ms-auto" disabled={!!fixAllBusy} onClick={async () => {
+                              setFixAllBusy("orig");
+                              let html = ed.getHTML();
+                              let count = 0;
+                              const seen = new Set<string>();
+                              const targets = origReport.hits.filter((h) => {
+                                if (h.kind === "citation" || seen.has(h.sentence)) return false;
+                                seen.add(h.sentence);
+                                return true;
+                              }).slice(0, 12);
+                              try {
+                                for (let i = 0; i < targets.length; i++) {
+                                  const h = targets[i];
+                                  setFixAllProgress(`Paraphrasing overlap ${i + 1}/${targets.length}…`);
+                                  const rewritten = await paraphraseWithAi(h.sentence, h.note || "Paraphrase in original scholarly wording");
+                                  const res = applySingleReplacement(html, h.sentence, rewritten);
+                                  if (res.applied) { html = res.html; count++; }
+                                }
+                                if (count > 0) {
+                                  ed.commands.setContent(html);
+                                  const updatedDoc = ed.getJSON();
+                                  setD((x) => ({ ...x, doc: updatedDoc }));
+                                  const fresh = [...sectionsOf(updatedDoc).entries()].filter(([k, v]) => !isRefs(k) && v.trim()).map(([k, v]) => ({ title: titleOf(k), text: v }));
+                                  setOrigReport(runOriginalityReport(fresh, loadLibrary(), d.ai));
+                                  note(`Paraphrased ${count} flagged sentence${count === 1 ? "" : "s"}`);
+                                  logAgent("research", "Fix all originality overlaps (AI)", `Paraphrased ${count} of ${targets.length} flagged sentences`, "done", "research");
+                                } else {
+                                  note("No exact sentences could be auto-replaced");
+                                }
+                              } catch (e) {
+                                note(e instanceof Error ? e.message : "Batch paraphrase failed");
+                              } finally {
+                                setFixAllBusy("");
+                                setFixAllProgress("");
+                              }
+                            }}>
+                              {fixAllBusy === "orig" ? <><span className="spinner-border spinner-border-sm me-1" aria-hidden="true" />Fixing…</> : <><i className="bi bi-stars me-1" />Fix all with AI</>}
+                            </button>
+                          )}
                         </div>
-                        {(liveOrigProgress || citeFillProgress) && (
-                          <div className="text-primary mb-2"><span className="spinner-border spinner-border-sm me-1" aria-hidden="true" />{citeFillProgress || liveOrigProgress}</div>
+                        {(liveOrigProgress || citeFillProgress || (fixAllBusy === "orig" && fixAllProgress)) && (
+                          <div className="text-primary mb-2"><span className="spinner-border spinner-border-sm me-1" aria-hidden="true" />{citeFillProgress || liveOrigProgress || fixAllProgress}</div>
                         )}
                         {citeFills && citeFills.length > 0 && (
                           <div className="alert alert-success-subtle border border-success-subtle py-1 px-2 mb-2">
@@ -800,9 +879,47 @@ export function PaperWriter() {
                         {liveOrigErr && <div className="alert alert-danger py-1 px-2 mt-2 mb-0">{liveOrigErr}</div>}
                         {liveOrigMeta && liveOrigHits && (
                           <div className="border-top mt-2 pt-2">
-                            <div className="fw-semibold mb-1">
-                              Live 7-database evidence check ({liveOrigMeta.checkedSentences} informative sentences vs {liveOrigMeta.papersCompared} retrieved papers)
+                            <div className="d-flex flex-wrap align-items-center gap-2 mb-1">
+                              <span className="fw-semibold">
+                                Live 7-database evidence check ({liveOrigMeta.checkedSentences} informative sentences vs {liveOrigMeta.papersCompared} retrieved papers)
+                              </span>
+                              {PROXY && ed && liveOrigHits.length > 0 && (
+                                <button type="button" className="btn btn-primary btn-sm py-0 px-2 ms-auto" disabled={!!fixAllBusy} onClick={async () => {
+                                  setFixAllBusy("live");
+                                  let html = ed.getHTML();
+                                  let count = 0;
+                                  const fixedIdx = new Set<number>();
+                                  try {
+                                    for (let i = 0; i < liveOrigHits.length; i++) {
+                                      const lh = liveOrigHits[i];
+                                      setFixAllProgress(`Rewriting live match ${i + 1}/${liveOrigHits.length}…`);
+                                      const rewritten = await paraphraseWithAi(lh.sentence, `Reduce overlap with “${lh.matchedTitle}” (${lh.matchedPhrase || lh.sharedTerms.join(", ")})`);
+                                      const res = applySingleReplacement(html, lh.sentence, rewritten);
+                                      if (res.applied) { html = res.html; count++; fixedIdx.add(i); }
+                                    }
+                                    if (count > 0) {
+                                      ed.commands.setContent(html);
+                                      setD((x) => ({ ...x, doc: ed.getJSON() }));
+                                      setLiveOrigHits((prev) => prev ? prev.filter((_, idx) => !fixedIdx.has(idx)) : prev);
+                                      note(`Paraphrased ${count} live match${count === 1 ? "" : "es"}`);
+                                      logAgent("research", "Fix all live originality matches (AI)", `Paraphrased ${count} of ${liveOrigHits.length} live 7-DB matches`, "done", "research");
+                                    } else {
+                                      note("No exact sentences could be auto-replaced");
+                                    }
+                                  } catch (e) {
+                                    note(e instanceof Error ? e.message : "Batch live rewrite failed");
+                                  } finally {
+                                    setFixAllBusy("");
+                                    setFixAllProgress("");
+                                  }
+                                }}>
+                                  {fixAllBusy === "live" ? <><span className="spinner-border spinner-border-sm me-1" aria-hidden="true" />Fixing…</> : <><i className="bi bi-stars me-1" />Fix all with AI</>}
+                                </button>
+                              )}
                             </div>
+                            {fixAllBusy === "live" && fixAllProgress && (
+                              <div className="text-primary mb-2"><span className="spinner-border spinner-border-sm me-1" aria-hidden="true" />{fixAllProgress}</div>
+                            )}
                             {liveOrigHits.length === 0 ? (
                               <div className="text-success">No verbatim or high lexical-overlap matches found across the retrieved literature.</div>
                             ) : (
