@@ -327,4 +327,122 @@ export function extractPendingBlanks(plainText: string, max = 15): PendingBlank[
   return out;
 }
 
+const HIGHLIGHT_RE = /\[(?![@\d\]])[^\]]{1,120}\]/;
+
+/**
+ * Count every yellow-highlighted bracket placeholder in plain text
+ * (matching DocEditor's exact rule: every [...] except [@key] and numeric [1,2]).
+ */
+export function countHighlightedPlaceholders(text: string): number {
+  const re = /\[(?![@\d\]])[^\]]{1,120}\]/g;
+  return (text.match(re) ?? []).length;
+}
+
+/**
+ * Resolve ALL yellow-highlighted placeholders in the live editor HTML in fast AI batches.
+ * Grounded strictly in verified workspace facts + saved Source Library abstracts.
+ * Never fabricates patient counts, registration IDs, p-values, or fake citations:
+ * where data genuinely do not exist yet, writes clean honest academic prose without brackets
+ * and returns a count of resolved blocks.
+ */
+export async function fillAllHighlightedWithAi(
+  html: string,
+  opts: {
+    contextFacts: string;
+    librarySummary: string;
+    signal?: AbortSignal;
+    onProgress?: (done: number, total: number, label: string) => void;
+  },
+): Promise<{ html: string; updatedBlocks: number; remaining: number }> {
+  if (!PROXY) throw new Error("NDUVEX AI proxy is not configured on this site.");
+
+  const blockRe = /(<(?:p|li)[^>]*>)([\s\S]*?)(<\/(?:p|li)>)/gi;
+  const blocks: { full: string; open: string; inner: string; close: string; plain: string; start: number; end: number }[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = blockRe.exec(html)) !== null) {
+    const plain = m[2].replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+    if (HIGHLIGHT_RE.test(plain)) {
+      blocks.push({ full: m[0], open: m[1], inner: m[2], close: m[3], plain, start: m.index, end: m.index + m[0].length });
+    }
+  }
+
+  if (!blocks.length) return { html, updatedBlocks: 0, remaining: 0 };
+
+  const BATCH = 4;
+  const replacements = new Map<number, string>();
+
+  const escHtml = (s: string) =>
+    s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+  const totalBatches = Math.ceil(blocks.length / BATCH);
+  for (let b = 0; b < totalBatches; b++) {
+    if (opts.signal?.aborted) break;
+    const slice = blocks.slice(b * BATCH, b * BATCH + BATCH);
+    opts.onProgress?.(b, totalBatches, `AI filling blanks (batch ${b + 1}/${totalBatches} · ${slice.length} passages)…`);
+
+    const payload = slice.map((blk, i) => ({ index: i, text: blk.plain }));
+    const system =
+      "You are an exact, scientifically honest academic editor completing bracketed placeholders " +
+      "(such as [blank], [date of last search], [number], [estimate], [citation needed], [tool], [name/role, blank], etc.) " +
+      "in a manuscript draft.\n\n" +
+      "STRICT ACCURACY RULES:\n" +
+      "1. Use ONLY the verified workspace facts and saved Source Library abstracts provided below.\n" +
+      "2. Replace EVERY bracketed placeholder [...] (EXCEPT [@key] citations, which you MUST keep intact!).\n" +
+      "3. NEVER invent or fabricate sample sizes, patient counts, pooled effect sizes, confidence intervals, p-values, I², " +
+      "PROSPERO/registration IDs, ethics approval numbers, author names, or fake citations.\n" +
+      "4. For genuinely unknown study-specific data not in the facts below, write clean, honest, submission-ready academic prose " +
+      "WITHOUT square brackets (e.g., 'not prospectively registered', 'pending final pooled extraction', 'not applicable for a secondary analysis of published studies', " +
+      "'to be reported following full-text synthesis', 'consensus discussion with a senior reviewer if needed').\n" +
+      "5. For methodological blanks that follow standard reporting guidelines (e.g. risk-of-bias tool for a systematic review of observational studies), " +
+      "state standard appropriate phrasing clearly (e.g., 'Newcastle–Ottawa Scale for observational studies or RoB 2 for trials').\n" +
+      "6. Return ONLY a valid JSON array with the exact same indices: " +
+      '[{"index": 0, "text": "clean rewritten paragraph with zero remaining [...] except [@key] citations"}]. ' +
+      "No markdown (** or #), no commentary.";
+
+    const user =
+      `Verified workspace facts:\n${opts.contextFacts}\n\n` +
+      `Saved Source Library papers (cite ONLY these [@key] keys when relevant):\n${opts.librarySummary || "(none)"}\n\n` +
+      `Passages to complete:\n${JSON.stringify(payload)}`;
+
+    try {
+      const raw = await ask({
+        system,
+        user,
+        prefs: loadPrefs(),
+        signal: opts.signal ?? new AbortController().signal,
+        onText: () => {},
+      });
+      const arrMatch = raw.match(/\[[\s\S]*\]/);
+      if (!arrMatch) continue;
+      const parsed = JSON.parse(arrMatch[0]) as Array<{ index?: number; text?: string }>;
+      if (!Array.isArray(parsed)) continue;
+      for (const item of parsed) {
+        if (typeof item.index === "number" && typeof item.text === "string" && item.text.trim()) {
+          const clean = item.text.replace(/\*\*/g, "").replace(/^#+\s*/gm, "").trim();
+          replacements.set(b * BATCH + item.index, clean);
+        }
+      }
+    } catch {
+      // Skip batch if AI request fails; keep original text untouched.
+    }
+  }
+
+  // Rebuild HTML from back to front so character offsets stay exact.
+  let out = html;
+  let updatedBlocks = 0;
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const newText = replacements.get(i);
+    if (!newText) continue;
+    const blk = blocks[i];
+    out = out.slice(0, blk.start) + blk.open + escHtml(newText) + blk.close + out.slice(blk.end);
+    updatedBlocks++;
+  }
+
+  const remainingPlain = out.replace(/<[^>]+>/g, " ");
+  const remaining = countHighlightedPlaceholders(remainingPlain);
+  opts.onProgress?.(totalBatches, totalBatches, "Done");
+  return { html: out, updatedBlocks, remaining };
+}
+
+
 
