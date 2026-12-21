@@ -1,17 +1,23 @@
-// Agentic local grammar, spelling & academic-style checker.
-// Runs 100% in this browser with instant feedback and safe one-click auto-fixes.
+// Dynamic, evidence-grounded grammar & academic-style agent.
+// Zero pre-written typo, wordiness, contraction, or passive-voice regex lists.
+// Every finding comes dynamically from:
+//   1. LanguageTool live linguistic engine (https://api.languagetool.org/v2/check)
+//   2. Optional NDUVEX AI deep academic review (when VITE_AI_PROXY is configured)
 
-export type GrammarKind = "typo" | "repeat" | "spacing" | "concise" | "tone" | "length" | "punctuation";
+import { ask, loadPrefs, PROXY } from "../../ai/client";
+
+export type GrammarLang = "en-US" | "en-GB" | "auto";
 
 export type GrammarIssue = {
   id: string;
   section: string;
-  kind: GrammarKind;
+  engine: "LanguageTool" | "NDUVEX AI";
+  category: string;
+  ruleId: string;
   match: string;
-  suggestion: string;
+  replacements: string[];
   explanation: string;
   excerpt: string;
-  autoFix?: boolean;
 };
 
 export type GrammarReport = {
@@ -19,210 +25,230 @@ export type GrammarReport = {
   wordsChecked: number;
   sentencesChecked: number;
   avgWordsPerSentence: number;
-  passiveCount: number;
-  safeFixCount: number;
+  enginesUsed: string[];
+  language: GrammarLang;
+  checkedAt: string;
+  warnings: string[];
 };
 
-const TYPOS: [RegExp, string, string][] = [
-  [/\brecieve(d|s)?\b/gi, "receive", "Misspelling"],
-  [/\boccured\b/gi, "occurred", "Misspelling (double r)"],
-  [/\bseperate(ly|d)?\b/gi, "separate", "Misspelling"],
-  [/\bteh\b/gi, "the", "Typo"],
-  [/\bdefinately\b/gi, "definitely", "Misspelling"],
-  [/\baccomodate\b/gi, "accommodate", "Misspelling (double c, double m)"],
-  [/\benviroment(al)?\b/gi, "environment", "Misspelling"],
-  [/\bstatisical\b/gi, "statistical", "Misspelling"],
-  [/\bsignficant(ly)?\b/gi, "significant", "Misspelling"],
-  [/\bexistance\b/gi, "existence", "Misspelling"],
-  [/\bcomparision\b/gi, "comparison", "Misspelling"],
-  [/\bindependant\b/gi, "independent", "Misspelling"],
-  [/\bprevelance\b/gi, "prevalence", "Misspelling"],
-  [/\bmortalitiy\b/gi, "mortality", "Misspelling"],
-  [/\banaylsis\b/gi, "analysis", "Misspelling"],
-  [/\bstudys\b/gi, "studies", "Plural spelling"],
-  [/\buntill\b/gi, "until", "Misspelling"],
-  [/\bwether\b/gi, "whether", "Possible confusable (weather/whether)"],
-];
+type LtMatch = {
+  message: string;
+  shortMessage?: string;
+  offset: number;
+  length: number;
+  replacements: { value: string }[];
+  context: { text: string; offset: number; length: number };
+  rule: { id: string; description?: string; category?: { id: string; name: string } };
+};
 
-const WORDY: [RegExp, string, string][] = [
-  [/\bin order to\b/gi, "to", "Tighter academic phrasing"],
-  [/\bdue to the fact that\b/gi, "because", "Tighter academic phrasing"],
-  [/\ba large number of\b/gi, "many", "Tighter academic phrasing"],
-  [/\bat this point in time\b/gi, "now", "Tighter academic phrasing"],
-  [/\bin spite of the fact that\b/gi, "although", "Tighter academic phrasing"],
-  [/\bfor the purpose of\b/gi, "for", "Tighter academic phrasing"],
-  [/\bwith regard to\b/gi, "regarding", "Tighter academic phrasing"],
-  [/\butili[sz]e(d|s)?\b/gi, "use", "Plain verb preferred in journals"],
-  [/\bprior to\b/gi, "before", "Plain preposition preferred"],
-  [/\bsubsequent to\b/gi, "after", "Plain preposition preferred"],
-];
+type LtResponse = {
+  matches?: LtMatch[];
+  language?: { code?: string; name?: string };
+};
 
-const CONTRACTIONS: [RegExp, string][] = [
-  [/\bdon['’]t\b/gi, "do not"],
-  [/\bcan['’]t\b/gi, "cannot"],
-  [/\bwon['’]t\b/gi, "will not"],
-  [/\bisn['’]t\b/gi, "is not"],
-  [/\bwasn['’]t\b/gi, "was not"],
-  [/\baren['’]t\b/gi, "are not"],
-  [/\bweren['’]t\b/gi, "were not"],
-  [/\bdidn['’]t\b/gi, "did not"],
-  [/\bdoesn['’]t\b/gi, "does not"],
-  [/\bhaven['’]t\b/gi, "have not"],
-  [/\bhasn['’]t\b/gi, "has not"],
-  [/\bit['’]s\b/gi, "it is"],
-];
+const LT_ENDPOINT = "https://api.languagetool.org/v2/check";
+const MAX_CHUNK = 12000;
 
-const PASSIVE_RE = /\b(is|are|was|were|be|been|being)\s+\w+(ed|en)\s+by\b/gi;
-
-function snippetAt(text: string, idx: number, len: number): string {
-  const start = Math.max(0, idx - 28);
-  const end = Math.min(text.length, idx + len + 28);
-  return `${start > 0 ? "…" : ""}${text.slice(start, end).trim()}${end < text.length ? "…" : ""}`;
+function splitChunks(text: string, maxLen = MAX_CHUNK): { text: string; offset: number }[] {
+  if (text.length <= maxLen) return [{ text, offset: 0 }];
+  const out: { text: string; offset: number }[] = [];
+  let pos = 0;
+  while (pos < text.length) {
+    let end = Math.min(text.length, pos + maxLen);
+    if (end < text.length) {
+      const nl = text.lastIndexOf("\n", end);
+      const sp = text.lastIndexOf(" ", end);
+      if (nl > pos + maxLen * 0.5) end = nl + 1;
+      else if (sp > pos + maxLen * 0.5) end = sp + 1;
+    }
+    out.push({ text: text.slice(pos, end), offset: pos });
+    pos = end;
+  }
+  return out;
 }
 
-export function runGrammarReport(sections: { title: string; text: string }[]): GrammarReport {
-  const issues: GrammarIssue[] = [];
+function basicCounts(sections: { title: string; text: string }[]) {
   let wordsChecked = 0;
   let sentencesChecked = 0;
-  let passiveCount = 0;
-  let seq = 0;
-  const push = (i: Omit<GrammarIssue, "id">) => issues.push({ ...i, id: `g_${++seq}` });
-
-  for (const sec of sections) {
-    const t = sec.text;
-    const words = t.trim().split(/\s+/).filter(Boolean);
-    wordsChecked += words.length;
-    const sents = t.split(/(?<=[.!?])\s+/).map((x) => x.trim()).filter(Boolean);
-    sentencesChecked += sents.length;
-    passiveCount += (t.match(PASSIVE_RE) ?? []).length;
-
-    // 1. Repeated consecutive words
-    const repRe = /\b([a-z]{2,})\s+\1\b/gi;
-    let m: RegExpExecArray | null;
-    while ((m = repRe.exec(t)) !== null) {
-      push({
-        section: sec.title,
-        kind: "repeat",
-        match: m[0],
-        suggestion: m[1],
-        explanation: "Repeated consecutive word",
-        excerpt: snippetAt(t, m.index, m[0].length),
-        autoFix: true,
-      });
-    }
-
-    // 2. Double spaces & space before punctuation
-    const spRe = /[ ]{2,}|[ ]+([,.;:?!])/g;
-    while ((m = spRe.exec(t)) !== null) {
-      push({
-        section: sec.title,
-        kind: "spacing",
-        match: m[0],
-        suggestion: m[1] ? m[1] : " ",
-        explanation: m[1] ? "Extra space before punctuation" : "Double space",
-        excerpt: snippetAt(t, m.index, m[0].length),
-        autoFix: true,
-      });
-    }
-
-    // 3. Common academic typos
-    for (const [re, sug, expl] of TYPOS) {
-      re.lastIndex = 0;
-      while ((m = re.exec(t)) !== null) {
-        push({
-          section: sec.title,
-          kind: "typo",
-          match: m[0],
-          suggestion: m[0][0] === m[0][0].toUpperCase() ? sug[0].toUpperCase() + sug.slice(1) : sug,
-          explanation: expl,
-          excerpt: snippetAt(t, m.index, m[0].length),
-          autoFix: true,
-        });
-      }
-    }
-
-    // 4. Wordy academic phrases
-    for (const [re, sug, expl] of WORDY) {
-      re.lastIndex = 0;
-      while ((m = re.exec(t)) !== null) {
-        push({
-          section: sec.title,
-          kind: "concise",
-          match: m[0],
-          suggestion: m[0][0] === m[0][0].toUpperCase() ? sug[0].toUpperCase() + sug.slice(1) : sug,
-          explanation: expl,
-          excerpt: snippetAt(t, m.index, m[0].length),
-        });
-      }
-    }
-
-    // 5. Informal contractions
-    for (const [re, sug] of CONTRACTIONS) {
-      re.lastIndex = 0;
-      while ((m = re.exec(t)) !== null) {
-        push({
-          section: sec.title,
-          kind: "tone",
-          match: m[0],
-          suggestion: m[0][0] === m[0][0].toUpperCase() ? sug[0].toUpperCase() + sug.slice(1) : sug,
-          explanation: "Prefer full form in formal journal writing",
-          excerpt: snippetAt(t, m.index, m[0].length),
-        });
-      }
-    }
-
-    // 6. Unmatched parentheses
-    const openP = (t.match(/\(/g) ?? []).length;
-    const closeP = (t.match(/\)/g) ?? []).length;
-    if (openP !== closeP) {
-      push({
-        section: sec.title,
-        kind: "punctuation",
-        match: `(${openP} vs ${closeP})`,
-        suggestion: "Balance parentheses",
-        explanation: "Unmatched opening or closing parenthesis in this section",
-        excerpt: sec.title,
-      });
-    }
-
-    // 7. Long run-on sentences (> 38 words)
-    for (const s of sents) {
-      const wc = s.split(/\s+/).filter(Boolean).length;
-      if (wc > 38) {
-        push({
-          section: sec.title,
-          kind: "length",
-          match: `${wc} words`,
-          suggestion: "Split into 2 shorter sentences",
-          explanation: "Long sentence may reduce readability",
-          excerpt: `${s.slice(0, 120)}…`,
-        });
-      }
-    }
+  for (const s of sections) {
+    const trimmed = s.text.trim();
+    if (!trimmed) continue;
+    wordsChecked += trimmed.split(/\s+/).filter(Boolean).length;
+    sentencesChecked += trimmed.split(/(?<=[.!?])\s+/).filter((x) => x.trim().length > 0).length;
   }
-
   return {
-    issues,
     wordsChecked,
     sentencesChecked,
     avgWordsPerSentence: sentencesChecked ? Math.round((wordsChecked / sentencesChecked) * 10) / 10 : 0,
-    passiveCount,
-    safeFixCount: issues.filter((i) => i.autoFix).length,
   };
 }
 
-/** Apply safe deterministic fixes (repeated words, double spaces, space before punctuation, unambiguous typos) to plain HTML/text. */
-export function applySafeGrammarFixes(html: string): { html: string; fixes: number } {
-  let fixes = 0;
-  let out = html.replace(/\b([a-z]{2,})\s+\1\b/gi, (_, w: string) => { fixes++; return w; });
-  out = out.replace(/ +([,.;:?!])/g, (_, p: string) => { fixes++; return p; });
-  out = out.replace(/([A-Za-z0-9.,;:])[ ]{2,}([A-Za-z0-9])/g, (_, a: string, b: string) => { fixes++; return `${a} ${b}`; });
-  for (const [re, sug] of TYPOS) {
-    out = out.replace(re, (orig, suffix?: string) => {
-      fixes++;
-      const fixed = typeof suffix === "string" && suffix ? `${sug}${suffix}` : sug;
-      return orig[0] === orig[0].toUpperCase() ? fixed[0].toUpperCase() + fixed.slice(1) : fixed;
-    });
+/**
+ * Strip citation markers like [@key] so the linguistic engine doesn't flag citation keys as typos,
+ * while keeping exact character lengths for offsets.
+ */
+function maskCitations(text: string): string {
+  return text.replace(/\[@[a-z0-9_;,\s-]+\]/gi, (m) => " ".repeat(m.length));
+}
+
+/**
+ * Run a dynamic LanguageTool check across all supplied manuscript sections.
+ */
+export async function runDynamicGrammarCheck(
+  sections: { title: string; text: string }[],
+  opts: {
+    language?: GrammarLang;
+    includeAiReview?: boolean;
+    signal?: AbortSignal;
+    onProgress?: (done: number, total: number, label: string) => void;
+  } = {},
+): Promise<GrammarReport> {
+  const language: GrammarLang = opts.language ?? "en-US";
+  const counts = basicCounts(sections);
+  const issues: GrammarIssue[] = [];
+  const warnings: string[] = [];
+  const enginesUsed: string[] = [];
+  let seq = 0;
+
+  const nonEmpty = sections.filter((s) => s.text.trim().length > 0);
+  const totalSteps = nonEmpty.length + (opts.includeAiReview && PROXY ? 1 : 0);
+  let doneSteps = 0;
+  let ltSucceeded = false;
+
+  for (const sec of nonEmpty) {
+    if (opts.signal?.aborted) break;
+    opts.onProgress?.(doneSteps, totalSteps, `Checking "${sec.title}" with LanguageTool…`);
+    const masked = maskCitations(sec.text);
+    const chunks = splitChunks(masked);
+
+    for (const chunk of chunks) {
+      if (opts.signal?.aborted) break;
+      const body = new URLSearchParams({
+        text: chunk.text,
+        language,
+        enabledOnly: "false",
+      });
+      try {
+        const res = await fetch(LT_ENDPOINT, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+          body,
+          signal: opts.signal,
+        });
+        if (!res.ok) {
+          warnings.push(`LanguageTool returned HTTP ${res.status} on "${sec.title}".`);
+          continue;
+        }
+        const data = (await res.json()) as LtResponse;
+        ltSucceeded = true;
+        for (const m of data.matches ?? []) {
+          const absStart = chunk.offset + m.offset;
+          const exactMatch = sec.text.slice(absStart, absStart + m.length).trim();
+          if (!exactMatch || /^\[@/.test(exactMatch)) continue;
+          // Skip punctuation flags triggered solely by masked citation placeholders.
+          if (m.rule?.id === "WHITESPACE_RULE" && /\[@/.test(sec.text.slice(Math.max(0, absStart - 2), absStart + m.length + 2))) {
+            continue;
+          }
+          issues.push({
+            id: `lt_${++seq}`,
+            section: sec.title,
+            engine: "LanguageTool",
+            category: m.rule?.category?.name || "Grammar",
+            ruleId: m.rule?.id || "LANGUAGETOOL",
+            match: exactMatch,
+            replacements: (m.replacements ?? []).map((r) => r.value).filter(Boolean).slice(0, 4),
+            explanation: m.message || m.shortMessage || m.rule?.description || "Suggested improvement",
+            excerpt: m.context?.text?.trim() || exactMatch,
+          });
+        }
+      } catch (e) {
+        if ((e as Error).name === "AbortError") throw e;
+        warnings.push(`Could not reach LanguageTool API for "${sec.title}".`);
+      }
+    }
+    doneSteps++;
   }
-  return { html: out, fixes };
+
+  if (ltSucceeded) enginesUsed.push("LanguageTool API");
+
+  // Optional dynamic AI academic-register & cross-section consistency critique.
+  if (opts.includeAiReview && PROXY && nonEmpty.length > 0 && !opts.signal?.aborted) {
+    opts.onProgress?.(doneSteps, totalSteps, "Running NDUVEX AI academic review…");
+    const prefs = loadPrefs();
+    const digest = nonEmpty
+      .map((s) => `## ${s.title}\n${s.text.slice(0, 2200)}`)
+      .join("\n\n")
+      .slice(0, 14000);
+    const system =
+      "You are an academic copyeditor. Analyze ONLY the actual manuscript text provided. " +
+      "Do NOT use canned buzzword lists or invent errors. Identify real grammar, syntax, tense-consistency, " +
+      "clarity, or precision issues grounded in exact quotes from the text. " +
+      "Respond ONLY with a valid JSON array of up to 15 objects with keys: " +
+      '{"section": string, "category": string, "match": string (exact quote <=120 chars), "replacements": string[] (1-2 concrete rewrites), "explanation": string}.';
+    try {
+      const raw = await ask({
+        system,
+        user: digest,
+        prefs,
+        signal: opts.signal ?? new AbortController().signal,
+        onText: () => {},
+      });
+      const jsonMatch = raw.match(/\[[\s\S]*\]/);
+      if (jsonMatch) {
+        const parsed = JSON.parse(jsonMatch[0]) as Array<{
+          section?: string;
+          category?: string;
+          match?: string;
+          replacements?: string[];
+          explanation?: string;
+        }>;
+        if (Array.isArray(parsed)) {
+          enginesUsed.push("NDUVEX AI");
+          for (const item of parsed) {
+            if (!item.match || !item.explanation) continue;
+            issues.push({
+              id: `ai_${++seq}`,
+              section: item.section || "Manuscript",
+              engine: "NDUVEX AI",
+              category: item.category || "Academic Style",
+              ruleId: "AI_REVIEW",
+              match: item.match.slice(0, 140),
+              replacements: Array.isArray(item.replacements) ? item.replacements.filter(Boolean).slice(0, 2) : [],
+              explanation: item.explanation,
+              excerpt: item.match.slice(0, 160),
+            });
+          }
+        }
+      }
+    } catch (e) {
+      if ((e as Error).name !== "AbortError") {
+        warnings.push(e instanceof Error ? e.message : "NDUVEX AI grammar review could not complete.");
+      }
+    }
+    doneSteps++;
+  }
+
+  opts.onProgress?.(totalSteps, totalSteps, "Done");
+
+  return {
+    issues,
+    ...counts,
+    enginesUsed,
+    language,
+    checkedAt: new Date().toISOString(),
+    warnings,
+  };
+}
+
+/**
+ * Safely apply a single dynamic suggestion returned by LanguageTool or NDUVEX AI inside editor HTML.
+ * Only replaces the exact text inside visible text nodes (never inside HTML tags/attributes).
+ */
+export function applySingleReplacement(html: string, target: string, replacement: string): { html: string; applied: boolean } {
+  if (!target || !replacement || target === replacement) return { html, applied: false };
+  const escaped = target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // Match target only outside HTML tags.
+  const re = new RegExp(`(?![^<]*>)${escaped}`);
+  if (!re.test(html)) return { html, applied: false };
+  return { html: html.replace(re, () => replacement), applied: true };
 }
