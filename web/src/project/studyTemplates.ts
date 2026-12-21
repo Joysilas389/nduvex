@@ -397,26 +397,28 @@ export function generateTopicIdeas(input: {
   const exp = input.exposure?.trim() || "key determinants";
   const out = input.outcome?.trim() || "primary outcomes";
   const st = getStudyType(input.studyType);
+  // Lowercase leading word for mid-sentence use unless it starts with an acronym (e.g. IUFD, GDM, HIV).
+  const mid = (s: string) => (/^[A-Z]{2,}/.test(s) ? s : s.charAt(0).toLowerCase() + s.slice(1));
 
   return [
     {
-      title: `Prevalence and factors associated with ${out} among ${pop}: a ${st.label.toLowerCase()}`,
-      question: `What is the distribution of ${out} among ${pop}, and how is it associated with ${exp}?`,
+      title: `Prevalence and factors associated with ${mid(out)} among ${mid(pop)}: a ${st.label.toLowerCase()}`,
+      question: `What is the distribution of ${mid(out)} among ${mid(pop)}, and how is it associated with ${mid(exp)}?`,
       designTip: `Follow ${st.guideline} reporting guidelines; pre-specify primary outcome and confounders.`,
     },
     {
-      title: `Evaluating ${exp} and ${out} in ${dom}: evidence from ${pop}`,
-      question: `Among ${pop}, does ${exp} independently predict or modify ${out} after adjusting for key covariates?`,
+      title: `Evaluating ${mid(exp)} and ${mid(out)} in ${mid(dom)}: evidence from ${mid(pop)}`,
+      question: `Among ${mid(pop)}, do ${mid(exp)} independently predict or modify ${mid(out)} after adjusting for key covariates?`,
       designTip: `Calculate sample size for the smallest clinically meaningful effect before collecting data.`,
     },
     {
-      title: `Barriers, facilitators, and ${out} related to ${dom} among ${pop}`,
-      question: `How do ${exp} shape ${out} and real-world implementation of ${dom} among ${pop}?`,
+      title: `Barriers, facilitators, and ${mid(out)} related to ${mid(dom)} among ${mid(pop)}`,
+      question: `How do ${mid(exp)} shape ${mid(out)} and real-world implementation of ${mid(dom)} among ${mid(pop)}?`,
       designTip: `Consider a structured questionnaire (or interview guide) directly mapped to each objective.`,
     },
     {
-      title: `Comparative assessment of ${out} across subgroups of ${pop} in ${dom}`,
-      question: `Are there measurable disparities in ${out} across demographic or clinical subgroups within ${pop}?`,
+      title: `Comparative assessment of ${mid(out)} across subgroups of ${mid(pop)} in ${mid(dom)}`,
+      question: `Are there measurable disparities in ${mid(out)} across demographic or clinical subgroups within ${mid(pop)}?`,
       designTip: `Report effect sizes with 95% confidence intervals alongside exact p-values.`,
     },
   ];
