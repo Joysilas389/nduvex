@@ -3,6 +3,7 @@ import { BASE_RULES } from "../ai/AiAssist";
 import { GUIDE_SYSTEM_PROMPT, buildBlueprintFromTopic, type FieldBlueprint } from "../ai/guideEngine";
 import { AiError, PROXY, ask, loadPrefs } from "../ai/client";
 import { useProject } from "../project/store";
+import { generateQuestionnaire } from "../project/studyTemplates";
 import type { StudioId } from "../project/types";
 
 type Msg = {
@@ -20,7 +21,7 @@ const QUICK_PROMPTS = [
 ];
 
 export function GuideChat({ onClose }: { onClose: () => void }) {
-  const { createProject, navigateStudio, logAgent } = useProject();
+  const { createProject, setQuestionnaire, navigateStudio, logAgent } = useProject();
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState("");
@@ -29,7 +30,7 @@ export function GuideChat({ onClose }: { onClose: () => void }) {
     {
       id: "welcome",
       role: "assistant",
-      text: "Tell me your topic, research question, or ask where to click. I will suggest exact text for every field (Project name, Study type, Population, Exposure, Outcome, Research question), give you a ready-to-paste literature search query, and guide you step by step.",
+      text: "Tell me your topic, research question, or ask where to click. I will suggest exact text for every field (Project name, Study type, Population, Exposure, Outcome, Research question), give you a ready-to-paste search query for all 7 research databases, and guide you step by step.",
     },
   ]);
 
@@ -39,7 +40,7 @@ export function GuideChat({ onClose }: { onClose: () => void }) {
     setTimeout(() => setCopied(""), 1800);
   };
 
-  const applyBlueprint = (bp: FieldBlueprint) => {
+  const applyBlueprint = (bp: FieldBlueprint, kickoff = false) => {
     const p = createProject({
       name: bp.projectName,
       studyType: bp.studyType,
@@ -49,8 +50,22 @@ export function GuideChat({ onClose }: { onClose: () => void }) {
       exposure: bp.exposure,
       outcome: bp.outcome,
     });
+    if (kickoff) {
+      const q = generateQuestionnaire({
+        title: bp.projectName,
+        studyType: bp.studyType,
+        population: bp.population,
+        exposure: bp.exposure,
+        outcome: bp.outcome,
+        researchQuestion: bp.researchQuestion,
+      });
+      setQuestionnaire(q);
+      try { sessionStorage.setItem("nduvex-pending-search", bp.searchQuery); } catch { /* blocked */ }
+      logAgent("research", "Agentic kickoff completed", `Created “${p.name}”, generated questionnaire (${q.sections.length} sections), queued 7-DB search query.`, "done", "research");
+    } else {
+      logAgent("research", "Auto-filled project blueprint", `“${p.name}” (${bp.guideline})`, "done", "research");
+    }
     setCreatedId(p.id);
-    logAgent("research", "Auto-filled project blueprint", `“${p.name}” (${bp.guideline})`, "done", "research");
     navigateStudio("research");
   };
 
@@ -164,16 +179,24 @@ export function GuideChat({ onClose }: { onClose: () => void }) {
                   <button
                     type="button"
                     className="btn btn-primary btn-sm"
-                    onClick={() => applyBlueprint(m.blueprint!)}
+                    onClick={() => applyBlueprint(m.blueprint!, true)}
+                    title="Creates project folder, generates starter questionnaire, queues 7-database search query, and logs steps in the audit trail."
                   >
-                    <i className="bi bi-folder-plus me-1" />Create &amp; fill project folder
+                    <i className="bi bi-rocket-takeoff me-1" />Run full agentic kickoff
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-outline-primary btn-sm"
+                    onClick={() => applyBlueprint(m.blueprint!, false)}
+                  >
+                    <i className="bi bi-folder-plus me-1" />Project only
                   </button>
                   <button
                     type="button"
                     className="btn btn-outline-secondary btn-sm"
                     onClick={() => copyText(m.blueprint!.searchQuery, `q_${m.id}`)}
                   >
-                    <i className="bi bi-clipboard me-1" />{copied === `q_${m.id}` ? "Copied query!" : "Copy search query"}
+                    <i className="bi bi-clipboard me-1" />{copied === `q_${m.id}` ? "Copied!" : "Copy query"}
                   </button>
                 </div>
                 {createdId && (

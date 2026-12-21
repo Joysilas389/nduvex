@@ -5,7 +5,7 @@ import { PROXY } from "../../ai/client";
 import { useProject } from "../../project/store";
 import {
   SOURCES, STATUSES, STYLES, addPapers, backup, editPaper, findDuplicates, forAi, formatRef, fromBibtex, fromRis, keysIn, loadFolders, loadLibrary, lookup, mergePapers, newId, restore,
-  saveFolders, saveLibrary, search, toBibtex, toCslJson, toCsvMatrix, toRis, type Folder, type Paper, type Source, type Style,
+  saveFolders, saveLibrary, search, toBibtex, toCslJson, toCsvMatrix, toRis, type Folder, type Paper, type SearchMeta, type Source, type Style,
 } from "./library";
 import { MAX_FILE, allText, deleteFile, isPdf, persist, putFile, readPdf, sizeText, usage } from "./files";
 import { PaperEditor } from "./PaperEditor";
@@ -45,15 +45,17 @@ export function Library() {
   const [list, setList] = useState<Paper[]>(loadLibrary);
   const [folders, setFolders] = useState<Folder[]>(loadFolders);
   const [style, setStyle] = useState<Style>(() => (STYLES.some((s) => s.key === localStorage.getItem(STYLE_KEY)) ? (localStorage.getItem(STYLE_KEY) as Style) : "vancouver"));
-  const [source, setSource] = useState<Source>("epmc");
-  const [q, setQ] = useState("");
+  const [source, setSource] = useState<Source>("all");
+  const [q, setQ] = useState(() => {
+    try { return sessionStorage.getItem("nduvex-pending-search") ?? ""; } catch { return ""; }
+  });
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [oaOnly, setOaOnly] = useState(false);
   const [reviews, setReviews] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const [hits, setHits] = useState<{ papers: Paper[]; total: number } | null>(null);
+  const [hits, setHits] = useState<SearchMeta | null>(null);
   const [id, setId] = useState("");
   const [filter, setFilter] = useState("");
   const [inside, setInside] = useState(true);
@@ -297,10 +299,27 @@ export function Library() {
           <AnimatePresence>
             {hits && (
               <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="mt-3">
-                <div className="d-flex align-items-center mb-2 small">
-                  <span className="text-body-secondary">{hits.total.toLocaleString("en-GB")} found · showing {hits.papers.length}</span>
+                <div className="d-flex flex-wrap align-items-center gap-2 mb-2 small">
+                  <span className="text-body-secondary">
+                    {hits.total.toLocaleString("en-GB")} found · showing {hits.papers.length}
+                    {!!hits.dupesRemoved && <span className="ms-1 text-success">({hits.dupesRemoved} duplicate{hits.dupesRemoved === 1 ? "" : "s"} auto-removed)</span>}
+                  </span>
+                  {hits.papers.length > 0 && (
+                    <button type="button" className="btn btn-outline-primary btn-sm py-0 px-2" onClick={() => keep(hits.papers.slice(0, 10))}>
+                      <i className="bi bi-bookmark-plus me-1" />Save top {Math.min(10, hits.papers.length)}
+                    </button>
+                  )}
                   <button type="button" className="btn btn-link btn-sm ms-auto" onClick={() => setHits(null)}>Close results</button>
                 </div>
+                {hits.bySource && (
+                  <div className="d-flex flex-wrap gap-1 mb-2">
+                    {hits.bySource.map((s) => (
+                      <span key={s.name} className={`badge ${s.ok ? (s.count > 0 ? "text-bg-light border text-body" : "text-bg-light border text-body-secondary") : "text-bg-warning-subtle text-warning-emphasis"}`} style={{ fontSize: ".68rem" }}>
+                        {s.name}: {s.ok ? s.count : "unavailable"}
+                      </span>
+                    ))}
+                  </div>
+                )}
                 {hits.papers.length === 0 && <p className="small mb-0">No papers matched. Try fewer or broader words.</p>}
                 <div className="d-flex flex-column gap-2">
                   {hits.papers.map((p, k) => (
@@ -308,7 +327,9 @@ export function Library() {
                       <div className="d-flex gap-2 align-items-start">
                         <div className="flex-grow-1">
                           <div className="fw-semibold small">{p.title}</div>
-                          <div className="small text-body-secondary">{who(p)} · {p.journalAbbr || p.journal} {p.year}
+                          <div className="small text-body-secondary">
+                            <span className="badge text-bg-light border me-2" style={{ fontSize: ".65rem" }}>{p.source}</span>
+                            {who(p)} · {p.journalAbbr || p.journal} {p.year}
                             {p.openAccess && <span className="badge text-bg-success ms-2">Free full text</span>}
                             {!!p.citedBy && <span className="ms-2">cited by {p.citedBy}</span>}
                           </div>

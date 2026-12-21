@@ -18,7 +18,7 @@ export type Paper = {
   pmid: string;
   url: string;
   abstract: string;
-  source: "Europe PMC" | "OpenAlex" | "RIS" | "BibTeX" | "PDF" | "Manual";
+  source: "Europe PMC" | "OpenAlex" | "PubMed" | "Crossref" | "Semantic Scholar" | "ClinicalTrials.gov" | "DOAJ" | "RIS" | "BibTeX" | "PDF" | "Manual";
   openAccess?: boolean;
   citedBy?: number;
   addedAt?: string;
@@ -66,7 +66,7 @@ function cleanPaper(v: unknown): Paper | null {
   const title = tidy(str(o.title, 1000));
   if (!title) return null;
   const authors = Array.isArray(o.authors) ? o.authors.slice(0, 200).map((a) => ({ family: tidy(str((a as Author)?.family, 120)), given: tidy(str((a as Author)?.given, 120)) })).filter((a) => a.family) : [];
-  const src = ["Europe PMC", "OpenAlex", "RIS", "BibTeX", "PDF", "Manual"].includes(o.source as string) ? (o.source as Paper["source"]) : "Manual";
+  const src = ["Europe PMC", "OpenAlex", "PubMed", "Crossref", "Semantic Scholar", "ClinicalTrials.gov", "DOAJ", "RIS", "BibTeX", "PDF", "Manual"].includes(o.source as string) ? (o.source as Paper["source"]) : "Manual";
   const list = (v: unknown, n: number, len: number) => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === "string").map((x) => tidy(x).slice(0, len)).filter(Boolean))].slice(0, n) : []);
   const f = o.file as FileInfo | undefined;
   const file = f && typeof f === "object" && typeof f.name === "string" && typeof f.size === "number"
@@ -210,39 +210,249 @@ function fromOpenAlex(w: OaWork): Paper | null {
   });
 }
 
-export type Source = "epmc" | "openalex";
+export type Source = "all" | "epmc" | "pubmed" | "openalex" | "crossref" | "s2" | "ctgov" | "doaj";
 export const SOURCES: { key: Source; name: string; note: string }[] = [
-  { key: "epmc", name: "Europe PMC", note: "PubMed and PubMed Central, plus preprints: best for health and life sciences." },
-  { key: "openalex", name: "OpenAlex", note: "All fields, including social science and public health beyond PubMed." },
+  { key: "all", name: "All databases (7)", note: "Search Europe PMC, PubMed, OpenAlex, Crossref, Semantic Scholar, ClinicalTrials.gov & DOAJ simultaneously with auto-deduplication." },
+  { key: "epmc", name: "Europe PMC", note: "PubMed, PMC full text & preprints: best for health and life sciences." },
+  { key: "pubmed", name: "PubMed (NCBI)", note: "Official US National Library of Medicine biomedical index." },
+  { key: "openalex", name: "OpenAlex", note: "250M+ works across all fields, including public health & social science." },
+  { key: "crossref", name: "Crossref", note: "150M+ DOIs across journals, books, conference papers & preprints." },
+  { key: "s2", name: "Semantic Scholar", note: "Citation graphs, AI/ML & biomedical literature with open-access PDFs." },
+  { key: "ctgov", name: "ClinicalTrials.gov", note: "Registered clinical trials, RCT protocols, phases & outcomes (API v2)." },
+  { key: "doaj", name: "DOAJ (Open Access)", note: "Peer-reviewed open-access journals worldwide." },
 ];
+
+export type SearchMeta = {
+  papers: Paper[];
+  total: number;
+  bySource?: { name: string; count: number; ok: boolean }[];
+  dupesRemoved?: number;
+};
 
 async function getJson(url: string, signal?: AbortSignal): Promise<unknown> {
   const r = await fetch(url, { signal, credentials: "omit", referrerPolicy: "no-referrer" });
   if (r.status === 429) throw new Error("The index is busy. Wait a minute and search again.");
-  if (!r.ok) throw new Error(`The index answered ${r.status}. Try again, or try the other index.`);
+  if (!r.ok) throw new Error(`The index answered ${r.status}. Try again, or try another database.`);
   return r.json();
 }
 
-export async function search(source: Source, q: string, opts: { from?: string; to?: string; oaOnly?: boolean; reviews?: boolean }, signal?: AbortSignal): Promise<{ papers: Paper[]; total: number }> {
-  const query = q.trim().slice(0, 500);
+function dedupePapers(list: Paper[]): { unique: Paper[]; removed: number } {
+  const seenDoi = new Set<string>();
+  const seenPmid = new Set<string>();
+  const seenTitle = new Set<string>();
+  const unique: Paper[] = [];
+  let removed = 0;
+  for (const p of list) {
+    const doi = p.doi.toLowerCase().trim();
+    const pmid = p.pmid.trim();
+    const normT = p.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    if ((doi && seenDoi.has(doi)) || (pmid && seenPmid.has(pmid)) || (normT.length > 15 && seenTitle.has(normT))) {
+      removed++;
+      continue;
+    }
+    if (doi) seenDoi.add(doi);
+    if (pmid) seenPmid.add(pmid);
+    if (normT.length > 15) seenTitle.add(normT);
+    unique.push(p);
+  }
+  return { unique, removed };
+}
+
+async function searchOne(
+  source: Exclude<Source, "all">,
+  query: string,
+  opts: { from?: string; to?: string; oaOnly?: boolean; reviews?: boolean },
+  perPage: number,
+  signal?: AbortSignal,
+): Promise<{ papers: Paper[]; total: number }> {
   if (source === "epmc") {
     let full = query;
     if (opts.from || opts.to) full += ` AND (PUB_YEAR:[${opts.from || "1800"} TO ${opts.to || "2100"}])`;
     if (opts.oaOnly) full += " AND OPEN_ACCESS:y";
     if (opts.reviews) full += ' AND (PUB_TYPE:"review" OR PUB_TYPE:"systematic-review")';
-    const url = `https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${encodeURIComponent(full)}&format=json&resultType=core&pageSize=25`;
+    const url = `https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${encodeURIComponent(full)}&format=json&resultType=core&pageSize=${perPage}`;
     const j = (await getJson(url, signal)) as { hitCount?: number; resultList?: { result?: Record<string, unknown>[] } };
     return { papers: (j.resultList?.result ?? []).map(fromEpmc).filter(Boolean) as Paper[], total: j.hitCount ?? 0 };
   }
-  const filters: string[] = [];
-  if (opts.from) filters.push(`from_publication_date:${opts.from}-01-01`);
-  if (opts.to) filters.push(`to_publication_date:${opts.to}-12-31`);
-  if (opts.oaOnly) filters.push("is_oa:true");
-  if (opts.reviews) filters.push("type:review");
-  const sel = "id,doi,display_name,publication_year,cited_by_count,authorships,ids,primary_location,biblio,open_access,abstract_inverted_index";
-  const url = `https://api.openalex.org/works?search=${encodeURIComponent(query)}&per_page=25&select=${sel}${filters.length ? `&filter=${filters.join(",")}` : ""}`;
-  const j = (await getJson(url, signal)) as { meta?: { count?: number }; results?: OaWork[] };
-  return { papers: (j.results ?? []).map(fromOpenAlex).filter(Boolean) as Paper[], total: j.meta?.count ?? 0 };
+
+  if (source === "pubmed") {
+    let term = query;
+    if (opts.from || opts.to) term += ` AND ("${opts.from || "1800"}"[Date - Publication] : "${opts.to || "2100"}"[Date - Publication])`;
+    if (opts.reviews) term += ' AND ("systematic review"[Publication Type] OR "review"[Publication Type])';
+    const esearch = `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&retmode=json&retmax=${perPage}&term=${encodeURIComponent(term)}`;
+    const ej = (await getJson(esearch, signal)) as { esearchresult?: { count?: string; idlist?: string[] } };
+    const ids = ej.esearchresult?.idlist ?? [];
+    if (!ids.length) return { papers: [], total: Number(ej.esearchresult?.count ?? 0) };
+    const esum = `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&retmode=json&id=${ids.join(",")}`;
+    const sj = (await getJson(esum, signal)) as { result?: Record<string, Record<string, unknown>> };
+    const papers: Paper[] = [];
+    for (const pid of ids) {
+      const r = sj.result?.[pid];
+      if (!r) continue;
+      const title = tidy(str(r.title));
+      if (!title) continue;
+      const authRaw = Array.isArray(r.authors) ? (r.authors as { name?: string }[]) : [];
+      const authors = authRaw.map((a) => splitName(str(a.name))).filter((a) => a.family);
+      const aidRaw = Array.isArray(r.articleids) ? (r.articleids as { idtype?: string; value?: string }[]) : [];
+      const doi = str(aidRaw.find((x) => x.idtype === "doi")?.value);
+      const pubdate = str(r.pubdate);
+      const year = (pubdate.match(/\d{4}/) ?? [""])[0];
+      const p = cleanPaper({
+        id: `pmid:${pid}`, title, authors, year,
+        journal: str(r.fulljournalname) || str(r.source), journalAbbr: str(r.source),
+        volume: str(r.volume), issue: str(r.issue), pages: str(r.pages),
+        doi, pmid: pid, url: `https://pubmed.ncbi.nlm.nih.gov/${pid}/`,
+        abstract: "", source: "PubMed", kind: "article",
+      });
+      if (p) papers.push(p);
+    }
+    return { papers, total: Number(ej.esearchresult?.count ?? papers.length) };
+  }
+
+  if (source === "openalex") {
+    const filters: string[] = [];
+    if (opts.from) filters.push(`from_publication_date:${opts.from}-01-01`);
+    if (opts.to) filters.push(`to_publication_date:${opts.to}-12-31`);
+    if (opts.oaOnly) filters.push("is_oa:true");
+    if (opts.reviews) filters.push("type:review");
+    const sel = "id,doi,display_name,publication_year,cited_by_count,authorships,ids,primary_location,biblio,open_access,abstract_inverted_index";
+    const url = `https://api.openalex.org/works?search=${encodeURIComponent(query)}&per_page=${perPage}&select=${sel}${filters.length ? `&filter=${filters.join(",")}` : ""}`;
+    const j = (await getJson(url, signal)) as { meta?: { count?: number }; results?: OaWork[] };
+    return { papers: (j.results ?? []).map(fromOpenAlex).filter(Boolean) as Paper[], total: j.meta?.count ?? 0 };
+  }
+
+  if (source === "crossref") {
+    const flt: string[] = [];
+    if (opts.from) flt.push(`from-pub-date:${opts.from}`);
+    if (opts.to) flt.push(`until-pub-date:${opts.to}`);
+    const url = `https://api.crossref.org/works?query=${encodeURIComponent(query)}&rows=${perPage}${flt.length ? `&filter=${flt.join(",")}` : ""}`;
+    const j = (await getJson(url, signal)) as { message?: { "total-results"?: number; items?: Record<string, unknown>[] } };
+    const papers: Paper[] = [];
+    for (const item of j.message?.items ?? []) {
+      const titles = Array.isArray(item.title) ? item.title : [];
+      const title = tidy(str(titles[0]));
+      if (!title) continue;
+      const auths = Array.isArray(item.author) ? (item.author as { family?: string; given?: string }[]) : [];
+      const authors = auths.map((a) => ({ family: tidy(str(a.family)), given: tidy(str(a.given)) })).filter((a) => a.family);
+      const issued = item.issued as { "date-parts"?: number[][] } | undefined;
+      const year = str(issued?.["date-parts"]?.[0]?.[0]);
+      const cont = Array.isArray(item["container-title"]) ? item["container-title"] : [];
+      const doi = str(item.DOI);
+      const p = cleanPaper({
+        id: `cr:${doi || newId("cr")}`, title, authors, year,
+        journal: str(cont[0]), volume: str(item.volume), issue: str(item.issue), pages: str(item.page),
+        doi, url: doi ? `https://doi.org/${doi}` : str(item.URL),
+        abstract: tidy(str(item.abstract, 8000)), source: "Crossref", citedBy: Number(item["is-referenced-by-count"]) || 0, kind: "article",
+      });
+      if (p) papers.push(p);
+    }
+    return { papers, total: j.message?.["total-results"] ?? papers.length };
+  }
+
+  if (source === "s2") {
+    const fields = "title,authors,year,venue,externalIds,abstract,citationCount,isOpenAccess,url";
+    const yr = opts.from || opts.to ? `&year=${opts.from || ""}-${opts.to || ""}` : "";
+    const url = `https://api.semanticscholar.org/graph/v1/paper/search?query=${encodeURIComponent(query)}&limit=${Math.min(perPage, 25)}&fields=${fields}${yr}`;
+    const j = (await getJson(url, signal)) as { total?: number; data?: Record<string, unknown>[] };
+    const papers: Paper[] = [];
+    for (const d of j.data ?? []) {
+      const title = tidy(str(d.title));
+      if (!title) continue;
+      const auths = Array.isArray(d.authors) ? (d.authors as { name?: string }[]) : [];
+      const authors = auths.map((a) => splitName(str(a.name))).filter((a) => a.family);
+      const ext = (d.externalIds ?? {}) as { DOI?: string; PubMed?: string };
+      const doi = str(ext.DOI);
+      const pmid = str(ext.PubMed);
+      const p = cleanPaper({
+        id: `s2:${str(d.paperId) || newId("s2")}`, title, authors, year: str(d.year),
+        journal: str(d.venue), doi, pmid, url: doi ? `https://doi.org/${doi}` : str(d.url),
+        abstract: tidy(str(d.abstract, 8000)), source: "Semantic Scholar",
+        openAccess: d.isOpenAccess === true, citedBy: Number(d.citationCount) || 0, kind: "article",
+      });
+      if (p) papers.push(p);
+    }
+    return { papers, total: j.total ?? papers.length };
+  }
+
+  if (source === "ctgov") {
+    const url = `https://clinicaltrials.gov/api/v2/studies?query.term=${encodeURIComponent(query)}&pageSize=${Math.min(perPage, 20)}&format=json`;
+    const j = (await getJson(url, signal)) as { totalCount?: number; studies?: Record<string, unknown>[] };
+    const papers: Paper[] = [];
+    for (const st of j.studies ?? []) {
+      const ps = (st.protocolSection ?? {}) as Record<string, Record<string, unknown>>;
+      const idm = ps.identificationModule ?? {};
+      const sm = ps.statusModule ?? {};
+      const dm = ps.descriptionModule ?? {};
+      const spm = ps.sponsorCollaboratorsModule ?? {};
+      const nct = str(idm.nctId);
+      const title = tidy(str(idm.briefTitle) || str(idm.officialTitle));
+      if (!title) continue;
+      const lead = (spm.leadSponsor as { name?: string } | undefined)?.name ?? "ClinicalTrials.gov";
+      const dStr = str((sm.startDateStruct as { date?: string } | undefined)?.date);
+      const year = (dStr.match(/\d{4}/) ?? [""])[0];
+      const p = cleanPaper({
+        id: `nct:${nct || newId("nct")}`, title: `${title}${nct ? ` (${nct})` : ""}`,
+        group: lead, year, journal: `ClinicalTrials.gov · ${str(sm.overallStatus)}`,
+        url: nct ? `https://clinicaltrials.gov/study/${nct}` : "https://clinicaltrials.gov/",
+        abstract: tidy(str(dm.briefSummary, 6000)), source: "ClinicalTrials.gov", kind: "protocol", openAccess: true,
+      });
+      if (p) papers.push(p);
+    }
+    return { papers, total: j.totalCount ?? papers.length };
+  }
+
+  // DOAJ (Directory of Open Access Journals)
+  const url = `https://doaj.org/api/search/articles/${encodeURIComponent(query)}?pageSize=${Math.min(perPage, 20)}`;
+  const j = (await getJson(url, signal)) as { total?: number; results?: { id?: string; bibjson?: Record<string, unknown> }[] };
+  const papers: Paper[] = [];
+  for (const item of j.results ?? []) {
+    const b = item.bibjson ?? {};
+    const title = tidy(str(b.title));
+    if (!title) continue;
+    const auths = Array.isArray(b.author) ? (b.author as { name?: string }[]) : [];
+    const authors = auths.map((a) => splitName(str(a.name))).filter((a) => a.family);
+    const ids = Array.isArray(b.identifier) ? (b.identifier as { type?: string; id?: string }[]) : [];
+    const doi = str(ids.find((x) => x.type?.toLowerCase() === "doi")?.id);
+    const jInfo = (b.journal ?? {}) as { title?: string; volume?: string; number?: string };
+    const links = Array.isArray(b.link) ? (b.link as { url?: string }[]) : [];
+    const p = cleanPaper({
+      id: `doaj:${str(item.id) || newId("doaj")}`, title, authors, year: str(b.year),
+      journal: str(jInfo.title), volume: str(jInfo.volume), issue: str(jInfo.number),
+      pages: str(b.start_page), doi, url: doi ? `https://doi.org/${doi}` : str(links[0]?.url),
+      abstract: tidy(str(b.abstract, 8000)), source: "DOAJ", openAccess: true, kind: "article",
+    });
+    if (p) papers.push(p);
+  }
+  return { papers, total: j.total ?? papers.length };
+}
+
+export async function search(
+  source: Source,
+  q: string,
+  opts: { from?: string; to?: string; oaOnly?: boolean; reviews?: boolean },
+  signal?: AbortSignal,
+): Promise<SearchMeta> {
+  const query = q.trim().slice(0, 500);
+  if (source !== "all") return searchOne(source, query, opts, 25, signal);
+
+  // Federated parallel search across all 7 academic databases with auto-deduplication
+  const targets: Exclude<Source, "all">[] = ["epmc", "pubmed", "openalex", "crossref", "s2", "ctgov", "doaj"];
+  const settled = await Promise.allSettled(targets.map((s) => searchOne(s, query, opts, 10, signal)));
+  const combined: Paper[] = [];
+  let total = 0;
+  const bySource: { name: string; count: number; ok: boolean }[] = [];
+  settled.forEach((res, idx) => {
+    const label = SOURCES.find((x) => x.key === targets[idx])?.name ?? targets[idx];
+    if (res.status === "fulfilled") {
+      combined.push(...res.value.papers);
+      total += res.value.total;
+      bySource.push({ name: label, count: res.value.papers.length, ok: true });
+    } else {
+      bySource.push({ name: label, count: 0, ok: false });
+    }
+  });
+  const { unique, removed } = dedupePapers(combined);
+  return { papers: unique, total, bySource, dupesRemoved: removed };
 }
 
 /** Look up one paper by DOI (OpenAlex) or PMID (Europe PMC). */
