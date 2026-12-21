@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useProject } from "../project/store";
 import { getStudyType } from "../project/studyTemplates";
 import type { AgentId, StudioId } from "../project/types";
+import { GuideChat } from "./GuideChat";
 
 const AGENT_META: Record<AgentId, { name: string; role: string; icon: string; color: string; studio: StudioId }> = {
   data: { name: "Data Agent", role: "Cleaning, readiness & schema", icon: "bi-database-check", color: "#0f766e", studio: "clean" },
@@ -15,6 +16,7 @@ const SECTIONS = ["Abstract", "Introduction", "Literature Review", "Methods", "R
 
 export function AgentDock({ open, onClose, hasData }: { open: boolean; onClose: () => void; hasData: boolean }) {
   const { active, assets, agentLog, sendAssetToPaper, deleteAsset, queueCodeCell, navigateStudio, logAgent } = useProject();
+  const [tab, setTab] = useState<"chat" | "actions">("chat");
   const [command, setCommand] = useState("");
   const [targetSection, setTargetSection] = useState("Results");
   const [feedback, setFeedback] = useState("");
@@ -99,7 +101,7 @@ export function AgentDock({ open, onClose, hasData }: { open: boolean; onClose: 
           <motion.aside
             className="nd-agent-dock bg-body border-start shadow-lg d-flex flex-column"
             role="dialog"
-            aria-label="NDUVEX Specialist Agents"
+            aria-label="NDUVEX AI Guide & Specialist Agents"
             initial={{ x: "100%" }}
             animate={{ x: 0 }}
             exit={{ x: "100%" }}
@@ -108,7 +110,7 @@ export function AgentDock({ open, onClose, hasData }: { open: boolean; onClose: 
             <div className="p-3 border-bottom d-flex align-items-center gap-2">
               <span className="nd-agent-pulse" />
               <div className="min-w-0">
-                <div className="fw-bold small lh-sm">Specialist Agents</div>
+                <div className="fw-bold small lh-sm">NDUVEX AI Guide &amp; Agents</div>
                 <div className="text-body-secondary" style={{ fontSize: "0.75rem" }}>
                   {active ? `Project: ${active.name}` : "Local in-app workflow"}
                 </div>
@@ -116,6 +118,19 @@ export function AgentDock({ open, onClose, hasData }: { open: boolean; onClose: 
               <button type="button" className="btn-close ms-auto" aria-label="Close agents panel" onClick={onClose} />
             </div>
 
+            <div className="px-3 py-2 border-bottom bg-body-tertiary d-flex gap-2">
+              <button type="button" className={`btn btn-sm flex-grow-1 ${tab === "chat" ? "btn-primary" : "btn-outline-secondary"}`} onClick={() => setTab("chat")}>
+                <i className="bi bi-chat-dots me-1" />AI Guide Chat
+              </button>
+              <button type="button" className={`btn btn-sm flex-grow-1 ${tab === "actions" ? "btn-primary" : "btn-outline-secondary"}`} onClick={() => setTab("actions")}>
+                <i className="bi bi-cpu me-1" />Agents ({assets.length})
+              </button>
+            </div>
+
+            {tab === "chat" ? (
+              <GuideChat onClose={onClose} />
+            ) : (
+            <>
             <div className="p-3 border-bottom bg-body-tertiary">
               <form onSubmit={(e) => { e.preventDefault(); runCommand(command); }} className="d-flex gap-2">
                 <input
@@ -226,6 +241,8 @@ export function AgentDock({ open, onClose, hasData }: { open: boolean; onClose: 
                 )}
               </section>
             </div>
+            </>
+            )}
           </motion.aside>
         </>
       )}
