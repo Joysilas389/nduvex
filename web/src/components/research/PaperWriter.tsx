@@ -9,7 +9,7 @@ import { FAMILIES, TEMPLATES } from "./manuscriptTemplates";
 import { useProject } from "../../project/store";
 import { STYLES, forAi, keysIn, loadFolders, loadLibrary, type Paper, type Style } from "./library";
 import { runOriginalityReport, runLiveOriginalityScan, aiStatement, type OriginalityReport, type LiveOriginalityHit } from "./originality";
-import { runDynamicGrammarCheck, applySingleReplacement, type GrammarLang, type GrammarReport } from "./grammar";
+import { runDynamicGrammarCheck, applySingleReplacement, addIgnoredTerm, type GrammarLang, type GrammarReport } from "./grammar";
 import { MarkdownLite } from "./MarkdownLite";
 import { paraphraseWithAi, fixGrammarWithAi, findVerifiedCitations, type CitationFillResult } from "./agentFixes";
 import {
@@ -524,9 +524,15 @@ export function PaperWriter() {
                             setGramErr("");
                             setGramProgress("Connecting to LanguageTool…");
                             try {
+                              const knownTerms = new Set<string>();
+                              for (const p of loadLibrary()) {
+                                const tokens = `${p.title} ${p.abstract ?? ""}`.toLowerCase().match(/[a-z]{3,}/g) ?? [];
+                                for (const tok of tokens) knownTerms.add(tok);
+                              }
                               const rep = await runDynamicGrammarCheck(list, {
                                 language: gramLang,
                                 includeAiReview: !!PROXY,
+                                knownTerms,
                                 onProgress: (_d, _t, label) => setGramProgress(label),
                               });
                               setGramReport(rep);
@@ -543,7 +549,7 @@ export function PaperWriter() {
                           <button type="button" className="btn-close btn-sm ms-auto" aria-label="Close grammar check" onClick={() => setGramOpen(false)} />
                         </div>
                         <div className="text-body-secondary mb-2" style={{ fontSize: ".76rem" }}>
-                          Uses live linguistic analysis via LanguageTool API{PROXY ? " + NDUVEX AI academic review" : ""} — no pre-written typo, buzzword, or style rule lists. Only the text you choose to check is sent.
+                          Uses live linguistic analysis via LanguageTool API{PROXY ? " + NDUVEX AI academic review" : ""}. Acronyms and terms present in your saved Source Library are automatically protected from false-positive spelling changes.
                         </div>
                         {gramProgress && <div className="text-primary mb-2"><span className="spinner-border spinner-border-sm me-1" aria-hidden="true" />{gramProgress}</div>}
                         {gramErr && <div className="alert alert-danger py-1 px-2 mb-2">{gramErr}</div>}
@@ -559,13 +565,13 @@ export function PaperWriter() {
                               <span className="badge text-bg-light border">Words: {gramReport.wordsChecked.toLocaleString()}</span>
                               <span className="badge text-bg-light border">Avg words/sent: {gramReport.avgWordsPerSentence}</span>
                               <span className={`badge ${gramReport.issues.length ? "text-bg-warning" : "text-bg-success-subtle text-success-emphasis"}`}>Findings: {gramReport.issues.length}</span>
-                              {ed && gramReport.issues.some((i) => i.replacements.length > 0) && (
-                                <button type="button" className="btn btn-success btn-sm py-0 px-2 ms-auto" onClick={() => {
+                              {ed && gramReport.issues.some((i) => !i.isSpellingGuess && i.replacements.length > 0) && (
+                                <button type="button" className="btn btn-success btn-sm py-0 px-2 ms-auto" title="Applies safe grammar/punctuation/style fixes only; skips unknown-word spelling guesses" onClick={() => {
                                   let html = ed.getHTML();
                                   let count = 0;
                                   const fixedIds = new Set<string>();
                                   for (const g of gramReport.issues) {
-                                    if (!g.replacements[0]) continue;
+                                    if (g.isSpellingGuess || !g.replacements[0]) continue;
                                     const res = applySingleReplacement(html, g.match, g.replacements[0]);
                                     if (res.applied) { html = res.html; count++; fixedIds.add(g.id); }
                                   }
@@ -573,22 +579,22 @@ export function PaperWriter() {
                                     ed.commands.setContent(html);
                                     setD((x) => ({ ...x, doc: ed.getJSON() }));
                                     setGramReport((prev) => prev ? { ...prev, issues: prev.issues.filter((i) => !fixedIds.has(i.id)) } : prev);
-                                    note(`Applied ${count} top grammar fix${count === 1 ? "" : "es"}`);
-                                    logAgent("research", "Applied batch grammar fixes", `Applied ${count} top LanguageTool/AI suggestions`, "done", "research");
+                                    note(`Applied ${count} safe grammar fix${count === 1 ? "" : "es"} (medical terms protected)`);
+                                    logAgent("research", "Applied batch grammar fixes", `Applied ${count} non-spelling grammar/style suggestions`, "done", "research");
                                   } else {
-                                    note("No exact text matches could be auto-replaced");
+                                    note("No safe grammar/punctuation replacements left to batch-apply");
                                   }
                                 }}>
-                                  <i className="bi bi-check2-all me-1" />Apply all top suggestions
+                                  <i className="bi bi-check2-all me-1" />Apply safe fixes
                                 </button>
                               )}
-                              {PROXY && ed && gramReport.issues.length > 0 && (
-                                <button type="button" className="btn btn-primary btn-sm py-0 px-2" disabled={!!fixAllBusy} onClick={async () => {
+                              {PROXY && ed && gramReport.issues.some((i) => !i.isSpellingGuess) && (
+                                <button type="button" className="btn btn-primary btn-sm py-0 px-2" disabled={!!fixAllBusy} title="Fixes non-spelling grammar & style findings with AI while leaving medical terms untouched" onClick={async () => {
                                   setFixAllBusy("grammar");
                                   let html = ed.getHTML();
                                   let count = 0;
                                   const fixedIds = new Set<string>();
-                                  const targets = gramReport.issues.slice(0, 20);
+                                  const targets = gramReport.issues.filter((i) => !i.isSpellingGuess).slice(0, 20);
                                   try {
                                     for (let i = 0; i < targets.length; i++) {
                                       const g = targets[i];
@@ -602,7 +608,7 @@ export function PaperWriter() {
                                       setD((x) => ({ ...x, doc: ed.getJSON() }));
                                       setGramReport((prev) => prev ? { ...prev, issues: prev.issues.filter((i) => !fixedIds.has(i.id)) } : prev);
                                       note(`Fixed ${count} grammar issue${count === 1 ? "" : "s"} with AI`);
-                                      logAgent("research", "Fix all grammar (AI)", `Fixed ${count} of ${targets.length} findings in manuscript`, "done", "research");
+                                      logAgent("research", "Fix all grammar (AI)", `Fixed ${count} of ${targets.length} non-spelling findings in manuscript`, "done", "research");
                                     } else {
                                       note("No exact text matches could be auto-replaced");
                                     }
@@ -647,6 +653,16 @@ export function PaperWriter() {
                                           Apply “{rep}”
                                         </button>
                                       ))}
+                                      {g.isSpellingGuess && (
+                                        <button type="button" className="btn btn-outline-dark btn-sm py-0 px-2" style={{ fontSize: ".74rem" }} onClick={() => {
+                                          addIgnoredTerm(g.match);
+                                          const lower = g.match.toLowerCase();
+                                          setGramReport((prev) => prev ? { ...prev, issues: prev.issues.filter((i) => i.match.toLowerCase() !== lower) } : prev);
+                                          note(`Added “${g.match}” to ignored terms`);
+                                        }}>
+                                          <i className="bi bi-eye-slash me-1" />Ignore “{g.match}”
+                                        </button>
+                                      )}
                                       {PROXY && ed && (
                                         <button type="button" className="btn btn-outline-primary btn-sm py-0 px-2" style={{ fontSize: ".74rem" }} disabled={fixingKey === g.id} onClick={async () => {
                                           setFixingKey(g.id);

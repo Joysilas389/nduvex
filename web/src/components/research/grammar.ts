@@ -18,7 +18,27 @@ export type GrammarIssue = {
   replacements: string[];
   explanation: string;
   excerpt: string;
+  /** True for unknown-word spellcheck guesses (never blindly batch-applied). */
+  isSpellingGuess?: boolean;
 };
+
+const IGNORE_KEY = "nduvex-grammar-ignore-v1";
+
+export function loadIgnoredTerms(): Set<string> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(IGNORE_KEY) ?? "[]");
+    return new Set(Array.isArray(raw) ? raw.map((x) => String(x).toLowerCase()) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+export function addIgnoredTerm(term: string): Set<string> {
+  const next = loadIgnoredTerms();
+  next.add(term.trim().toLowerCase());
+  try { localStorage.setItem(IGNORE_KEY, JSON.stringify([...next])); } catch { /* quota */ }
+  return next;
+}
 
 export type GrammarReport = {
   issues: GrammarIssue[];
@@ -99,6 +119,7 @@ export async function runDynamicGrammarCheck(
   opts: {
     language?: GrammarLang;
     includeAiReview?: boolean;
+    knownTerms?: Set<string>;
     signal?: AbortSignal;
     onProgress?: (done: number, total: number, label: string) => void;
   } = {},
@@ -108,7 +129,17 @@ export async function runDynamicGrammarCheck(
   const issues: GrammarIssue[] = [];
   const warnings: string[] = [];
   const enginesUsed: string[] = [];
+  const ignored = loadIgnoredTerms();
+  const known = opts.knownTerms ?? new Set<string>();
   let seq = 0;
+
+  // Dynamically detect acronyms defined in parentheses inside the manuscript (e.g. "(IUFD)", "(GDM)").
+  const definedAcronyms = new Set<string>();
+  for (const s of sections) {
+    for (const m of s.text.matchAll(/\(([A-Z][A-Za-z0-9-]{1,9})\)/g)) {
+      definedAcronyms.add(m[1].toLowerCase());
+    }
+  }
 
   const nonEmpty = sections.filter((s) => s.text.trim().length > 0);
   const totalSteps = nonEmpty.length + (opts.includeAiReview && PROXY ? 1 : 0);
@@ -145,20 +176,31 @@ export async function runDynamicGrammarCheck(
           const absStart = chunk.offset + m.offset;
           const exactMatch = sec.text.slice(absStart, absStart + m.length).trim();
           if (!exactMatch || /^\[@/.test(exactMatch)) continue;
+          const ruleId = m.rule?.id || "LANGUAGETOOL";
           // Skip punctuation flags triggered solely by masked citation placeholders.
-          if (m.rule?.id === "WHITESPACE_RULE" && /\[@/.test(sec.text.slice(Math.max(0, absStart - 2), absStart + m.length + 2))) {
+          if (ruleId === "WHITESPACE_RULE" && /\[@/.test(sec.text.slice(Math.max(0, absStart - 2), absStart + m.length + 2))) {
             continue;
+          }
+          const isSpellingGuess = /^MORFOLOGIK_RULE/i.test(ruleId);
+          if (isSpellingGuess) {
+            const lower = exactMatch.toLowerCase();
+            const isAcronym = /^[A-Z0-9-]{2,10}$/.test(exactMatch) || /\d/.test(exactMatch) || definedAcronyms.has(lower);
+            // Skip if user explicitly ignored it, it's an acronym, or it appears verbatim in the saved Source Library!
+            if (ignored.has(lower) || isAcronym || known.has(lower)) {
+              continue;
+            }
           }
           issues.push({
             id: `lt_${++seq}`,
             section: sec.title,
             engine: "LanguageTool",
             category: m.rule?.category?.name || "Grammar",
-            ruleId: m.rule?.id || "LANGUAGETOOL",
+            ruleId,
             match: exactMatch,
             replacements: (m.replacements ?? []).map((r) => r.value).filter(Boolean).slice(0, 4),
             explanation: m.message || m.shortMessage || m.rule?.description || "Suggested improvement",
             excerpt: m.context?.text?.trim() || exactMatch,
+            isSpellingGuess,
           });
         }
       } catch (e) {
