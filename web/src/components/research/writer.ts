@@ -173,11 +173,35 @@ export function resolveDoc(doc: JSONContent, lib: Paper[], style: Style): { doc:
   nodes.forEach((n, i) => { n.text = r.out[i]; });
   if (r.refs.length) {
     const numbered = STYLES.find((x) => x.key === style)!.numbered;
-    const list: JSONContent[] = r.refs.map((t, i) => ({ type: "paragraph", attrs: { ref: numbered ? "num" : "hang" }, content: [{ type: "text", text: numbered ? `${i + 1}. ${t}` : t }] }));
-    // Keep what the researcher typed under References after the built list.
+    const normRef = (s: string) => s.replace(/^\d+\.\s*/, "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+    const doiOf = (s: string) => (s.match(/10\.\d{4,9}\/[^\s,;)\]]+/i)?.[0] ?? "").replace(/\.$/, "").toLowerCase();
+    const urlOf = (s: string) => (s.match(/https?:\/\/[^\s,;)\]]+/i)?.[0] ?? "").replace(/\.$/, "").toLowerCase();
+    const seenNorm = new Set<string>();
+    const seenDoi = new Set<string>();
+    const seenUrl = new Set<string>();
+    const uniqueRefs = r.refs.filter((t) => {
+      const n = normRef(t), d = doiOf(t), u = urlOf(t);
+      if ((d && seenDoi.has(d)) || (u && seenUrl.has(u)) || seenNorm.has(n)) return false;
+      seenNorm.add(n);
+      if (d) seenDoi.add(d);
+      if (u) seenUrl.add(u);
+      return true;
+    });
+    const list: JSONContent[] = uniqueRefs.map((t, i) => ({ type: "paragraph", attrs: { ref: numbered ? "num" : "hang" }, content: [{ type: "text", text: numbered ? `${i + 1}. ${t}` : t }] }));
+    // Keep only genuinely extra manual entries the researcher typed under References (skip built/duplicate refs).
     let end = at < 0 ? body.length : body.findIndex((n, k) => k > at && n.type === "heading" && (n.attrs?.level ?? 1) <= (body[at].attrs?.level ?? 2));
     if (end < 0) end = body.length;
-    const typed = at < 0 ? [] : body.slice(at + 1, end).filter((n) => nodeText(n).trim());
+    const typed = at < 0 ? [] : body.slice(at + 1, end).filter((n) => {
+      const txt = nodeText(n).trim();
+      if (!txt) return false;
+      if (n.attrs?.ref) return false;
+      const d = doiOf(txt), u = urlOf(txt), nm = normRef(txt);
+      if ((d && seenDoi.has(d)) || (u && seenUrl.has(u)) || seenNorm.has(nm)) return false;
+      seenNorm.add(nm);
+      if (d) seenDoi.add(d);
+      if (u) seenUrl.add(u);
+      return true;
+    });
     const head: JSONContent = at < 0 ? { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "References" }] } : body[at];
     copy.content = [...main, head, ...list, ...typed, ...(at < 0 ? [] : body.slice(end))];
   }
