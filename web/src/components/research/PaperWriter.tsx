@@ -10,6 +10,8 @@ import { useProject } from "../../project/store";
 import { STYLES, forAi, keysIn, loadFolders, loadLibrary, type Paper, type Style } from "./library";
 import { runOriginalityReport, runLiveOriginalityScan, aiStatement, type OriginalityReport, type LiveOriginalityHit } from "./originality";
 import { runDynamicGrammarCheck, applySingleReplacement, type GrammarLang, type GrammarReport } from "./grammar";
+import { MarkdownLite } from "./MarkdownLite";
+import { paraphraseWithAi, fixGrammarWithAi, findVerifiedCitations, type CitationFillResult } from "./agentFixes";
 import {
   blankDraft, cleanWriter, loadWriter, nodeText, outlineDoc, parseOutline, partId, resolveDoc, saveWriter, refOf, sectionsOf, templateOutline, titleOf, textToHtml, toDocx, toMarkdown, wordCount,
   type Part, type WriterDraft,
@@ -108,6 +110,10 @@ export function PaperWriter() {
   const [gramLang, setGramLang] = useState<GrammarLang>("en-US");
   const [gramErr, setGramErr] = useState("");
   const [gramReport, setGramReport] = useState<GrammarReport | null>(null);
+  const [fixingKey, setFixingKey] = useState("");
+  const [citeFillBusy, setCiteFillBusy] = useState(false);
+  const [citeFillProgress, setCiteFillProgress] = useState("");
+  const [citeFills, setCiteFills] = useState<CitationFillResult[] | null>(null);
   const [lib, setLib] = useState<Paper[]>(loadLibrary);
   const folders = useMemo(loadFolders, []);
   const t = TEMPLATES.find((x) => x.key === d.plan.tpl) ?? TEMPLATES[0];
@@ -188,13 +194,35 @@ export function PaperWriter() {
     return [...set].sort((a, b) => rank(a) - rank(b)).slice(0, 25);
   }, [lib, d.plan.sources]);
   const sentKeys = new Set(papers.map((p) => p.key));
-  const context = () => [
-    `Paper title: ${d.plan.title.trim() || "[not yet given]"}`,
-    `Paper type: ${t.name}, reported to ${t.guideline}`,
-    d.plan.question.trim() && `Research question and aims:\n${d.plan.question.trim()}`,
-    d.plan.methods.trim() && `What was done (methods notes):\n${d.plan.methods.trim()}`,
-    d.plan.results.trim() && `Results (the only numbers to use):\n${d.plan.results.trim()}`,
-  ].filter(Boolean).join("\n\n");
+  const context = () => {
+    const today = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+    let screeningNote = "";
+    try {
+      const saved = JSON.parse(localStorage.getItem("nduvex-screening-v1") ?? "{}") as Record<string, { final?: string }>;
+      const rows = Object.values(saved);
+      if (rows.length) {
+        const inc = rows.filter((r) => r.final === "include").length;
+        const exc = rows.filter((r) => r.final === "exclude").length;
+        const maybe = rows.filter((r) => r.final === "maybe").length;
+        screeningNote = `Screening tracker (from Screening tab): ${rows.length} records logged (${inc} included, ${exc} excluded, ${maybe} maybe).`;
+      }
+    } catch { /* ignore */ }
+    const knownFacts = [
+      `Electronic databases searched in NDUVEX: 7 (Europe PMC, PubMed, OpenAlex, Crossref, Semantic Scholar, ClinicalTrials.gov, and DOAJ).`,
+      `Date of most recent check: ${today}.`,
+      `Papers currently saved in Source Library: ${lib.length}.`,
+      screeningNote,
+      `Use these exact known facts instead of [blank]; keep [blank] only for study-specific details not listed here (do NOT invent patient counts, effect sizes, or registration numbers).`,
+    ].filter(Boolean).join("\n");
+    return [
+      `Paper title: ${d.plan.title.trim() || "[not yet given]"}`,
+      `Paper type: ${t.name}, reported to ${t.guideline}`,
+      `Known workspace facts (verified from this project):\n${knownFacts}`,
+      d.plan.question.trim() && `Research question and aims:\n${d.plan.question.trim()}`,
+      d.plan.methods.trim() && `What was done (methods notes):\n${d.plan.methods.trim()}`,
+      d.plan.results.trim() && `Results (the only numbers to use):\n${d.plan.results.trim()}`,
+    ].filter(Boolean).join("\n\n");
+  };
   const outlineText = (o: Part[]) => o.map((p) => `${p.level === 2 ? "   - " : ""}${p.title}${p.points.trim() ? `: ${p.points.trim().replace(/\n/g, "; ")}` : ""}`).join("\n");
   const papersText = () => (papers.length ? `Papers from the researcher's library (cite only these, by their [@key]):\n\n${papers.map((p) => forAi(p, 900)).join("\n\n")}` : "No papers were given: write [citation needed] wherever a claim needs a source.");
   const citeCheck = (text: string) => {
@@ -524,42 +552,90 @@ export function PaperWriter() {
                                 {gramReport.warnings.map((w, i) => <div key={i}>{w}</div>)}
                               </div>
                             )}
-                            <div className="d-flex flex-wrap gap-2 mb-2">
+                            <div className="d-flex flex-wrap align-items-center gap-2 mb-2">
                               <span className="badge text-bg-light border">Engines: {gramReport.enginesUsed.join(" + ") || "Unavailable"}</span>
                               <span className="badge text-bg-light border">Words: {gramReport.wordsChecked.toLocaleString()}</span>
                               <span className="badge text-bg-light border">Avg words/sent: {gramReport.avgWordsPerSentence}</span>
                               <span className={`badge ${gramReport.issues.length ? "text-bg-warning" : "text-bg-success-subtle text-success-emphasis"}`}>Findings: {gramReport.issues.length}</span>
+                              {ed && gramReport.issues.some((i) => i.replacements.length > 0) && (
+                                <button type="button" className="btn btn-success btn-sm py-0 px-2 ms-auto" onClick={() => {
+                                  let html = ed.getHTML();
+                                  let count = 0;
+                                  const fixedIds = new Set<string>();
+                                  for (const g of gramReport.issues) {
+                                    if (!g.replacements[0]) continue;
+                                    const res = applySingleReplacement(html, g.match, g.replacements[0]);
+                                    if (res.applied) { html = res.html; count++; fixedIds.add(g.id); }
+                                  }
+                                  if (count > 0) {
+                                    ed.commands.setContent(html);
+                                    setD((x) => ({ ...x, doc: ed.getJSON() }));
+                                    setGramReport((prev) => prev ? { ...prev, issues: prev.issues.filter((i) => !fixedIds.has(i.id)) } : prev);
+                                    note(`Applied ${count} top grammar fix${count === 1 ? "" : "es"}`);
+                                    logAgent("research", "Applied batch grammar fixes", `Applied ${count} top LanguageTool/AI suggestions`, "done", "research");
+                                  } else {
+                                    note("No exact text matches could be auto-replaced");
+                                  }
+                                }}>
+                                  <i className="bi bi-check2-all me-1" />Apply all top suggestions
+                                </button>
+                              )}
                             </div>
                             {gramReport.issues.length === 0 ? (
                               <div className="text-success">No grammar, spelling, punctuation, or academic-style issues reported by {gramReport.enginesUsed.join(" + ") || "the linguistic engine"}.</div>
                             ) : (
-                              <ul className="mb-0 ps-3" style={{ maxHeight: 240, overflowY: "auto" }}>
+                              <ul className="mb-0 ps-3" style={{ maxHeight: 260, overflowY: "auto" }}>
                                 {gramReport.issues.slice(0, 40).map((g) => (
                                   <li key={g.id} className="mb-2">
                                     <span className={`badge me-1 ${g.engine === "NDUVEX AI" ? "text-bg-primary" : "text-bg-secondary"}`}>{g.engine}</span>
                                     <span className="badge text-bg-light border me-1">{g.category}</span>
                                     <strong>{g.section}:</strong> <code>{g.match}</code>
                                     <span className="text-body-secondary"> — {g.explanation}</span>
-                                    {g.replacements.length > 0 && ed && (
-                                      <div className="d-flex flex-wrap gap-1 mt-1">
-                                        {g.replacements.map((rep) => (
-                                          <button key={rep} type="button" className="btn btn-outline-success btn-sm py-0 px-2" style={{ fontSize: ".74rem" }} onClick={() => {
-                                            const { html, applied } = applySingleReplacement(ed.getHTML(), g.match, rep);
+                                    <div className="d-flex flex-wrap gap-1 mt-1">
+                                      {ed && g.replacements.map((rep) => (
+                                        <button key={rep} type="button" className="btn btn-outline-success btn-sm py-0 px-2" style={{ fontSize: ".74rem" }} onClick={() => {
+                                          const { html, applied } = applySingleReplacement(ed.getHTML(), g.match, rep);
+                                          if (applied) {
+                                            ed.commands.setContent(html);
+                                            setD((x) => ({ ...x, doc: ed.getJSON() }));
+                                            setGramReport((prev) => prev ? { ...prev, issues: prev.issues.filter((i) => i.id !== g.id) } : prev);
+                                            note(`Applied “${rep}”`);
+                                            logAgent("research", "Applied grammar fix", `${g.engine} (${g.section}): “${g.match}” → “${rep}”`, "done", "research");
+                                          } else {
+                                            note("Could not locate that exact phrase in the editor");
+                                          }
+                                        }}>
+                                          Apply “{rep}”
+                                        </button>
+                                      ))}
+                                      {PROXY && ed && (
+                                        <button type="button" className="btn btn-outline-primary btn-sm py-0 px-2" style={{ fontSize: ".74rem" }} disabled={fixingKey === g.id} onClick={async () => {
+                                          setFixingKey(g.id);
+                                          try {
+                                            const fixed = await fixGrammarWithAi(g.match, g.explanation, g.excerpt);
+                                            const { html, applied } = applySingleReplacement(ed.getHTML(), g.match, fixed);
                                             if (applied) {
                                               ed.commands.setContent(html);
                                               setD((x) => ({ ...x, doc: ed.getJSON() }));
                                               setGramReport((prev) => prev ? { ...prev, issues: prev.issues.filter((i) => i.id !== g.id) } : prev);
-                                              note(`Applied “${rep}”`);
-                                              logAgent("research", "Applied grammar fix", `${g.engine} (${g.section}): “${g.match}” → “${rep}”`, "done", "research");
+                                              note(`AI fixed “${g.match}” → “${fixed}”`);
+                                              logAgent("research", "AI fixed grammar issue", `${g.section}: “${g.match}” → “${fixed}”`, "done", "research");
                                             } else {
-                                              note("Could not locate that exact phrase in the editor");
+                                              note(`AI suggested: “${fixed}” (edit manually in editor)`);
                                             }
-                                          }}>
-                                            Apply “{rep}”
-                                          </button>
-                                        ))}
-                                      </div>
-                                    )}
+                                          } catch (e) {
+                                            note(e instanceof Error ? e.message : "AI fix failed");
+                                          } finally {
+                                            setFixingKey("");
+                                          }
+                                        }}>
+                                          {fixingKey === g.id ? "Fixing…" : <><i className="bi bi-stars me-1" />Fix with AI</>}
+                                        </button>
+                                      )}
+                                      <button type="button" className="btn btn-outline-secondary btn-sm py-0 px-2" style={{ fontSize: ".74rem" }} onClick={() => go(g.section)}>
+                                        <i className="bi bi-pencil me-1" />Edit manually
+                                      </button>
+                                    </div>
                                   </li>
                                 ))}
                               </ul>
@@ -603,6 +679,47 @@ export function PaperWriter() {
                           }}>
                             {liveOrigBusy ? <><span className="spinner-border spinner-border-sm me-1" aria-hidden="true" />Scanning 7 DBs…</> : <><i className="bi bi-globe2 me-1" />Run live 7-DB evidence scan</>}
                           </button>
+                          {origReport.citationNeededCount > 0 && ed && (
+                            <button type="button" className="btn btn-outline-success btn-sm py-0 px-2" disabled={citeFillBusy} onClick={async () => {
+                              const list = [...secs.entries()].filter(([k, v]) => !isRefs(k) && v.trim()).map(([k, v]) => ({ title: titleOf(k), text: v }));
+                              setCiteFillBusy(true);
+                              setCiteFillProgress("Searching 7 databases for verified citations…");
+                              try {
+                                const { fills, updatedLib } = await findVerifiedCitations(list, loadLibrary(), {
+                                  maxItems: 6,
+                                  onProgress: (_d, _t, label) => setCiteFillProgress(label),
+                                });
+                                setLib(updatedLib);
+                                setCiteFills(fills);
+                                if (fills.length > 0) {
+                                  let html = ed.getHTML();
+                                  let replaced = 0;
+                                  for (const f of fills) {
+                                    const res = applySingleReplacement(html, "[citation needed]", `[@${f.key}]`);
+                                    if (res.applied) { html = res.html; replaced++; }
+                                  }
+                                  if (replaced > 0) {
+                                    ed.commands.setContent(html);
+                                    const updatedDoc = ed.getJSON();
+                                    setD((x) => ({ ...x, doc: updatedDoc }));
+                                    const fresh = [...sectionsOf(updatedDoc).entries()].filter(([k, v]) => !isRefs(k) && v.trim()).map(([k, v]) => ({ title: titleOf(k), text: v }));
+                                    setOrigReport(runOriginalityReport(fresh, updatedLib, d.ai));
+                                  }
+                                  note(`Added ${fills.length} verified citation${fills.length === 1 ? "" : "s"} from live databases`);
+                                  logAgent("research", "Filled verified citations", `Resolved ${replaced} [citation needed] markers from 7 live DBs`, "done", "research");
+                                } else {
+                                  note("No verified matches found for those claims");
+                                }
+                              } catch {
+                                note("Verified citation search failed");
+                              } finally {
+                                setCiteFillBusy(false);
+                                setCiteFillProgress("");
+                              }
+                            }}>
+                              {citeFillBusy ? <><span className="spinner-border spinner-border-sm me-1" aria-hidden="true" />Finding…</> : <><i className="bi bi-journal-check me-1" />Fill verified citations ({origReport.citationNeededCount})</>}
+                            </button>
+                          )}
                           <button type="button" className="btn-close btn-sm ms-auto" aria-label="Close originality check" onClick={() => setOrigOpen(false)} />
                         </div>
                         <div className="d-flex flex-wrap gap-2 mb-2">
@@ -614,21 +731,70 @@ export function PaperWriter() {
                           <span className={`badge ${origReport.blankCount ? "text-bg-secondary" : "text-bg-success-subtle text-success-emphasis"}`}>[blank]: {origReport.blankCount}</span>
                           {origReport.uncitedNumericCount > 0 && <span className="badge text-bg-danger-subtle text-danger-emphasis">Uncited numbers: {origReport.uncitedNumericCount}</span>}
                         </div>
-                        {liveOrigProgress && <div className="text-primary mb-2"><span className="spinner-border spinner-border-sm me-1" aria-hidden="true" />{liveOrigProgress}</div>}
+                        {(liveOrigProgress || citeFillProgress) && (
+                          <div className="text-primary mb-2"><span className="spinner-border spinner-border-sm me-1" aria-hidden="true" />{citeFillProgress || liveOrigProgress}</div>
+                        )}
+                        {citeFills && citeFills.length > 0 && (
+                          <div className="alert alert-success-subtle border border-success-subtle py-1 px-2 mb-2">
+                            <div className="fw-semibold mb-1">Verified citations added to your library &amp; manuscript (review each claim):</div>
+                            <ul className="mb-0 ps-3">
+                              {citeFills.map((cf, i) => (
+                                <li key={i}>
+                                  <code>@{cf.key}</code> ({cf.paper.source} {cf.paper.year}): {cf.paper.title}
+                                  {cf.paper.doi && <> · <a href={`https://doi.org/${encodeURIComponent(cf.paper.doi)}`} target="_blank" rel="noopener noreferrer">DOI</a></>}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
                         {origReport.hits.length === 0 ? (
                           <div className="text-success">Clean evidence check against your Source Library, saved AI drafts, and explicit citations.</div>
                         ) : (
-                          <ul className="mb-0 ps-3" style={{ maxHeight: 200, overflowY: "auto" }}>
-                            {origReport.hits.slice(0, 20).map((h, i) => (
-                              <li key={i} className="mb-1">
-                                <span className={`badge me-1 ${h.kind === "library" ? "text-bg-warning" : h.kind === "ai" ? "text-bg-info" : h.kind === "repeat" ? "text-bg-danger" : "text-bg-danger"}`}>
-                                  {h.kind === "library" ? `Library @${h.source?.key}` : h.kind === "ai" ? "AI draft" : h.kind === "repeat" ? "Repeated" : "Citation check"}
-                                </span>
-                                <strong>{h.section}:</strong> {h.sentence.slice(0, 140)}{h.sentence.length > 140 ? "…" : ""}
-                                {h.matchedPhrase && <span className="d-block text-warning-emphasis" style={{ fontSize: ".74rem" }}>Verbatim match: “{h.matchedPhrase}”</span>}
-                                {h.note && <span className="d-block text-body-secondary" style={{ fontSize: ".74rem" }}>{h.note}</span>}
-                              </li>
-                            ))}
+                          <ul className="mb-0 ps-3" style={{ maxHeight: 220, overflowY: "auto" }}>
+                            {origReport.hits.slice(0, 20).map((h, i) => {
+                              const fkey = `orig_${i}`;
+                              return (
+                                <li key={i} className="mb-2">
+                                  <span className={`badge me-1 ${h.kind === "library" ? "text-bg-warning" : h.kind === "ai" ? "text-bg-info" : "text-bg-danger"}`}>
+                                    {h.kind === "library" ? `Library @${h.source?.key}` : h.kind === "ai" ? "AI draft" : h.kind === "repeat" ? "Repeated" : "Citation check"}
+                                  </span>
+                                  <strong>{h.section}:</strong> {h.sentence.slice(0, 140)}{h.sentence.length > 140 ? "…" : ""}
+                                  {h.matchedPhrase && <span className="d-block text-warning-emphasis" style={{ fontSize: ".74rem" }}>Verbatim match: “{h.matchedPhrase}”</span>}
+                                  {h.note && <span className="d-block text-body-secondary" style={{ fontSize: ".74rem" }}>{h.note}</span>}
+                                  <div className="d-flex flex-wrap gap-1 mt-1">
+                                    {PROXY && ed && h.kind !== "citation" && (
+                                      <button type="button" className="btn btn-outline-primary btn-sm py-0 px-2" style={{ fontSize: ".72rem" }} disabled={fixingKey === fkey} onClick={async () => {
+                                        setFixingKey(fkey);
+                                        try {
+                                          const rewritten = await paraphraseWithAi(h.sentence, h.note || "Paraphrase in original scholarly wording");
+                                          const res = applySingleReplacement(ed.getHTML(), h.sentence, rewritten);
+                                          if (res.applied) {
+                                            ed.commands.setContent(res.html);
+                                            const updatedDoc = ed.getJSON();
+                                            setD((x) => ({ ...x, doc: updatedDoc }));
+                                            const fresh = [...sectionsOf(updatedDoc).entries()].filter(([k, v]) => !isRefs(k) && v.trim()).map(([k, v]) => ({ title: titleOf(k), text: v }));
+                                            setOrigReport(runOriginalityReport(fresh, loadLibrary(), d.ai));
+                                            note("Paraphrased flagged sentence in editor");
+                                            logAgent("research", "AI fixed originality overlap", `Rewrote flagged sentence in ${h.section}`, "done", "research");
+                                          } else {
+                                            note("Could not match full sentence automatically — tap Edit manually");
+                                          }
+                                        } catch (e) {
+                                          note(e instanceof Error ? e.message : "Paraphrase failed");
+                                        } finally {
+                                          setFixingKey("");
+                                        }
+                                      }}>
+                                        {fixingKey === fkey ? "Rewriting…" : <><i className="bi bi-stars me-1" />Fix with AI</>}
+                                      </button>
+                                    )}
+                                    <button type="button" className="btn btn-outline-secondary btn-sm py-0 px-2" style={{ fontSize: ".72rem" }} onClick={() => go(h.section)}>
+                                      <i className="bi bi-pencil me-1" />Edit manually
+                                    </button>
+                                  </div>
+                                </li>
+                              );
+                            })}
                           </ul>
                         )}
                         {liveOrigErr && <div className="alert alert-danger py-1 px-2 mt-2 mb-0">{liveOrigErr}</div>}
@@ -640,28 +806,60 @@ export function PaperWriter() {
                             {liveOrigHits.length === 0 ? (
                               <div className="text-success">No verbatim or high lexical-overlap matches found across the retrieved literature.</div>
                             ) : (
-                              <ul className="mb-0 ps-3" style={{ maxHeight: 200, overflowY: "auto" }}>
-                                {liveOrigHits.map((lh, i) => (
-                                  <li key={i} className="mb-1">
-                                    <span className={`badge me-1 ${lh.matchType === "verbatim" ? "text-bg-warning" : "text-bg-info"}`}>
-                                      {lh.overlapPct}% {lh.matchType}
-                                    </span>
-                                    <span className="badge text-bg-light border me-1">{lh.matchedSource}{lh.year ? ` ${lh.year}` : ""}</span>
-                                    <strong>{lh.section}:</strong>{" "}
-                                    {lh.matchedUrl ? <a href={lh.matchedUrl} target="_blank" rel="noopener noreferrer">{lh.matchedTitle}</a> : lh.matchedTitle}
-                                    {lh.matchedPhrase ? (
-                                      <span className="d-block text-body-secondary" style={{ fontSize: ".74rem" }}>Verbatim overlap: “{lh.matchedPhrase}”</span>
-                                    ) : (
-                                      <span className="d-block text-body-secondary" style={{ fontSize: ".74rem" }}>Shared key terms: {lh.sharedTerms.join(", ")}</span>
-                                    )}
-                                  </li>
-                                ))}
+                              <ul className="mb-0 ps-3" style={{ maxHeight: 220, overflowY: "auto" }}>
+                                {liveOrigHits.map((lh, i) => {
+                                  const fkey = `live_${i}`;
+                                  return (
+                                    <li key={i} className="mb-2">
+                                      <span className={`badge me-1 ${lh.matchType === "verbatim" ? "text-bg-warning" : "text-bg-info"}`}>
+                                        {lh.overlapPct}% {lh.matchType}
+                                      </span>
+                                      <span className="badge text-bg-light border me-1">{lh.matchedSource}{lh.year ? ` ${lh.year}` : ""}</span>
+                                      <strong>{lh.section}:</strong>{" "}
+                                      {lh.matchedUrl ? <a href={lh.matchedUrl} target="_blank" rel="noopener noreferrer">{lh.matchedTitle}</a> : lh.matchedTitle}
+                                      {lh.matchedPhrase ? (
+                                        <span className="d-block text-body-secondary" style={{ fontSize: ".74rem" }}>Verbatim overlap: “{lh.matchedPhrase}”</span>
+                                      ) : (
+                                        <span className="d-block text-body-secondary" style={{ fontSize: ".74rem" }}>Shared key terms: {lh.sharedTerms.join(", ")}</span>
+                                      )}
+                                      <div className="d-flex flex-wrap gap-1 mt-1">
+                                        {PROXY && ed && (
+                                          <button type="button" className="btn btn-outline-primary btn-sm py-0 px-2" style={{ fontSize: ".72rem" }} disabled={fixingKey === fkey} onClick={async () => {
+                                            setFixingKey(fkey);
+                                            try {
+                                              const rewritten = await paraphraseWithAi(lh.sentence, `Reduce overlap with “${lh.matchedTitle}” (${lh.matchedPhrase || lh.sharedTerms.join(", ")})`);
+                                              const res = applySingleReplacement(ed.getHTML(), lh.sentence, rewritten);
+                                              if (res.applied) {
+                                                ed.commands.setContent(res.html);
+                                                setD((x) => ({ ...x, doc: ed.getJSON() }));
+                                                setLiveOrigHits((prev) => prev ? prev.filter((_, idx) => idx !== i) : prev);
+                                                note("Paraphrased sentence in editor");
+                                                logAgent("research", "AI fixed live originality match", `Rewrote overlapping sentence in ${lh.section}`, "done", "research");
+                                              } else {
+                                                note("Could not locate exact sentence — tap Edit manually");
+                                              }
+                                            } catch (e) {
+                                              note(e instanceof Error ? e.message : "Paraphrase failed");
+                                            } finally {
+                                              setFixingKey("");
+                                            }
+                                          }}>
+                                            {fixingKey === fkey ? "Rewriting…" : <><i className="bi bi-stars me-1" />Fix with AI</>}
+                                          </button>
+                                        )}
+                                        <button type="button" className="btn btn-outline-secondary btn-sm py-0 px-2" style={{ fontSize: ".72rem" }} onClick={() => go(lh.section)}>
+                                          <i className="bi bi-pencil me-1" />Edit manually
+                                        </button>
+                                      </div>
+                                    </li>
+                                  );
+                                })}
                               </ul>
                             )}
                             {liveOrigCritique && (
                               <div className="alert alert-light border mt-2 mb-0 py-2 px-2">
                                 <div className="fw-semibold mb-1"><i className="bi bi-stars text-primary me-1" />AI Evidence-Grounded Review</div>
-                                <div style={{ whiteSpace: "pre-wrap" }}>{liveOrigCritique}</div>
+                                <MarkdownLite text={liveOrigCritique} />
                               </div>
                             )}
                           </div>
