@@ -1,28 +1,26 @@
 import { useState } from "react";
 import { BASE_RULES } from "../ai/AiAssist";
+import { analyseGapsFromPapers, discoverLiveResearchGaps, type GapScanResult } from "../ai/gapAgent";
 import { GUIDE_SYSTEM_PROMPT, buildBlueprintFromTopic, type FieldBlueprint } from "../ai/guideEngine";
 import { AiError, PROXY, ask, loadPrefs } from "../ai/client";
 import { useProject } from "../project/store";
 import { generateQuestionnaire } from "../project/studyTemplates";
 import type { StudioId } from "../project/types";
+import { loadLibrary } from "./research/library";
 
 type Msg = {
   id: string;
   role: "user" | "assistant";
   text: string;
   blueprint?: FieldBlueprint;
+  gapScan?: GapScanResult;
 };
-
-const QUICK_PROMPTS = [
-  "Systematic review of prediction of IUFD in chronic and GDM patients",
-  "Cross-sectional study of hypertension in adults",
-  "Cohort study of malaria prevention in children under 5",
-  "Where do I start if I have no data yet?",
-];
 
 export function GuideChat({ onClose }: { onClose: () => void }) {
   const { createProject, setQuestionnaire, navigateStudio, logAgent } = useProject();
   const [input, setInput] = useState("");
+  const [gapDomain, setGapDomain] = useState("");
+  const [scanning, setScanning] = useState(false);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState("");
   const [createdId, setCreatedId] = useState("");
@@ -30,7 +28,7 @@ export function GuideChat({ onClose }: { onClose: () => void }) {
     {
       id: "welcome",
       role: "assistant",
-      text: "Tell me your topic, research question, or ask where to click. I will suggest exact text for every field (Project name, Study type, Population, Exposure, Outcome, Research question), give you a ready-to-paste search query for all 7 research databases, and guide you step by step.",
+      text: "Give me any research field above to **discover real research gaps** across 7 live academic databases (or your own Source Library), and I will generate custom agentic prompts tailored to what is actually missing. Or type a specific topic below and I will fill every form field for you.",
     },
   ]);
 
@@ -69,6 +67,61 @@ export function GuideChat({ onClose }: { onClose: () => void }) {
     navigateStudio("research");
   };
 
+  const runLiveGapScan = async () => {
+    const q = gapDomain.trim() || input.trim();
+    if (!q || scanning) return;
+    setScanning(true);
+    setMessages((prev) => [
+      ...prev,
+      { id: `u_${Date.now()}`, role: "user", text: `Discover real research gaps in: ${q}` },
+    ]);
+    try {
+      const scan = await discoverLiveResearchGaps(q);
+      logAgent("research", "Discovered research gaps", `Scanned ${scan.papersScanned} records across 7 live DBs for “${scan.domain}”`, "done", "research");
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `g_${Date.now()}`,
+          role: "assistant",
+          text: `Scanned **${scan.papersScanned} real records** across ${scan.sourceLabel} (${scan.recentCount} recent, ${scan.reviewCount} reviews, ${scan.trialCount} trials). Pick any gap-based agentic prompt below to launch a full project:`,
+          gapScan: scan,
+        },
+      ]);
+      setGapDomain("");
+    } catch (e) {
+      setMessages((prev) => [
+        ...prev,
+        { id: `e_${Date.now()}`, role: "assistant", text: e instanceof Error ? e.message : "Could not reach live databases right now. Try “Gaps from my library” or enter a topic below." },
+      ]);
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const runLibraryGapScan = () => {
+    const lib = loadLibrary();
+    if (!lib.length) {
+      setMessages((prev) => [
+        ...prev,
+        { id: `e_${Date.now()}`, role: "assistant", text: "Your Source Library is empty right now. Save a few papers in **Research → Sources**, or use **Discover live gaps** above to scan 7 live databases directly." },
+      ]);
+      return;
+    }
+    const label = gapDomain.trim() || lib[0].title.split(/\s+/).slice(0, 4).join(" ");
+    const scan = analyseGapsFromPapers(label, lib, "your saved Source Library");
+    logAgent("research", "Discovered library gaps", `Analysed ${scan.papersScanned} saved papers`, "done", "research");
+    setMessages((prev) => [
+      ...prev,
+      { id: `u_${Date.now()}`, role: "user", text: "Discover research gaps from my saved library" },
+      {
+        id: `g_${Date.now()}`,
+        role: "assistant",
+        text: `Analysed **${scan.papersScanned} saved papers** in your library (${scan.recentCount} recent, ${scan.reviewCount} reviews, ${scan.trialCount} trials). Choose any gap-based agentic prompt below:`,
+        gapScan: scan,
+      },
+    ]);
+  };
+
   const send = async (raw: string) => {
     const q = raw.trim();
     if (!q || busy) return;
@@ -76,7 +129,6 @@ export function GuideChat({ onClose }: { onClose: () => void }) {
     const userMsg: Msg = { id: `u_${Date.now()}`, role: "user", text: q };
     setMessages((prev) => [...prev, userMsg]);
 
-    // Always produce an instant, accurate local blueprint with clickable field auto-fill!
     const isHelpOnly = /where do i start|how do i|what to click|no data/i.test(q);
     if (isHelpOnly) {
       setMessages((prev) => [
@@ -84,7 +136,7 @@ export function GuideChat({ onClose }: { onClose: () => void }) {
         {
           id: `a_${Date.now()}`,
           role: "assistant",
-          text: "No data? Totally fine! Here is where to start:\n\n1. Type your research topic here (for example, “systematic review of prediction of IUFD in chronic and GDM patients”).\n2. I will fill out every box in the Project Blueprint for you with one click.\n3. Next, click Research → Sources to search real papers (Europe PMC & OpenAlex).\n4. Use Research → Screening (for reviews) or Research → Questionnaire (for surveys).\n5. Write inside Research → Paper, run Originality & Integrity, and export Word (.docx) or an A0 Poster.",
+          text: "No data? Totally fine! Here is where to start:\n\n1. Enter a broad subject in **Discover Research Gaps** above to get dynamic prompts based on real missing evidence across 7 live databases.\n2. Click any gap prompt to auto-fill every box in the Project Blueprint with one click.\n3. Next, click Research → Sources to search all 7 databases and save real papers.\n4. Use Research → Screening (for reviews) or Research → Questionnaire (for surveys).\n5. Write inside Research → Paper, run Originality & Integrity, and export Word (.docx) or an A0 Poster.",
         },
       ]);
       return;
@@ -94,12 +146,11 @@ export function GuideChat({ onClose }: { onClose: () => void }) {
     const localReply: Msg = {
       id: `a_${Date.now()}`,
       role: "assistant",
-      text: `Here is a plain-language plan for your **${bp.studyTypeLabel} (${bp.guideline})**. Review each field below — click **Create & fill project folder** to apply them all automatically.`,
+      text: `Here is a plain-language plan for your **${bp.studyTypeLabel} (${bp.guideline})**. Review each field below — click **Run full agentic kickoff** to set up everything automatically.`,
       blueprint: bp,
     };
     setMessages((prev) => [...prev, localReply]);
 
-    // If external AI proxy is configured and user already consented, also append a tailored coaching note!
     const prefs = loadPrefs();
     if (PROXY && prefs.consent) {
       setBusy(true);
@@ -133,20 +184,32 @@ export function GuideChat({ onClose }: { onClose: () => void }) {
 
   return (
     <div className="d-flex flex-column flex-grow-1 overflow-hidden">
+      {/* Live Research-Gap Agentic Prompt Generator */}
       <div className="p-2 px-3 border-bottom bg-body-tertiary">
-        <div className="small text-body-secondary mb-1">Try a topic or question:</div>
+        <div className="small fw-semibold mb-1 d-flex align-items-center gap-1">
+          <i className="bi bi-radar text-primary" />Discover live research gaps (dynamic prompts)
+        </div>
+        <form
+          className="d-flex gap-1 mb-1"
+          onSubmit={(e) => { e.preventDefault(); void runLiveGapScan(); }}
+        >
+          <input
+            className="form-control form-control-sm"
+            placeholder="Any field, e.g. diabetes in pregnancy, malaria…"
+            value={gapDomain}
+            onChange={(e) => setGapDomain(e.target.value)}
+          />
+          <button type="submit" className="btn btn-primary btn-sm flex-shrink-0" disabled={scanning || (!gapDomain.trim() && !input.trim())}>
+            {scanning ? <span className="spinner-border spinner-border-sm" aria-hidden="true" /> : "Scan 7 DBs"}
+          </button>
+        </form>
         <div className="d-flex flex-wrap gap-1">
-          {QUICK_PROMPTS.map((q) => (
-            <button
-              key={q}
-              type="button"
-              className="btn btn-outline-secondary btn-sm py-0 px-2 text-start"
-              style={{ fontSize: "0.7rem" }}
-              onClick={() => send(q)}
-            >
-              {q}
-            </button>
-          ))}
+          <button type="button" className="btn btn-outline-primary btn-sm py-0 px-2" style={{ fontSize: "0.7rem" }} onClick={runLibraryGapScan}>
+            <i className="bi bi-journal-bookmark me-1" />Gaps from my library
+          </button>
+          <button type="button" className="btn btn-outline-secondary btn-sm py-0 px-2" style={{ fontSize: "0.7rem" }} onClick={() => send("Where do I start if I have no data yet?")}>
+            Where do I start?
+          </button>
         </div>
       </div>
 
@@ -159,6 +222,39 @@ export function GuideChat({ onClose }: { onClose: () => void }) {
             >
               {m.text}
             </div>
+
+            {m.gapScan && (
+              <div className="d-flex flex-column gap-2 mt-2 w-100">
+                {m.gapScan.prompts.map((gp) => (
+                  <div key={gp.id} className="border rounded-3 p-2 bg-body shadow-sm small">
+                    <div className="d-flex flex-wrap align-items-center gap-1 mb-1">
+                      <span className="badge text-bg-warning-subtle text-warning-emphasis border border-warning-subtle" style={{ fontSize: ".65rem" }}>{gp.category}</span>
+                      <span className="text-body-secondary ms-auto" style={{ fontSize: ".66rem" }}>{gp.recommendedStudyType}</span>
+                    </div>
+                    <div className="fw-semibold mb-1" style={{ fontSize: ".78rem" }}>{gp.title}</div>
+                    <div className="text-body-secondary mb-2" style={{ fontSize: ".72rem" }}>{gp.signal}</div>
+                    <div className="d-flex flex-wrap gap-1">
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm py-0 px-2"
+                        style={{ fontSize: ".72rem" }}
+                        onClick={() => void send(gp.prompt)}
+                      >
+                        <i className="bi bi-stars me-1" />Use this agentic prompt
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-outline-secondary btn-sm py-0 px-2"
+                        style={{ fontSize: ".72rem" }}
+                        onClick={() => setInput(gp.prompt)}
+                      >
+                        Edit first
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
 
             {m.blueprint && (
               <div className="border rounded-3 p-2 bg-body mt-2 w-100 small shadow-sm">
