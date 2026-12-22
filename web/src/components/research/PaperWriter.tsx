@@ -347,9 +347,13 @@ export function PaperWriter() {
     try {
       const lib2 = loadLibrary();
       setLib(lib2);
-      const report = await runManuscriptPeerReview(ed.getJSON(), ed.getHTML(), lib2, d.style, d.plan.title || d.plan.question);
+      const report = await runManuscriptPeerReview(ed.getJSON(), ed.getHTML(), lib2, d.style, d.plan.title || d.plan.question, {
+        designKey: d.plan.tpl,
+        designName: t.name,
+        guideline: t.guideline,
+      });
       setPeerReport(report);
-      note(`Peer review complete: ${report.score}/100 — ${report.verdict}`);
+      note(`Peer review complete (${t.guideline}): ${report.score}/100 — ${report.verdict}`);
     } finally {
       setPeerBusy(false);
     }
@@ -363,7 +367,11 @@ export function PaperWriter() {
       ed.commands.setContent(fixed.html);
       setD((x) => ({ ...x, doc: ed.getJSON() }));
       await refreshRefs();
-      const updated = await runManuscriptPeerReview(ed.getJSON(), ed.getHTML(), lib2, d.style, d.plan.title || d.plan.question);
+      const updated = await runManuscriptPeerReview(ed.getJSON(), ed.getHTML(), lib2, d.style, d.plan.title || d.plan.question, {
+        designKey: d.plan.tpl,
+        designName: t.name,
+        guideline: t.guideline,
+      });
       setPeerReport(updated);
       note(`Auto-fixed: ${fixed.notesRemoved} draft note(s), ${fixed.spellingFixed} spelling fix(es), ${fixed.citationsRemoved} bad citation(s)`);
       logAgent("research", "Peer-review auto-fix", `Score improved to ${updated.score}/100`, "done", "research");
