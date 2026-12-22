@@ -16,7 +16,7 @@ import {
   blankDraft, cleanWriter, loadWriter, nodeText, outlineDoc, parseOutline, partId, resolveDoc, saveWriter, refOf, sectionsOf, templateOutline, titleOf, textToHtml, toDocx, toMarkdown, wordCount,
   type Part, type WriterDraft,
 } from "./writer";
-import { auditReferences, formatSingleRefHtml, unifyInTextCitationsToKeys, type RefAuditReport } from "./refAudit";
+import { auditReferences, formatSingleRefHtml, linkifyDoisHtml, unifyInTextCitationsToKeys, type RefAuditReport } from "./refAudit";
 
 // The paper writer: a word processor for the whole paper. Plan the study, get an outline (from
 // the reporting guideline or suggested by NDUVEX AI), then either write section by section, with
@@ -293,7 +293,7 @@ export function PaperWriter() {
     const { fillSection } = await editorTools();
     const body = r.doc.content ?? [];
     const at = body.findIndex((n) => n.type === "heading" && isRefs(nodeText(n)));
-    const list = body.slice(at + 1, at + 1 + r.count).map((n) => `<p>${nodeText(n).replace(/&/g, "&amp;").replace(/</g, "&lt;")}</p>`).join("");
+    const list = body.slice(at + 1, at + 1 + r.count).map((n) => `<p>${linkifyDoisHtml(nodeText(n))}</p>`).join("");
     fillSection(ed, "References", list, "replace");
     setRefAudit(null);
     warnMissing(r.missing);
@@ -886,10 +886,10 @@ export function PaperWriter() {
                                   let html = ed.getHTML();
                                   let replaced = 0;
                                   for (const f of fills) {
-                                    // Anchor replacement strictly to the verified sentence so skipped sentences are never overwritten.
-                                    let res = applySingleReplacement(html, "<mark>[citation needed]</mark>", `<mark>[@${f.key}]</mark>`, { context: f.originalPhrase, rawHtml: true });
+                                    const tag = /\[citation[^\]]*\]/i.exec(f.originalPhrase)?.[0] ?? "[citation needed]";
+                                    let res = applySingleReplacement(html, `<mark>${tag}</mark>`, `<mark>[@${f.key}]</mark>`, { context: f.originalPhrase, rawHtml: true });
                                     if (!res.applied) {
-                                      res = applySingleReplacement(html, "[citation needed]", `<mark>[@${f.key}]</mark>`, { context: f.originalPhrase, rawHtml: true });
+                                      res = applySingleReplacement(html, tag, `<mark>[@${f.key}]</mark>`, { context: f.originalPhrase, rawHtml: true });
                                     }
                                     if (res.applied) { html = res.html; replaced++; }
                                   }
