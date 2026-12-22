@@ -284,7 +284,14 @@ async function searchOne(
     const ids = ej.esearchresult?.idlist ?? [];
     if (!ids.length) return { papers: [], total: Number(ej.esearchresult?.count ?? 0) };
     const esum = `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&retmode=json&id=${ids.join(",")}`;
-    const sj = (await getJson(esum, signal)) as { result?: Record<string, Record<string, unknown>> };
+    const efetch = `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pubmed&retmode=xml&id=${ids.join(",")}`;
+    const [sj, absMap] = await Promise.all([
+      getJson(esum, signal) as Promise<{ result?: Record<string, Record<string, unknown>> }>,
+      fetch(efetch, { signal })
+        .then((r) => (r.ok ? r.text() : ""))
+        .then((xml) => (xml ? parsePubmedAbstracts(xml) : new Map<string, string>()))
+        .catch(() => new Map<string, string>()),
+    ]);
     const papers: Paper[] = [];
     for (const pid of ids) {
       const r = sj.result?.[pid];
@@ -302,7 +309,7 @@ async function searchOne(
         journal: str(r.fulljournalname) || str(r.source), journalAbbr: str(r.source),
         volume: str(r.volume), issue: str(r.issue), pages: str(r.pages),
         doi, pmid: pid, url: `https://pubmed.ncbi.nlm.nih.gov/${pid}/`,
-        abstract: "", source: "PubMed", kind: "article",
+        abstract: tidy(str(absMap.get(pid), 8000)), source: "PubMed", kind: "article",
       });
       if (p) papers.push(p);
     }
@@ -423,6 +430,33 @@ async function searchOne(
     if (p) papers.push(p);
   }
   return { papers, total: j.total ?? papers.length };
+}
+
+/** Extract PMID -> abstract text map from a PubMed efetch XML response (handles structured labels). */
+export function parsePubmedAbstracts(xml: string): Map<string, string> {
+  const out = new Map<string, string>();
+  const artRe = /<PubmedArticle\b[\s\S]*?<\/PubmedArticle>/gi;
+  let art: RegExpExecArray | null;
+  while ((art = artRe.exec(xml)) !== null) {
+    const chunk = art[0];
+    const pmid = chunk.match(/<PMID[^>]*>\s*(\d+)\s*<\/PMID>/i)?.[1];
+    if (!pmid) continue;
+    const parts: string[] = [];
+    const absRe = /<AbstractText(?:\s+[^>]*Label="([^"]+)")?[^>]*>([\s\S]*?)<\/AbstractText>/gi;
+    let m: RegExpExecArray | null;
+    while ((m = absRe.exec(chunk)) !== null) {
+      const label = (m[1] ?? "").trim();
+      const body = m[2]
+        .replace(/<[^>]+>/g, " ")
+        .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (!body) continue;
+      parts.push(label ? `${label}: ${body}` : body);
+    }
+    if (parts.length) out.set(pmid, parts.join(" "));
+  }
+  return out;
 }
 
 /** Detect conference poster/supplement digests, errata, or authorless proceedings entries. */
