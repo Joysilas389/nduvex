@@ -16,6 +16,7 @@ import {
   blankDraft, cleanWriter, loadWriter, nodeText, outlineDoc, parseOutline, partId, resolveDoc, saveWriter, refOf, sectionsOf, templateOutline, titleOf, textToHtml, toDocx, toMarkdown, wordCount,
   type Part, type WriterDraft,
 } from "./writer";
+import { auditReferences, formatSingleRefHtml, type RefAuditReport } from "./refAudit";
 
 // The paper writer: a word processor for the whole paper. Plan the study, get an outline (from
 // the reporting guideline or suggested by NDUVEX AI), then either write section by section, with
@@ -93,6 +94,8 @@ export function PaperWriter() {
   const [flash, setFlash] = useState("");
   const [cur, setCur] = useState<string>("");
   const [citing, setCiting] = useState(false);
+  const [refAudit, setRefAudit] = useState<RefAuditReport | null>(null);
+  const [auditingRefs, setAuditingRefs] = useState(false);
   const [find, setFind] = useState("");
   const [all, setAll] = useState(false);
   const [printing, setPrinting] = useState("");
@@ -276,14 +279,15 @@ export function PaperWriter() {
     setLib(lib2);
     const r = resolveDoc(ed.getJSON(), lib2, d.style);
     if (!r.count) { note("Nothing to list yet: cite papers from your library with Cite"); return; }
-    // Write the list into the References section of the document; citations in the text stay as [@key] until export.
+    // Write the arranged, deduplicated list into the References section; in-text citations stay as [@key] until export.
     const { fillSection } = await editorTools();
     const body = r.doc.content ?? [];
     const at = body.findIndex((n) => n.type === "heading" && isRefs(nodeText(n)));
     const list = body.slice(at + 1, at + 1 + r.count).map((n) => `<p>${nodeText(n).replace(/&/g, "&amp;").replace(/</g, "&lt;")}</p>`).join("");
     fillSection(ed, "References", list, "replace");
+    setRefAudit(null);
     warnMissing(r.missing);
-    if (!r.missing.length) note(`Reference list updated: ${r.count} paper${r.count > 1 ? "s" : ""}, ${STYLES.find((s) => s.key === d.style)!.name}`);
+    if (!r.missing.length) note(`References arranged (${r.count} paper${r.count > 1 ? "s" : ""}, ${STYLES.find((s) => s.key === d.style)!.name})`);
   };
   const exportJson = () => download(new Blob([JSON.stringify({ ...d, doc: ed?.getJSON() ?? d.doc }, null, 1)], { type: "application/json" }), "paper.nduvex-writer.json");
   const importJson = (f?: File) => f?.text().then((x) => { try { const nd = cleanWriter(JSON.parse(x)); setD(nd); if (nd.doc) ed?.commands.setContent(nd.doc); note("Draft opened"); } catch { note("That is not a writer draft file"); } });
@@ -295,6 +299,29 @@ export function PaperWriter() {
     if (m) ed.chain().focus().deleteRange({ from: from - 1, to: from }).insertContent(`; @${key}]`).run();
     else ed.chain().focus().insertContent(`${/\S$/.test(before) ? " " : ""}[@${key}]`).run();
     setCiting(false);
+    // Automatically insert, format, and arrange the References section right after citing!
+    void refreshRefs();
+  };
+  const insertRefOnly = async (paper: Paper) => {
+    if (!ed) return;
+    const { fillSection } = await editorTools();
+    const curCount = resolveDoc(ed.getJSON(), loadLibrary(), d.style).count;
+    fillSection(ed, "References", formatSingleRefHtml(paper, d.style, curCount + 1), "append");
+    setCiting(false);
+    note(`Inserted formatted reference for @${paper.key} into References`);
+  };
+  const runRefAudit = async () => {
+    if (!ed) return;
+    setAuditingRefs(true);
+    try {
+      const lib2 = loadLibrary();
+      setLib(lib2);
+      const report = await auditReferences(ed.getJSON(), lib2, d.style, true);
+      setRefAudit(report);
+      note(report.ok ? `References verified (${report.citedCount} cited, ${report.styleName})` : `Reference audit found ${report.issues.length} issue${report.issues.length > 1 ? "s" : ""}`);
+    } finally {
+      setAuditingRefs(false);
+    }
   };
 
   const steps = [{ k: "plan", n: "Plan" }, { k: "outline", n: "Outline" }, { k: "write", n: "Write" }] as const;
@@ -1254,9 +1281,14 @@ export function PaperWriter() {
                         {lib.length === 0 ? <p className="small text-body-secondary mb-0">Your library is empty. Add papers in the Library tab, then cite them here.</p> : (
                           <div className="list-group list-group-flush ms-cite-list">
                             {lib.filter((p) => !find.trim() || `${p.key} ${p.title} ${p.authors.map((a) => a.family).join(" ")} ${p.year} ${(p.tags ?? []).join(" ")}`.toLowerCase().includes(find.trim().toLowerCase())).slice(0, 50).map((p) => (
-                              <button key={p.id} type="button" className="list-group-item list-group-item-action small py-1" onClick={() => cite(p.key)}>
-                                <span className="badge text-bg-light border me-2">@{p.key}</span>{p.authors[0]?.family ?? p.group ?? ""} {p.year} · {p.title}
-                              </button>
+                              <div key={p.id} className="list-group-item d-flex align-items-center justify-content-between gap-2 small py-1">
+                                <button type="button" className="btn btn-link btn-sm text-start text-decoration-none text-body p-0 flex-grow-1" onClick={() => cite(p.key)} title="Insert in-text citation AND sync formatted reference">
+                                  <span className="badge text-bg-primary me-2">@{p.key}</span>{p.authors[0]?.family ?? p.group ?? ""} {p.year} · {p.title}
+                                </button>
+                                <button type="button" className="btn btn-outline-secondary btn-sm py-0 px-2 flex-shrink-0" onClick={() => void insertRefOnly(p)} title="Insert formatted reference directly into References section">
+                                  + Ref only
+                                </button>
+                              </div>
                             ))}
                           </div>
                         )}
@@ -1264,8 +1296,42 @@ export function PaperWriter() {
                     </motion.div>
                   )}
                 </AnimatePresence>
+                {refAudit && (
+                  <div className={`alert ${refAudit.ok ? "alert-success" : "alert-warning"} py-2 px-3 mb-2 small`}>
+                    <div className="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                      <strong>
+                        <i className={`bi ${refAudit.ok ? "bi-patch-check-fill" : "bi-exclamation-triangle-fill"} me-1`} />
+                        {refAudit.ok
+                          ? `Citations & References Verified (${refAudit.citedCount} cited, ${refAudit.styleName})`
+                          : `Reference Audit: ${refAudit.issues.length} issue${refAudit.issues.length > 1 ? "s" : ""} detected (${refAudit.styleName})`}
+                      </strong>
+                      <div className="d-flex gap-1">
+                        {!refAudit.ok && (
+                          <button type="button" className="btn btn-sm btn-primary py-0" onClick={() => void refreshRefs()}>
+                            <i className="bi bi-magic me-1" />Auto-Fix &amp; Arrange References
+                          </button>
+                        )}
+                        <button type="button" className="btn-close btn-sm" aria-label="Dismiss reference audit" onClick={() => setRefAudit(null)} />
+                      </div>
+                    </div>
+                    {refAudit.issues.length > 0 && (
+                      <ul className="mb-1 mt-1 ps-3">
+                        {refAudit.issues.map((iss, idx) => <li key={idx}>{iss.message}</li>)}
+                      </ul>
+                    )}
+                    {refAudit.aiSummary && <div className="mt-1 text-body-secondary"><i className="bi bi-robot me-1" />{refAudit.aiSummary}</div>}
+                  </div>
+                )}
                 <Suspense fallback={<div className="wd-loading text-center p-5"><span className="spinner-border text-primary" aria-hidden="true" /><div className="small mt-2">Opening the editor</div></div>}>
-                  <DocEditor content={d.doc} onChange={(doc) => setD((x) => ({ ...x, doc }))} onReady={setEd} onCite={() => { setLib(loadLibrary()); setCiting((x) => !x); }} />
+                  <DocEditor
+                    content={d.doc}
+                    onChange={(doc) => setD((x) => ({ ...x, doc }))}
+                    onReady={setEd}
+                    onCite={() => { setLib(loadLibrary()); setCiting((x) => !x); }}
+                    onArrangeRefs={() => void refreshRefs()}
+                    onAuditRefs={() => void runRefAudit()}
+                    auditingRefs={auditingRefs}
+                  />
                 </Suspense>
                 <p className="small text-body-secondary mt-2 mb-0"><i className="bi bi-lock-fill me-1" />The paper stays in this browser. Citations stay as [@key] while you write and become {STYLES.find((s) => s.key === d.style)!.name} citations, with the reference list, when you export. Read every AI draft against your own results and papers, rewrite it in your own words, and declare AI use.</p>
               </div>

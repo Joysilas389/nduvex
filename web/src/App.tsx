@@ -8,6 +8,7 @@ import { ProgressView, overall, type ProgressState } from "./components/Progress
 import { StudioSwitch, type Studio } from "./components/StudioSwitch";
 import { profileFile } from "./engine/client";
 import { ProjectProvider, useProject } from "./project/store";
+import { readTab, writeTab } from "./lib/tabState";
 import type { DatasetProfile } from "./types";
 
 // Lazy-load heavy studios, ProfileView, and AgentDock so initial paint is ultra-fast on mobile & desktop.
@@ -322,7 +323,13 @@ function AppShell({ studio, setStudio }: { studio: Studio; setStudio: (s: Studio
 }
 
 export default function App() {
-  const [studio, setStudio] = useState<Studio>("clean");
+  const [studio, setStudioState] = useState<Studio>(() =>
+    readTab("nduvex-tab-studio", ["clean", "analyse", "code", "research"] as const, "clean"),
+  );
+  const setStudio = (s: Studio) => {
+    writeTab("nduvex-tab-studio", s);
+    setStudioState(s);
+  };
   return (
     <MotionConfig reducedMotion="user">
       <ProjectProvider onNavigateStudio={setStudio}>
