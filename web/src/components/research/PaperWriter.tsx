@@ -399,70 +399,88 @@ export function PaperWriter() {
         ].filter(Boolean).join("\n\n");
 
         const liveSecs = sectionsOf(ed.getJSON());
-        const reviseSection = async (secPattern: RegExp, extraRule: string) => {
-          const matchPart = leaves.find((p) => secPattern.test(p.title));
-          if (!matchPart) return;
-          const rKey = ref(matchPart);
-          const curTxt = (liveSecs.get(rKey) ?? "").trim();
-          if (!curTxt && !findSection(ed, rKey)) return;
-          setPeerFixStep(`2/4 Updating "${matchPart.title}" in editor…`);
-          const revised = (await ask({
-            system: [
-              `You are an autonomous academic co-author revising ONLY the "${matchPart.title}" section to resolve ALL peer-reviewer critiques using strictly verified facts.`,
-              extraRule,
-              `CRITICAL: Zero fabrication. Use ONLY numbers/counts from the verified workspace facts below. Remove ALL "pending full-text synthesis", "to be reported", or "will be reported" placeholders. Define every acronym on first use. Consistent ${peerReport.spellingTarget} English spelling. Return ONLY the clean revised prose without heading or markdown (* or #).`,
-            ].join(" "),
-            user: `Topic: ${topic}\n\nReviewer issues to resolve:\n${panelFeedback}\n\nVerified workspace facts (real data only):\n${verifiedFacts}\n\nCurrent ${matchPart.title}:\n${curTxt}`,
-            prefs,
-            signal: new AbortController().signal,
-            onText: () => {},
-          })).trim();
-          if (revised) {
-            fillSection(ed, rKey, textToHtml(revised, (matchPart.level ?? 1) + 2 > 4 ? 4 : (matchPart.level ?? 1) + 2), "replace", (matchPart.level ?? 1) + 1);
-            applied.push(`Rewrote "${matchPart.title}" in the paper editor`);
+        const reviseSections = async (secPattern: RegExp, extraRule: string, allMatches = false) => {
+          const matches = allMatches ? leaves.filter((p) => secPattern.test(p.title)) : leaves.filter((p) => secPattern.test(p.title)).slice(0, 1);
+          for (const matchPart of matches) {
+            const rKey = ref(matchPart);
+            const curTxt = (liveSecs.get(rKey) ?? "").trim();
+            if (!curTxt && !findSection(ed, rKey)) continue;
+            setPeerFixStep(`2/4 Updating "${matchPart.title}" in editor…`);
+            const revised = (await ask({
+              system: [
+                `You are an autonomous academic co-author revising ONLY the "${matchPart.title}" section to resolve ALL peer-reviewer critiques using strictly verified facts.`,
+                extraRule,
+                `CRITICAL: Zero fabrication. Write in past tense for completed study procedures (never future/conditional tense like "will be reported" or "is reported in Methods"). Use ONLY numbers/counts from the verified workspace facts below. Remove ALL "pending full-text synthesis" placeholders. Define every acronym on first use. Consistent ${peerReport.spellingTarget} English spelling. Return ONLY the clean revised prose without heading or markdown (* or #).`,
+              ].join(" "),
+              user: `Topic: ${topic}\n\nReviewer issues to resolve:\n${panelFeedback}\n\nVerified workspace facts (real data only):\n${verifiedFacts}\n\nCurrent ${matchPart.title}:\n${curTxt}`,
+              prefs,
+              signal: new AbortController().signal,
+              onText: () => {},
+            })).trim();
+            if (revised) {
+              fillSection(ed, rKey, textToHtml(revised, (matchPart.level ?? 1) + 2 > 4 ? 4 : (matchPart.level ?? 1) + 2), "replace", (matchPart.level ?? 1) + 1);
+              applied.push(`Rewrote "${matchPart.title}" in the paper editor`);
+            }
           }
         };
 
-        // Auto-align Title (h1 + plan.title) if Editor Panel flags "meta-analysis" title when narrative synthesis was performed.
-        const needsTitleAlign = peerReport.findings.some((f) => /title.*meta[- ]?analysis|no meta[- ]?analysis was performed/i.test(f.message));
+        // Auto-align Title (h1 + plan.title) if Editor Panel flags "meta-analysis" title (handles both "and" and "&") when narrative synthesis was performed.
+        const needsTitleAlign = peerReport.findings.some((f) => /title.*meta[- ]?analysis|no meta[- ]?analysis|meta[- ]?analysis was never performed|retitle/i.test(f.message));
         if (needsTitleAlign) {
           const curHtml = ed.getHTML();
           const fixedTitleHtml = curHtml.replace(
-            /(<h1[^>]*>[\s\S]*?)\s+and\s+meta[- ]?analysis\b([\s\S]*?<\/h1>)/i,
+            /(<h1[^>]*>[\s\S]*?)\s+(?:and|&amp;|&)\s+meta[- ]?analysis\b([\s\S]*?<\/h1>)/i,
             "$1 and Narrative Synthesis$2",
           );
           if (fixedTitleHtml !== curHtml) {
             ed.commands.setContent(fixedTitleHtml);
             setD((x) => ({
               ...x,
-              plan: { ...x.plan, title: x.plan.title.replace(/\s+and\s+meta[- ]?analysis\b/i, " and Narrative Synthesis") },
+              plan: { ...x.plan, title: x.plan.title.replace(/\s+(?:and|&)\s+meta[- ]?analysis\b/i, " and Narrative Synthesis") },
             }));
-            applied.push(`Aligned manuscript Title from "and Meta-Analysis" to "and Narrative Synthesis" to match actual synthesis`);
+            applied.push(`Aligned manuscript Title to "Systematic Review and Narrative Synthesis" to match actual synthesis`);
           }
         }
 
-        const needsAbstract = peerReport.findings.some((f) => f.category === "abstract" || /abstract|keywords|title.*meta/i.test(f.message));
-        const needsMethods = peerReport.findings.some((f) => /methods|synthesis plan|meta-analysis|pooling|probast|rob|model|date|sources|duplicate|search/i.test(f.message));
-        const needsConclusions = peerReport.findings.some((f) => /conclusion|inconsistent|unsupported|pending|contradict|grade|certainty|registration/i.test(f.message));
-        const needsIntro = peerReport.findings.some((f) => /misplaced citation|single reference|introduction|internal consistency|redefines|scoping|arithmetic|6\.2%/i.test(f.message));
+        const kwClean =
+          syn?.keywordsLine ||
+          active?.meta.keywords?.trim() ||
+          [...new Set(topic.toLowerCase().replace(/[^a-z0-9\s-]/g, " ").split(/\s+/).filter((w) => w.length > 4 && !/^(systematic|review|analysis|narrative|synthesis|study|patients|women)$/.test(w)))]
+            .slice(0, 6)
+            .join("; ") ||
+          "intrauterine fetal death; gestational diabetes; chronic diabetes; prediction; systematic review";
+
+        const needsAbstract = peerReport.findings.some((f) => f.category === "abstract" || /abstract|keywords|title.*meta|retitle/i.test(f.message));
+        const needsMethods = peerReport.findings.some((f) => /methods|synthesis|meta-analysis|pooling|probast|rob|model|date|sources|duplicate|search|selection|collection|tense|threshold/i.test(f.message));
+        const needsConclusions = peerReport.findings.some((f) => /conclusion|inconsistent|unsupported|pending|contradict|grade|certainty|registration|research-gap/i.test(f.message));
+        const needsIntro = peerReport.findings.some((f) => /misplaced citation|single reference|introduction|internal consistency|redefines|scoping|arithmetic|6\.2%|ethnic|prevalence/i.test(f.message));
 
         if (needsIntro) {
-          await reviseSection(/intro|background/i, `Resolve ALL reviewer critiques for Introduction: align the design name to match the Title and Methods, verify every percentage/denominator arithmetic (e.g., compute exact x/N %), and remove or re-anchor any misplaced or over-attributed citations so every [@key] strictly matches its real abstract.`);
+          await reviseSections(/intro|background/i, `Resolve ALL reviewer critiques for Introduction: align the design name to "systematic review and narrative synthesis" matching the Title and Methods, verify every percentage/denominator arithmetic, avoid unsupported prevalence/ethnic-disparity overclaims, and ensure every [@key] strictly matches its real abstract.`);
         }
         if (needsMethods) {
-          await reviseSection(/method|design|search|statist|synthesis/i, `Incorporate the pre-specified ${t.guideline} statistical/synthesis model, risk-of-bias appraisal tool, exact databases searched, and exact verified deduplication/screening counts matching Results (no contradictions).`);
+          await reviseSections(
+            /method|design|eligib|search|source|select|collect|bias|statist|synthesis/i,
+            `Resolve ALL reviewer critiques for this Methods subsection: write strictly in past tense describing what was actually done; align to narrative synthesis (threshold ≥3 homogeneous studies for meta-analysis, not ≥2); remove any mention of RoB 2 if no RCTs were included (retain only NOS / ROBINS-I / PROBAST); clarify that NDUVEX performs automated federated deduplication across API databases (explaining 0 post-import duplicates); and do not claim controlled vocabulary/MeSH for databases like Europe PMC or DOAJ that lack it.`,
+            true,
+          );
         }
         if (needsConclusions) {
-          await reviseSection(/conclusion/i, `Align conclusions strictly to the verified synthesized findings, Table 1, and Table 2 (NOS/ROBINS-I/PROBAST & GRADE). Explicitly temper conclusions for Very Low GRADE certainty, non-registration, and limited database yield without overclaiming.`);
+          await reviseSections(/conclusion/i, `Align conclusions strictly to a cautious research-gap and narrative-synthesis conclusion reflecting Table 1 and Table 2 (Very Low GRADE certainty, non-registration, and limited federated database yield) without overclaiming.`);
         }
         if (needsAbstract) {
-          await reviseSection(/abstract|summary/i, `Condense strictly to 210–255 words (NEVER exceed 280 words). Align design framing with the Title (narrative synthesis, not pooled meta-analysis), report exact verified counts matching Results and Methods (including Table 2 RoB/GRADE certainty), and end with: "Keywords: ${syn?.keywordsLine || active?.meta.keywords || topic}".`);
+          await reviseSections(/abstract|summary/i, `Condense strictly to 210–255 words (NEVER exceed 280 words). Frame consistently as a systematic review and narrative synthesis (matching the Title and Methods, using consistent ≥3 homogeneous-study threshold), report exact verified counts matching Results and Table 2 GRADE certainty, and end with concise keywords (NEVER duplicate the full title): "Keywords: ${kwClean}".`);
         }
       }
 
       // 3. Deterministic cleanup: strip ALL flagged badCitationKeys, expand undefined acronyms, ensure Keywords, fix p=0.000, remove leaked notes, clean pending phrases, unify body spelling.
       setPeerFixStep("3/4 Cleaning citations, acronyms, spelling & placeholders…");
-      const kwFallback = syn?.keywordsLine || active?.meta.keywords || topic.split(/\s+/).filter((w) => w.length > 4).slice(0, 5).join("; ");
+      const kwFallback =
+        syn?.keywordsLine ||
+        active?.meta.keywords?.trim() ||
+        [...new Set(topic.toLowerCase().replace(/[^a-z0-9\s-]/g, " ").split(/\s+/).filter((w) => w.length > 4 && !/^(systematic|review|analysis|narrative|synthesis|study|patients|women)$/.test(w)))]
+          .slice(0, 6)
+          .join("; ");
       const fixed = await autoFixPeerReviewHtml(ed.getHTML(), lib2, topic, peerReport.spellingTarget, {
         badCitationKeys: peerReport.badCitationKeys,
         keywordsLine: kwFallback,
