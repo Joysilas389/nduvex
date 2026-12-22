@@ -444,13 +444,27 @@ export async function runManuscriptPeerReview(
       const today = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
       const designLabel = design.designName || matchedDesigns[0]?.label || "scientific research study";
       const guideLabel = design.guideline || "international reporting guidelines";
+      // Build a section-balanced digest so the panel ALWAYS sees Title, Abstract, Methods, FULL Results (Table 1 & Table 2), and Conclusion without mid-sentence truncation.
+      const panelSections = [...secs.entries()]
+        .filter(([k]) => !/^(?:\d+\.?\s+)?(references|bibliography|reference list)/i.test(k))
+        .map(([k, v]) => {
+          const isKey = /abstract|result|study selection|characteristic|table|conclusion/i.test(k);
+          const cap = isKey ? 3500 : 1600;
+          const cleanV = v.trim();
+          const clipped = cleanV.length > cap ? `${cleanV.slice(0, cap).replace(/\s+\S*$/, "")} […]` : cleanV;
+          return `## ${k.replace(/#\d+$/, "")}\n${clipped}`;
+        })
+        .join("\n\n")
+        .slice(0, 18000);
+      const titleLine = doc.content?.find((n) => n.type === "heading" && n.attrs?.level === 1);
+      const docTitle = titleLine ? nodeText(titleLine).trim() : topic;
       const reply = (await ask({
         system:
           `You are a strict 2-person peer-review panel (Biostatistician + Senior Associate Editor) for The Lancet / BMJ / NEJM reviewing a ${designLabel} (${guideLabel}). ` +
           `Today's verified calendar date is ${today}; NEVER flag dates on or before ${today} as future-dated or anachronistic. ` +
           `Audit the manuscript for: (1) methodological & statistical rigor (internal contradictions, invalid statistics), (2) internal consistency between Title, Abstract, Methods, Results & Conclusions, (3) overstated claims or misplaced citations. ` +
           `If the manuscript is internally consistent, reports real verified counts/tables transparently, and honestly acknowledges its real limitations (e.g., non-registration, narrative synthesis, federated search yield, or low GRADE certainty) without overclaiming, output ONLY "PASS". Otherwise output 1–3 concise lines prefixed with "MAJOR:" or "MINOR:".`,
-        user: `Study design: ${designLabel} (${guideLabel})\nCurrent date: ${today}\nTopic: ${topic}\n\nManuscript (body including Tables 1 & 2):\n${bodyOnlyText.slice(0, 18000)}`,
+        user: `Title: ${docTitle}\nStudy design: ${designLabel} (${guideLabel})\nCurrent date: ${today}\n\nManuscript Digest (Tables 1 & 2 included):\n${panelSections}`,
         prefs: loadPrefs(),
         signal: new AbortController().signal,
         onText: () => {},

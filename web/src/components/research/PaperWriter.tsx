@@ -372,18 +372,22 @@ export function PaperWriter() {
     try {
       const lib2 = loadLibrary();
       const topic = d.plan.title || d.plan.question || active?.meta.title || "";
-      const hasPending = peerReport.findings.some((f) => /pending|protocol|no findings|figure 1|flow-diagram|per-database/i.test(f.message));
+      const hasPending = peerReport.findings.some((f) => /pending|protocol|no findings|figure 1|table 1|table 2|flow-diagram|per-database|absent/i.test(f.message));
       let hasFigure = false;
-      ed.state.doc.descendants((n) => { if (n.type.name === "figure") hasFigure = true; });
+      let hasTable = false;
+      ed.state.doc.descendants((n) => {
+        if (n.type.name === "figure") hasFigure = true;
+        if (n.type.name === "table") hasTable = true;
+      });
 
-      // 1. Autonomously compute real counts, screen library / pull workspace assets, and embed Figure 1 + Table 1 if missing or pending.
+      // 1. Autonomously compute real counts, screen library / pull workspace assets, and embed Figure 1 + Table 1 + Table 2 if missing or pending.
       let syn = null;
-      if ((hasPending || !hasFigure) && (lib2.length > 0 || assets.length > 0)) {
+      if ((hasPending || !hasFigure || !hasTable) && (lib2.length > 0 || assets.length > 0)) {
         syn = await runAutoSynthesis({ silent: true });
-        if (syn) applied.push(`Synthesized ${syn.designLabel}: embedded Figure 1 + Table 1 (${syn.included.length} verified studies) directly into Results`);
+        if (syn) applied.push(`Synthesized ${syn.designLabel}: embedded Figure 1 + Table 1 & Table 2 (${syn.included.length} verified primary studies) directly into Results`);
       }
 
-      // 2. If AI proxy is active and Abstract / Methods / Conclusions / Editor Panel issues were flagged, fix those sections with real verified data (zero fabrication).
+      // 2. If AI proxy is active and Abstract / Methods / Conclusions / Editor Panel issues were flagged, fix ONLY the specific affected sections (NEVER overwrite Results / Study selection where Figure 1 & Tables live!).
       const panelFeedback = peerReport.findings
         .filter((f) => f.category === "editor" || f.category === "abstract" || f.category === "completeness")
         .map((f) => `- ${f.message}`)
@@ -399,8 +403,10 @@ export function PaperWriter() {
         ].filter(Boolean).join("\n\n");
 
         const liveSecs = sectionsOf(ed.getJSON());
+        const isProtectedResults = (title: string) => /study selection|characteristic|results/i.test(title);
         const reviseSections = async (secPattern: RegExp, extraRule: string, allMatches = false) => {
-          const matches = allMatches ? leaves.filter((p) => secPattern.test(p.title)) : leaves.filter((p) => secPattern.test(p.title)).slice(0, 1);
+          const candidates = leaves.filter((p) => secPattern.test(p.title) && !isProtectedResults(p.title));
+          const matches = allMatches ? candidates.slice(0, 3) : candidates.slice(0, 1);
           for (const matchPart of matches) {
             const rKey = ref(matchPart);
             const curTxt = (liveSecs.get(rKey) ?? "").trim();
@@ -408,9 +414,9 @@ export function PaperWriter() {
             setPeerFixStep(`2/4 Updating "${matchPart.title}" in editor…`);
             const revised = (await ask({
               system: [
-                `You are an autonomous academic co-author revising ONLY the "${matchPart.title}" section to resolve ALL peer-reviewer critiques using strictly verified facts.`,
+                `You are an autonomous academic co-author revising ONLY the "${matchPart.title}" section to resolve the reviewer critiques that apply to THIS section.`,
                 extraRule,
-                `CRITICAL: Zero fabrication. Write in past tense for completed study procedures (never future/conditional tense like "will be reported" or "is reported in Methods"). Use ONLY numbers/counts from the verified workspace facts below. Remove ALL "pending full-text synthesis" placeholders. Define every acronym on first use. Consistent ${peerReport.spellingTarget} English spelling. Return ONLY the clean revised prose without heading or markdown (* or #).`,
+                `CRITICAL: Zero fabrication. Keep this section concise and non-repetitive (do NOT repeat content from other subsections). Write in past tense for completed procedures. Verify every x/N percentage arithmetically. Do NOT mention DerSimonian–Laird, REML, Freeman–Tukey, or pooled meta-analysis when narrative synthesis was performed. Consistent ${peerReport.spellingTarget} English spelling. Return ONLY the clean revised prose without heading or markdown (* or #).`,
               ].join(" "),
               user: `Topic: ${topic}\n\nReviewer issues to resolve:\n${panelFeedback}\n\nVerified workspace facts (real data only):\n${verifiedFacts}\n\nCurrent ${matchPart.title}:\n${curTxt}`,
               prefs,
@@ -424,21 +430,21 @@ export function PaperWriter() {
           }
         };
 
-        // Auto-align Title (h1 + plan.title) if Editor Panel flags "meta-analysis" title (handles both "and" and "&") when narrative synthesis was performed.
-        const needsTitleAlign = peerReport.findings.some((f) => /title.*meta[- ]?analysis|no meta[- ]?analysis|meta[- ]?analysis was never performed|retitle/i.test(f.message));
+        // Auto-align Title (h1 + plan.title) whenever Editor Panel flags "meta-analysis" title (handles "and", "&", "&amp;") when narrative synthesis was performed.
+        const needsTitleAlign = peerReport.findings.some((f) => /title.*meta[- ]?analysis|no meta[- ]?analysis|meta[- ]?analysis was never performed|retitle|systematic review\s*(?:&|and)\s*meta/i.test(f.message));
         if (needsTitleAlign) {
           const curHtml = ed.getHTML();
           const fixedTitleHtml = curHtml.replace(
-            /(<h1[^>]*>[\s\S]*?)\s+(?:and|&amp;|&)\s+meta[- ]?analysis\b([\s\S]*?<\/h1>)/i,
+            /(<h1[^>]*>[\s\S]*?)\s*(?:and|&amp;|&)\s*meta[- ]?analysis\b([\s\S]*?<\/h1>)/i,
             "$1 and Narrative Synthesis$2",
           );
           if (fixedTitleHtml !== curHtml) {
             ed.commands.setContent(fixedTitleHtml);
             setD((x) => ({
               ...x,
-              plan: { ...x.plan, title: x.plan.title.replace(/\s+(?:and|&)\s+meta[- ]?analysis\b/i, " and Narrative Synthesis") },
+              plan: { ...x.plan, title: x.plan.title.replace(/\s*(?:and|&)\s*meta[- ]?analysis\b/i, " and Narrative Synthesis") },
             }));
-            applied.push(`Aligned manuscript Title to "Systematic Review and Narrative Synthesis" to match actual synthesis`);
+            applied.push(`Aligned manuscript Title to "Systematic Review and Narrative Synthesis"`);
           }
         }
 
@@ -448,28 +454,28 @@ export function PaperWriter() {
           [...new Set(topic.toLowerCase().replace(/[^a-z0-9\s-]/g, " ").split(/\s+/).filter((w) => w.length > 4 && !/^(systematic|review|analysis|narrative|synthesis|study|patients|women)$/.test(w)))]
             .slice(0, 6)
             .join("; ") ||
-          "intrauterine fetal death; gestational diabetes; chronic diabetes; prediction; systematic review";
+          "intrauterine fetal death; gestational diabetes; chronic diabetes; prediction; narrative synthesis";
 
         const needsAbstract = peerReport.findings.some((f) => f.category === "abstract" || /abstract|keywords|title.*meta|retitle/i.test(f.message));
-        const needsMethods = peerReport.findings.some((f) => /methods|synthesis|meta-analysis|pooling|probast|rob|model|date|sources|duplicate|search|selection|collection|tense|threshold/i.test(f.message));
+        const needsMethods = peerReport.findings.some((f) => /methods|synthesis|meta-analysis|pooling|probast|rob|model|date|sources|duplicate|search|selection|collection|tense|threshold|repetitive/i.test(f.message));
         const needsConclusions = peerReport.findings.some((f) => /conclusion|inconsistent|unsupported|pending|contradict|grade|certainty|registration|research-gap/i.test(f.message));
-        const needsIntro = peerReport.findings.some((f) => /misplaced citation|single reference|introduction|internal consistency|redefines|scoping|arithmetic|6\.2%|ethnic|prevalence/i.test(f.message));
+        const needsIntro = peerReport.findings.some((f) => /misplaced citation|single reference|introduction|internal consistency|redefines|scoping|arithmetic|6\.2%|36\.4%|ethnic|prevalence/i.test(f.message));
 
         if (needsIntro) {
-          await reviseSections(/intro|background/i, `Resolve ALL reviewer critiques for Introduction: align the design name to "systematic review and narrative synthesis" matching the Title and Methods, verify every percentage/denominator arithmetic, avoid unsupported prevalence/ethnic-disparity overclaims, and ensure every [@key] strictly matches its real abstract.`);
+          await reviseSections(/intro|background/i, `Align design framing to "systematic review and narrative synthesis". Fix ALL arithmetic errors (e.g., 6/58 = 10.3% and 36/58 = 62.1%, or omit uncertain figures rather than miscalculating), avoid unsupported overclaims, and ensure every [@key] matches its real abstract.`);
         }
         if (needsMethods) {
           await reviseSections(
-            /method|design|eligib|search|source|select|collect|bias|statist|synthesis/i,
-            `Resolve ALL reviewer critiques for this Methods subsection: write strictly in past tense describing what was actually done; align to narrative synthesis (threshold ≥3 homogeneous studies for meta-analysis, not ≥2); remove any mention of RoB 2 if no RCTs were included (retain only NOS / ROBINS-I / PROBAST); clarify that NDUVEX performs automated federated deduplication across API databases (explaining 0 post-import duplicates); and do not claim controlled vocabulary/MeSH for databases like Europe PMC or DOAJ that lack it.`,
+            /information sources|search|bias|synthesis method/i,
+            `Keep THIS subsection concise (120–180 words) and distinct from other Methods subsections (zero repetition). State clearly in past tense that narrative synthesis was performed (no meta-analysis, no DerSimonian–Laird/REML), use NOS/ROBINS-I/PROBAST only (no RoB 2 if no RCTs), and note that federated API retrieval deduplicates records by DOI/title before screening (PRISMA item 16a).`,
             true,
           );
         }
         if (needsConclusions) {
-          await reviseSections(/conclusion/i, `Align conclusions strictly to a cautious research-gap and narrative-synthesis conclusion reflecting Table 1 and Table 2 (Very Low GRADE certainty, non-registration, and limited federated database yield) without overclaiming.`);
+          await reviseSections(/conclusion/i, `Write a concise, cautious narrative-synthesis and research-gap conclusion reflecting Table 1 and Table 2 (Very Low GRADE certainty, non-registration, and limited federated database yield) without overclaiming.`);
         }
         if (needsAbstract) {
-          await reviseSections(/abstract|summary/i, `Condense strictly to 210–255 words (NEVER exceed 280 words). Frame consistently as a systematic review and narrative synthesis (matching the Title and Methods, using consistent ≥3 homogeneous-study threshold), report exact verified counts matching Results and Table 2 GRADE certainty, and end with concise keywords (NEVER duplicate the full title): "Keywords: ${kwClean}".`);
+          await reviseSections(/abstract|summary/i, `Condense strictly to 210–255 words (NEVER exceed 280 words). Frame strictly as a "systematic review and narrative synthesis" (NEVER mention meta-analysis, DerSimonian–Laird, REML, or Freeman–Tukey). Report exact verified counts matching Figure 1, Table 1, and Table 2 (GRADE certainty), and end with: "Keywords: ${kwClean}".`);
         }
       }
 
