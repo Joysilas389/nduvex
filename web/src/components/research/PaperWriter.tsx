@@ -424,25 +424,30 @@ export function PaperWriter() {
         };
 
         const needsAbstract = peerReport.findings.some((f) => f.category === "abstract" || /abstract|keywords/i.test(f.message));
-        const needsMethods = peerReport.findings.some((f) => /methods|synthesis plan|meta-analysis|pooling|probast|rob|model|date|sources/i.test(f.message));
-        const needsConclusions = peerReport.findings.some((f) => /conclusion|inconsistent|unsupported|pending/i.test(f.message));
+        const needsMethods = peerReport.findings.some((f) => /methods|synthesis plan|meta-analysis|pooling|probast|rob|model|date|sources|duplicate/i.test(f.message));
+        const needsConclusions = peerReport.findings.some((f) => /conclusion|inconsistent|unsupported|pending|contradict/i.test(f.message));
+        const needsIntro = peerReport.findings.some((f) => /misplaced citation|single reference|introduction/i.test(f.message));
 
+        if (needsIntro) {
+          await reviseSection(/intro|background/i, `Remove or re-anchor any misplaced or over-attributed citations so every [@key] citation strictly matches the claim supported by its real abstract. Do not invent new citations.`);
+        }
         if (needsMethods) {
-          await reviseSection(/method|design|search|statist|synthesis/i, `Incorporate the pre-specified ${t.guideline} statistical/synthesis model, risk-of-bias appraisal tool, and exact verified database/search counts.`);
+          await reviseSection(/method|design|search|statist|synthesis/i, `Incorporate the pre-specified ${t.guideline} statistical/synthesis model, risk-of-bias appraisal tool, and exact verified database/search/deduplication counts matching Results (no contradictions).`);
         }
         if (needsConclusions) {
-          await reviseSection(/conclusion/i, `Align conclusions strictly to the verified synthesized findings without overclaiming or referencing pending work.`);
+          await reviseSection(/conclusion/i, `Align conclusions strictly to the verified synthesized findings, Table 1, and Table 2 (RoB/GRADE) without overclaiming or contradicting Methods.`);
         }
         if (needsAbstract) {
-          await reviseSection(/abstract|summary/i, `Condense strictly to 210–255 words (NEVER exceed 280 words). Report the exact verified counts matching Results and Methods (no pending placeholders). End with a final line: "Keywords: ${syn?.keywordsLine || active?.meta.keywords || topic}".`);
+          await reviseSection(/abstract|summary/i, `Condense strictly to 210–255 words (NEVER exceed 280 words). Report the exact verified counts matching Results and Methods (including Table 2 RoB/GRADE summary and zero contradictions). End with a final line: "Keywords: ${syn?.keywordsLine || active?.meta.keywords || topic}".`);
         }
       }
 
-      // 3. Deterministic cleanup: strip ALL flagged badCitationKeys, expand undefined acronyms, ensure Keywords, fix p=0.000, remove leaked notes, unify body spelling, clean pending phrases.
+      // 3. Deterministic cleanup: strip ALL flagged badCitationKeys, expand undefined acronyms, ensure Keywords, fix p=0.000, remove leaked notes, clean pending phrases, unify body spelling.
       setPeerFixStep("3/4 Cleaning citations, acronyms, spelling & placeholders…");
+      const kwFallback = syn?.keywordsLine || active?.meta.keywords || topic.split(/\s+/).filter((w) => w.length > 4).slice(0, 5).join("; ");
       const fixed = await autoFixPeerReviewHtml(ed.getHTML(), lib2, topic, peerReport.spellingTarget, {
         badCitationKeys: peerReport.badCitationKeys,
-        keywordsLine: syn?.keywordsLine || active?.meta.keywords || topic.split(/\s+/).filter((w) => w.length > 4).slice(0, 5).join("; "),
+        keywordsLine: kwFallback,
       });
       ed.commands.setContent(fixed.html);
       setD((x) => ({ ...x, doc: ed.getJSON() }));
@@ -453,13 +458,30 @@ export function PaperWriter() {
       if (fixed.spellingFixed) applied.push(`Standardized ${fixed.spellingFixed} UK/US spelling instance${fixed.spellingFixed === 1 ? "" : "s"}`);
       if (fixed.notesRemoved) applied.push(`Removed ${fixed.notesRemoved} leaked AI draft note${fixed.notesRemoved === 1 ? "" : "s"}`);
 
-      // 4. Re-score after full autonomous remediation.
+      // 4. Re-score after full autonomous remediation; if any deterministic spelling/citation residuals remain, sweep them automatically.
       setPeerFixStep("4/4 Re-scoring updated manuscript…");
-      const updated = await runManuscriptPeerReview(ed.getJSON(), ed.getHTML(), lib2, d.style, topic, {
+      let updated = await runManuscriptPeerReview(ed.getJSON(), ed.getHTML(), lib2, d.style, topic, {
         designKey: d.plan.tpl,
         designName: t.name,
         guideline: t.guideline,
       });
+      if (updated.badCitationKeys.length > 0 || updated.spellingMismatchCount > 0) {
+        setPeerFixStep("4/4 Running final verification sweep…");
+        const sweep = await autoFixPeerReviewHtml(ed.getHTML(), lib2, topic, updated.spellingTarget, {
+          badCitationKeys: updated.badCitationKeys,
+          keywordsLine: kwFallback,
+        });
+        ed.commands.setContent(sweep.html);
+        setD((x) => ({ ...x, doc: ed.getJSON() }));
+        await refreshRefs();
+        if (sweep.citationsRemoved) applied.push(`Final sweep removed ${sweep.citationsRemoved} remaining off-topic citation${sweep.citationsRemoved === 1 ? "" : "s"}`);
+        if (sweep.spellingFixed) applied.push(`Final sweep unified ${sweep.spellingFixed} remaining spelling instance${sweep.spellingFixed === 1 ? "" : "s"}`);
+        updated = await runManuscriptPeerReview(ed.getJSON(), ed.getHTML(), lib2, d.style, topic, {
+          designKey: d.plan.tpl,
+          designName: t.name,
+          guideline: t.guideline,
+        });
+      }
       setPeerReport(updated);
       setPeerFixLog({
         before: scoreBefore,

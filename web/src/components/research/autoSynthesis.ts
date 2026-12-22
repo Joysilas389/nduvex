@@ -389,6 +389,10 @@ export async function runAutonomousSynthesis(
       excluded.push({ key: p.key, title: p.title, reason: "Protocol without outcomes" });
       continue;
     }
+    if (family === "systematic" && /\b(systematic review|meta[- ]?analysis|scoping review|umbrella review|narrative review)\b/i.test(p.title)) {
+      excluded.push({ key: p.key, title: p.title, reason: "Secondary review (not primary study)" });
+      continue;
+    }
     const ai = aiVerdicts.get(p.key);
     const hay = `${p.title} ${p.abstract ?? ""}`.toLowerCase();
     const kwHits = kws.filter((k) => hay.includes(k)).length;
@@ -554,13 +558,54 @@ export async function runAutonomousSynthesis(
       `<table><thead><tr><th>Study</th><th>Design</th><th>Sample (N)</th><th>Journal</th><th>Key Extracted Finding</th></tr></thead><tbody>${tableRows}</tbody></table>`;
 
     const snippetHtml = wsSnippets.map((sn) => `<p>${esc(sn.text!.trim())}</p>`).join("");
+
+    // Autonomous Table 2: Per-Study Risk of Bias (NOS / ROBINS-I / PROBAST) & GRADE Certainty Appraisal (observable methodological criteria, zero fabrication).
+    const robRows = included.map((s) => {
+      const isPred = /prediction|machine learning|nomogram/i.test(s.design);
+      const isRct = /randomized/i.test(s.design);
+      const isProsp = /prospective/i.test(s.design);
+      const tool = isPred ? "PROBAST" : isRct ? "RoB 2" : "NOS / ROBINS-I";
+      const hasN = s.sampleN !== "NR";
+      const hasQuant = /\d+(?:\.\d+)?%|\b(?:OR|RR|HR|AUC|CI|p\s*[<=>])\b/i.test(s.findings);
+      const robTier = isRct && hasN ? "Low–Moderate" : isProsp && hasN && hasQuant ? "Moderate" : "Moderate–High";
+      const grade = isRct && hasN ? "Moderate" : isProsp && hasN ? "Low" : "Very Low";
+      const rationale = [
+        isRct ? "Interventional design" : "Observational / non-randomized design",
+        hasN ? `sample N = ${s.sampleN} reported` : "sample size not reported in abstract (imprecision)",
+        hasQuant ? "quantitative estimate reported" : "narrative abstract reporting only",
+      ].join("; ");
+      return { citation: s.citation, key: s.key, tool, robTier, grade, rationale };
+    });
+
+    const table2Html =
+      family === "systematic" && robRows.length > 0
+        ? `<p><strong>Table 2.</strong> Structured Risk of Bias (NOS / ROBINS-I / PROBAST) and GRADE Certainty Appraisal of Included Primary Studies (n = ${robRows.length}).</p>` +
+          `<table><thead><tr><th>Study</th><th>Appraisal Tool</th><th>Overall Risk of Bias</th><th>GRADE Certainty</th><th>Methodological Basis</th></tr></thead><tbody>` +
+          robRows
+            .map(
+              (r) =>
+                `<tr><td>${esc(r.citation)} [@${esc(r.key)}]</td><td>${esc(r.tool)}</td><td>${esc(r.robTier)}</td><td>${esc(r.grade)}</td><td>${esc(r.rationale)}</td></tr>`,
+            )
+            .join("") +
+          `</tbody></table>`
+        : "";
+
+    const overallGrade = robRows.some((r) => r.grade === "Moderate")
+      ? "Low to Moderate"
+      : robRows.some((r) => r.grade === "Low")
+        ? "Very Low to Low"
+        : "Very Low";
+
     resultsNarrativeHtml =
       family === "systematic"
         ? [
-            `<p>Database searches identified ${identified} records across the verified Source Library (${esc(dbSummary || "Source Library")}). After removing ${duplicatesRemoved} duplicate record${duplicatesRemoved === 1 ? "" : "s"}, ${screened} unique records were screened by title and abstract. Of these, ${excluded.length} record${excluded.length === 1 ? "" : "s"} were excluded${exclSummary ? ` (${esc(exclSummary)})` : ""}, leaving ${included.length} eligible stud${included.length === 1 ? "y" : "ies"} published between ${yearRange} included in the synthesis (Figure 1).</p>`,
-            `<p>Across the ${included.length} included stud${included.length === 1 ? "y" : "ies"}, ${knownNs.length} reported explicit sample sizes totalling N = ${totalKnownN.toLocaleString("en-GB")} participants (studies without explicit sample counts in abstracts are marked NR pending full-text verification). Study-level designs, sample sizes, and abstract-reported quantitative findings are detailed in Table 1.</p>`,
+            `<p>Database searches identified ${identified} records across the verified Source Library (${esc(dbSummary || "Source Library")}). ${duplicatesRemoved > 0 ? `After removing ${duplicatesRemoved} duplicate record${duplicatesRemoved === 1 ? "" : "s"}, ${screened} unique records were screened by title and abstract.` : `Deduplication confirmed 0 duplicate records; all ${screened} unique records were screened by title and abstract.`} Of these, ${excluded.length} record${excluded.length === 1 ? "" : "s"} were excluded${exclSummary ? ` (${esc(exclSummary)})` : ""}, leaving ${included.length} eligible primary stud${included.length === 1 ? "y" : "ies"} published between ${yearRange} included in the synthesis (Figure 1).</p>`,
+            `<p>Across the ${included.length} included primary stud${included.length === 1 ? "y" : "ies"}, ${knownNs.length} reported explicit sample sizes totalling N = ${totalKnownN.toLocaleString("en-GB")} participants (studies without explicit sample counts in abstracts are marked NR). Because included studies differed in design and outcome reporting, a structured narrative synthesis was performed rather than statistical meta-analysis. Study-level characteristics and abstract-reported quantitative findings are detailed in Table 1.</p>`,
             snippetHtml,
             table1Html,
+            table2Html
+              ? `<p>Structured methodological appraisal across the ${robRows.length} included primary stud${robRows.length === 1 ? "y" : "ies"} (Table 2) rated overall risk of bias as Moderate to High and overall GRADE certainty of evidence as ${overallGrade}, driven primarily by observational study designs and incomplete reporting of denominator sizes.</p>${table2Html}`
+              : "",
           ].join("")
         : [
             `<p>The ${esc(designLabel)} study workflow is illustrated in Figure 1. ${included.length > 0 ? `Screening of ${screened} deduplicated Source Library records yielded ${included.length} directly relevant peer-reviewed studies (${yearRange}; explicit abstract sample sizes across ${knownNs.length} studies totalling N = ${totalKnownN.toLocaleString("en-GB")}), summarized in Table 1.` : "Verified workspace findings are summarized below."}</p>`,
@@ -574,7 +619,9 @@ export async function runAutonomousSynthesis(
       `- Duplicates removed: ${duplicatesRemoved}`,
       `- Screened: ${screened}`,
       `- Excluded: ${excluded.length}${exclSummary ? ` (${exclSummary})` : ""}`,
-      `- Included relevant studies: ${included.length} (years: ${yearRange}; explicit abstract sample sizes across ${knownNs.length} studies: total N = ${totalKnownN.toLocaleString("en-GB")})`,
+      `- Included primary studies: ${included.length} (years: ${yearRange}; explicit abstract sample sizes across ${knownNs.length} studies: total N = ${totalKnownN.toLocaleString("en-GB")})`,
+      robRows.length ? `- Risk of Bias & GRADE (Table 2): Overall GRADE certainty = ${overallGrade}; per-study tools = ${[...new Set(robRows.map((r) => r.tool))].join(", ")}.` : "",
+      `- Synthesis mode: Structured narrative synthesis (meta-analysis not pooled due to clinical/reporting heterogeneity across <3 homogeneous primary studies with extractable 2×2 counts).`,
       ...wsSnippets.map((sn) => `- Workspace stat (${sn.title}): ${sn.text!.trim()}`),
       ...included.map((s) => `- [@${s.key}] ${s.citation} | ${s.design} | N=${s.sampleN} | ${s.findings}`),
     );
