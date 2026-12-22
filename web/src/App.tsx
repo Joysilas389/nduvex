@@ -1,21 +1,23 @@
-import { AnimatePresence, MotionConfig, motion } from "motion/react";
+import { AnimatePresence, MotionConfig, motion, useReducedMotion } from "motion/react";
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
-import { AgentDock } from "./components/AgentDock";
 import { Landing } from "./components/Landing";
 import { LogoMark, Wordmark } from "./components/Logo";
-import { ScrollProgressBar } from "./components/MotionPrimitives";
-import { ProfileView, type Version } from "./components/ProfileView";
+import { EASE_SCI, SPRING_SNAPPY, ScrollProgressBar, VIEW_TRANSITION } from "./components/MotionPrimitives";
+import type { Version } from "./components/ProfileView";
 import { ProgressView, overall, type ProgressState } from "./components/ProgressView";
 import { StudioSwitch, type Studio } from "./components/StudioSwitch";
 import { profileFile } from "./engine/client";
-import { excelToCsv, isExcel, isOldExcel } from "./engine/xlsx";
 import { ProjectProvider, useProject } from "./project/store";
 import type { DatasetProfile } from "./types";
 
-// Lazy-load heavy studios so the landing and Clean studio stay fast on mobile networks.
+// Lazy-load heavy studios, ProfileView, and AgentDock so initial paint is ultra-fast on mobile & desktop.
+const ProfileView = lazy(() => import("./components/ProfileView").then((m) => ({ default: m.ProfileView })));
+const AgentDock = lazy(() => import("./components/AgentDock").then((m) => ({ default: m.AgentDock })));
 const AnalyseStudio = lazy(() => import("./components/analyse/AnalyseStudio").then((m) => ({ default: m.AnalyseStudio })));
 const ResearchStudio = lazy(() => import("./components/research/ResearchStudio").then((m) => ({ default: m.ResearchStudio })));
 const CodeStudio = lazy(() => import("./code/CodeStudio").then((m) => ({ default: m.CodeStudio })));
+
+const isExcelExt = (name: string) => /\.(?:xlsx|xlsm|xls)$/i.test(name);
 
 type CachedVersion = Version & { profile?: DatasetProfile; ms?: number };
 
@@ -45,12 +47,19 @@ function StudioFallback({ name }: { name: string }) {
 
 function AppShell({ studio, setStudio }: { studio: Studio; setStudio: (s: Studio) => void }) {
   const { assets, active } = useProject();
+  const reduce = useReducedMotion();
   const [view, setView] = useState<View>({ kind: "landing" });
   const [versions, setVersions] = useState<CachedVersion[]>([]);
   const [agentsOpen, setAgentsOpen] = useState(false);
+  const [agentsMounted, setAgentsMounted] = useState(false);
   const [sheetInfo, setSheetInfo] = useState<{ loaded: string; all: string[]; fileName: string; rawFile: File } | null>(null);
   const [theme, toggle] = useTheme();
   const cancel = useRef<(() => void) | null>(null);
+
+  const openAgents = () => {
+    setAgentsMounted(true);
+    setAgentsOpen(true);
+  };
 
   const goHome = () => {
     cancel.current?.();
@@ -66,7 +75,7 @@ function AppShell({ studio, setStudio }: { studio: Studio; setStudio: (s: Studio
     let live = true;
     cancel.current = () => { live = false; };
     setView({ kind: "working", p: { stage: "loading", fraction: 0, rows: 0, fileName: `${sheetInfo.fileName} (${sheetName})`, size: sheetInfo.rawFile.size, startedAt: performance.now() } });
-    excelToCsv(sheetInfo.rawFile, sheetName).then(
+    import("./engine/xlsx").then(({ excelToCsv }) => excelToCsv(sheetInfo.rawFile, sheetName)).then(
       (x) => {
         if (!live) return;
         setSheetInfo({ loaded: x.sheet, all: x.sheetNames, fileName: sheetInfo.fileName, rawFile: sheetInfo.rawFile });
@@ -83,21 +92,32 @@ function AppShell({ studio, setStudio }: { studio: Studio; setStudio: (s: Studio
     setSheetInfo(null);
     cancel.current?.();
     cancel.current = null;
-    if (isOldExcel(input)) {
+    if (/\.xls$/i.test(input.name)) {
       setView({ kind: "error", message: "Old Excel files (.xls) cannot be read here. Open the file in Excel or LibreOffice and save it as .xlsx or CSV, then try again.", file: input.name });
+      return;
+    }
+    if (!isExcelExt(input.name)) {
+      profile(input);
       return;
     }
     let live = true;
     cancel.current = () => { live = false; };
     const fail = (e: unknown) => { if (live) setView({ kind: "error", message: e instanceof Error ? e.message : "This Excel file could not be read.", file: input.name }); };
-    isExcel(input).then((xl) => {
+    import("./engine/xlsx").then(({ excelToCsv, isExcel, isOldExcel }) => {
       if (!live) return;
-      if (!xl) { profile(input); return; }
-      setView({ kind: "working", p: { stage: "loading", fraction: 0, rows: 0, fileName: input.name, size: input.size, startedAt: performance.now() } });
-      excelToCsv(input).then((x) => {
+      if (isOldExcel(input)) {
+        setView({ kind: "error", message: "Old Excel files (.xls) cannot be read here. Open the file in Excel or LibreOffice and save it as .xlsx or CSV, then try again.", file: input.name });
+        return;
+      }
+      isExcel(input).then((xl) => {
         if (!live) return;
-        if (x.sheets > 1) setSheetInfo({ loaded: x.sheet, all: x.sheetNames, fileName: input.name, rawFile: input });
-        profile(x.file);
+        if (!xl) { profile(input); return; }
+        setView({ kind: "working", p: { stage: "loading", fraction: 0, rows: 0, fileName: input.name, size: input.size, startedAt: performance.now() } });
+        excelToCsv(input).then((x) => {
+          if (!live) return;
+          if (x.sheets > 1) setSheetInfo({ loaded: x.sheet, all: x.sheetNames, fileName: input.name, rawFile: input });
+          profile(x.file);
+        }, fail);
       }, fail);
     }, fail);
   };
@@ -137,23 +157,45 @@ function AppShell({ studio, setStudio }: { studio: Studio; setStudio: (s: Studio
       <nav className="navbar bg-body border-bottom sticky-top nd-navbar">
         <div className="container-xl flex-nowrap gap-2">
           <button className="navbar-brand btn btn-link text-decoration-none text-body d-flex align-items-center gap-2 p-0 m-0" onClick={goHome} aria-label="NDUVEX home">
-            <span className="brand-mark"><LogoMark size={28} color="#fff" /></span>
+            <motion.span
+              className="brand-mark"
+              whileHover={reduce ? undefined : { scale: 1.06, rotate: -3 }}
+              whileTap={reduce ? undefined : { scale: 0.94 }}
+              transition={SPRING_SNAPPY}
+            >
+              <LogoMark size={28} color="#fff" />
+            </motion.span>
             <Wordmark className="fw-bold" />
             <span className="text-body-secondary small d-none d-lg-inline">Research Intelligence</span>
           </button>
 
           <div className="d-flex align-items-center gap-2 ms-auto">
-            {active && (
-              <button type="button" className="btn btn-light border btn-sm d-none d-md-inline-flex align-items-center gap-1 text-truncate" style={{ maxWidth: 210 }} onClick={() => setStudio("research")} title="Open active project folder">
-                <i className="bi bi-folder2 text-primary" />
-                <span className="text-truncate">{active.name}</span>
-              </button>
-            )}
+            <AnimatePresence>
+              {active && (
+                <motion.button
+                  key={active.id}
+                  type="button"
+                  initial={{ opacity: 0, scale: 0.92 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.92 }}
+                  transition={{ duration: 0.18, ease: EASE_SCI }}
+                  className="btn btn-light border btn-sm d-none d-md-inline-flex align-items-center gap-1 text-truncate"
+                  style={{ maxWidth: 210 }}
+                  onClick={() => setStudio("research")}
+                  title="Open active project folder"
+                >
+                  <i className="bi bi-folder2 text-primary" />
+                  <span className="text-truncate">{active.name}</span>
+                </motion.button>
+              )}
+            </AnimatePresence>
             <motion.button
               type="button"
               className="btn btn-primary btn-sm d-inline-flex align-items-center gap-1"
-              onClick={() => setAgentsOpen(true)}
-              whileTap={{ scale: 0.96 }}
+              onClick={openAgents}
+              whileHover={reduce ? undefined : { y: -1 }}
+              whileTap={reduce ? undefined : { scale: 0.96 }}
+              transition={SPRING_SNAPPY}
             >
               <i className="bi bi-cpu" />
               <span>Agents</span>
@@ -163,44 +205,72 @@ function AppShell({ studio, setStudio }: { studio: Studio; setStudio: (s: Studio
                 </motion.span>
               )}
             </motion.button>
-            <button className="btn btn-outline-secondary btn-sm" onClick={toggle} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}>
-              <i className={`bi ${theme === "dark" ? "bi-sun" : "bi-moon-stars"}`} />
-            </button>
+            <motion.button
+              type="button"
+              className="btn btn-outline-secondary btn-sm d-inline-flex align-items-center justify-content-center"
+              style={{ width: 32, height: 31 }}
+              onClick={toggle}
+              whileTap={reduce ? undefined : { scale: 0.9 }}
+              aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+            >
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.i
+                  key={theme}
+                  className={`bi ${theme === "dark" ? "bi-sun" : "bi-moon-stars"}`}
+                  initial={reduce ? false : { rotate: -60, opacity: 0, scale: 0.7 }}
+                  animate={{ rotate: 0, opacity: 1, scale: 1 }}
+                  exit={reduce ? undefined : { rotate: 60, opacity: 0, scale: 0.7 }}
+                  transition={{ duration: 0.18, ease: EASE_SCI }}
+                />
+              </AnimatePresence>
+            </motion.button>
           </div>
         </div>
         <ScrollProgressBar />
       </nav>
 
-      <main className="container-xl py-3 py-md-4 flex-grow-1">
+      <main className="container-xl py-3 py-md-4 flex-grow-1 position-relative" style={{ zIndex: 1 }}>
         <div className="d-flex flex-column flex-lg-row align-items-stretch align-items-lg-center justify-content-between gap-2 mb-3">
           <StudioSwitch value={studio} onChange={setStudio} />
           <span className="badge rounded-pill bg-success-subtle text-success-emphasis border border-success-subtle py-2 px-3 d-none d-lg-inline-flex align-items-center align-self-center" title="The engine runs in your browser. Files stay on your device.">
-            <i className="bi bi-shield-lock-fill me-1" />Local & private
+            <i className="bi bi-shield-lock-fill me-1" />Local &amp; private
           </span>
         </div>
 
-        {sheetInfo && studio !== "research" && view.kind === "done" && (
-          <div className="alert alert-info alert-dismissible d-flex flex-wrap align-items-center gap-2 py-2 px-3 small mb-3" role="status">
-            <i className="bi bi-file-earmark-spreadsheet-fill" />
-            <span>
-              <strong>{sheetInfo.fileName}</strong> has <strong>{sheetInfo.all.length} sheets</strong>. Active:
-            </span>
-            <select
-              className="form-select form-select-sm w-auto py-0"
-              aria-label="Switch Excel sheet"
-              value={sheetInfo.loaded}
-              onChange={(e) => switchSheet(e.target.value)}
+        <AnimatePresence>
+          {sheetInfo && studio !== "research" && view.kind === "done" && (
+            <motion.div
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.2, ease: EASE_SCI }}
+              className="alert alert-info alert-dismissible d-flex flex-wrap align-items-center gap-2 py-2 px-3 small mb-3"
+              role="status"
             >
-              {sheetInfo.all.map((s) => (
-                <option key={s} value={s}>{s}</option>
-              ))}
-            </select>
-            <button type="button" className="btn-close py-2" aria-label="Dismiss sheet notice" onClick={() => setSheetInfo(null)} />
-          </div>
-        )}
+              <i className="bi bi-file-earmark-spreadsheet-fill" />
+              <span>
+                <strong>{sheetInfo.fileName}</strong> has <strong>{sheetInfo.all.length} sheets</strong>. Active:
+              </span>
+              <select
+                className="form-select form-select-sm w-auto py-0"
+                aria-label="Switch Excel sheet"
+                value={sheetInfo.loaded}
+                onChange={(e) => switchSheet(e.target.value)}
+              >
+                {sheetInfo.all.map((s) => (
+                  <option key={s} value={s}>{s}</option>
+                ))}
+              </select>
+              <button type="button" className="btn-close py-2" aria-label="Dismiss sheet notice" onClick={() => setSheetInfo(null)} />
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         <AnimatePresence mode="wait">
-          <motion.div key={studio === "clean" ? view.kind : (studio === "analyse" || studio === "code") && view.kind === "working" ? "working" : studio} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
+          <motion.div
+            key={studio === "clean" ? view.kind : (studio === "analyse" || studio === "code") && view.kind === "working" ? "working" : studio}
+            {...VIEW_TRANSITION}
+          >
             {studio === "research" ? (
               <Suspense fallback={<StudioFallback name="Research studio" />}><ResearchStudio profile={view.kind === "done" ? view.profile : null} /></Suspense>
             ) : view.kind === "working" ? (
@@ -223,9 +293,11 @@ function AppShell({ studio, setStudio }: { studio: Studio; setStudio: (s: Studio
                   onApply={(f, log) => profile(f, log)} />
               </Suspense>
             ) : view.kind === "done" ? (
-              <ProfileView p={view.profile} ms={view.ms} file={view.file} onReset={goHome} versions={versions}
-                onApply={(f, log) => profile(f, log)}
-                onUndo={undo} />
+              <Suspense fallback={<StudioFallback name="Data profile" />}>
+                <ProfileView p={view.profile} ms={view.ms} file={view.file} onReset={goHome} versions={versions}
+                  onApply={(f, log) => profile(f, log)}
+                  onUndo={undo} />
+              </Suspense>
             ) : (
               <Landing onFile={run} onNavigate={setStudio} />
             )}
@@ -240,7 +312,11 @@ function AppShell({ studio, setStudio }: { studio: Studio; setStudio: (s: Studio
         </div>
       </footer>
 
-      <AgentDock open={agentsOpen} onClose={() => setAgentsOpen(false)} hasData={view.kind === "done"} />
+      {agentsMounted && (
+        <Suspense fallback={null}>
+          <AgentDock open={agentsOpen} onClose={() => setAgentsOpen(false)} hasData={view.kind === "done"} />
+        </Suspense>
+      )}
     </div>
   );
 }

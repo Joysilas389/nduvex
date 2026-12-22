@@ -236,13 +236,14 @@ function Bars({ data }: { data: string }) {
 
 const Empty = () => <div className="ph">Type the chart's data: one line per group, as “Label, value”.</div>;
 
-function Chart({ x }: { x: Figure }) {
+export function PosterChart({ x }: { x: Figure }) {
   if (x.kind === "image") return x.src ? <img className="figimg" src={x.src} alt={x.title} /> : <div className="ph">Add a picture</div>;
   if (x.kind === "columns") return <Columns data={x.data} />;
   if (x.kind === "donut") return <Donut data={x.data} />;
   if (x.kind === "bars") return <Bars data={x.data} />;
   return <Waffle data={x.data} />;
 }
+const Chart = PosterChart;
 
 function Icon({ k }: { k: number }) {
   const p: ReactNode[] = [

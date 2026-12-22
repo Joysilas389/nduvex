@@ -287,28 +287,6 @@ export function PaperWriter() {
   };
   const exportJson = () => download(new Blob([JSON.stringify({ ...d, doc: ed?.getJSON() ?? d.doc }, null, 1)], { type: "application/json" }), "paper.nduvex-writer.json");
   const importJson = (f?: File) => f?.text().then((x) => { try { const nd = cleanWriter(JSON.parse(x)); setD(nd); if (nd.doc) ed?.commands.setContent(nd.doc); note("Draft opened"); } catch { note("That is not a writer draft file"); } });
-  const fromManuscript = () => {
-    try {
-      const m = JSON.parse(localStorage.getItem("nduvex-manuscript-v1") ?? "null") as { tpl?: string; text?: Record<string, string> } | null;
-      const mt = TEMPLATES.find((x) => x.key === m?.tpl);
-      if (!m?.text || !mt) { note("The Manuscript tab has no draft yet"); return; }
-      if (!confirm("Replace this document with the text from the Manuscript tab?")) return;
-      const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
-      let html = `<h1>${esc(m.text.title?.trim() || "[Title]")}</h1>`;
-      let group: string | undefined;
-      const o: Part[] = [];
-      for (const s of mt.sections) {
-        if (s.key === "title") continue;
-        if (s.group && s.group !== group) { html += `<h2>${s.group}</h2>`; o.push({ id: partId(), title: s.group, level: 1, points: "" }); }
-        group = s.group;
-        html += `<h${s.group ? 3 : 2}>${esc(s.title)}</h${s.group ? 3 : 2}>` + ((m.text[s.key] ?? "").split("\n").filter((x) => x.trim()).map((p) => `<p>${esc(p)}</p>`).join("") || "<p></p>");
-        o.push({ id: partId(), title: s.title, level: s.group ? 2 : 1, points: s.guide });
-      }
-      ed?.commands.setContent(html);
-      setD((x) => ({ ...x, plan: { ...x.plan, tpl: mt.key, title: m.text?.title?.trim() || x.plan.title }, outline: o, doc: ed?.getJSON() ?? null }));
-      note("Brought in from the Manuscript tab");
-    } catch { note("Could not read the Manuscript tab's draft"); }
-  };
   const cite = (key: string) => {
     if (!ed) return;
     const { from } = ed.state.selection;
@@ -508,8 +486,8 @@ export function PaperWriter() {
                     </div>
                     <button type="button" className="btn btn-outline-secondary btn-sm" onClick={print}><i className="bi bi-printer me-1" />PDF</button>
                     <button type="button" className="btn btn-outline-secondary btn-sm" onClick={exportMd}><i className="bi bi-markdown" /></button>
-                    <select className="form-select form-select-sm w-auto" aria-label="More" value="" onChange={(e) => { const v = e.target.value; e.target.value = ""; if (v === "ms") fromManuscript(); else if (v === "re") rebuild(); }}>
-                      <option value="">More…</option><option value="ms">Bring in the Manuscript tab's draft</option><option value="re">Start the document again from the outline</option>
+                    <select className="form-select form-select-sm w-auto" aria-label="More" value="" onChange={(e) => { const v = e.target.value; e.target.value = ""; if (v === "re") rebuild(); }}>
+                      <option value="">More…</option><option value="re">Start the document again from the outline</option>
                     </select>
                   </div>
                 </div>
