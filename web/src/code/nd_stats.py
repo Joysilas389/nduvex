@@ -1281,3 +1281,1126 @@ def power_analysis(kind="ttest", effect=0.5, alpha=0.05, power=0.8, ratio=1.0, g
         r.table("Correlation", ["r", "α", "Power", "N"], [[effect, alpha, power, math.ceil(n)]])
     r.text("Add an allowance for drop-out (divide by 1 − expected loss).")
     return r
+
+
+# ---------------------------------------------------------------------------- causal inference & observational
+
+def _binary_indicator(series, positive=None):
+    s = series.dropna()
+    uniq = list(pd.unique(s))
+    if positive is not None and str(positive) != "":
+        val = str(positive)
+        return (series.astype(str) == val).astype(int), val
+    if pd.api.types.is_numeric_dtype(s) and set(s.unique()).issubset({0, 1, 0.0, 1.0}):
+        return (pd.to_numeric(series, errors="coerce") == 1).astype(int), "1"
+    target = sorted(uniq, key=lambda x: str(x))[-1]
+    return (series == target).astype(int), str(target)
+
+
+def _smd(x, t, w=None):
+    x = np.asarray(x, dtype=float)
+    t = np.asarray(t, dtype=int)
+    if w is None:
+        w = np.ones_like(x, dtype=float)
+    else:
+        w = np.asarray(w, dtype=float)
+    m1 = t == 1
+    m0 = t == 0
+    w1, w0 = w[m1], w[m0]
+    if w1.sum() <= 0 or w0.sum() <= 0:
+        return float("nan")
+    mu1 = np.average(x[m1], weights=w1)
+    mu0 = np.average(x[m0], weights=w0)
+    v1 = np.average((x[m1] - mu1) ** 2, weights=w1)
+    v0 = np.average((x[m0] - mu0) ** 2, weights=w0)
+    denom = math.sqrt(max((v1 + v0) / 2.0, 1e-12))
+    return (mu1 - mu0) / denom
+
+
+def propensity_score(df, treatment, outcome, covariates, treated_value=None, method="iptw", caliper=0.2, categorical=None):
+    import statsmodels.api as sm
+    r = Report("Propensity score analysis", "Propensity score estimation via logistic regression with covariate balance (SMD) and Love plot.")
+    covs = list(covariates) if isinstance(covariates, (list, tuple)) else [covariates]
+    d = complete(df, [treatment, outcome] + covs, rep=r)
+    t, t_label = _binary_indicator(d[treatment], treated_value)
+    if t.sum() < 5 or (1 - t).sum() < 5:
+        r.warn("Need at least 5 treated and 5 control observations for propensity score estimation.")
+        return r
+    cats = set(categorical or [])
+    X_parts = []
+    for c in covs:
+        if c in cats or not pd.api.types.is_numeric_dtype(d[c]):
+            dum = pd.get_dummies(d[c].astype(str), prefix=c, drop_first=True, dtype=float)
+            X_parts.append(dum)
+        else:
+            X_parts.append(pd.to_numeric(d[c], errors="coerce").astype(float).to_frame(c))
+    X = pd.concat(X_parts, axis=1)
+    keep = X.notna().all(axis=1)
+    X, t, d = X.loc[keep].reset_index(drop=True), t.loc[keep].reset_index(drop=True), d.loc[keep].reset_index(drop=True)
+    X_const = sm.add_constant(X, has_constant="add")
+    ps_fit = sm.Logit(t, X_const).fit(disp=False, maxiter=200)
+    ps = np.clip(ps_fit.predict(X_const).to_numpy(dtype=float), 0.01, 0.99)
+    logit_ps = np.log(ps / (1.0 - ps))
+
+    y_num = pd.to_numeric(d[outcome], errors="coerce")
+    is_bin = y_num.dropna().isin([0, 1]).all() and y_num.notna().all()
+    if not y_num.notna().all():
+        y_arr, y_lab = _binary_indicator(d[outcome])
+        y_arr = y_arr.to_numpy(dtype=float)
+        is_bin = True
+    else:
+        y_arr = y_num.to_numpy(dtype=float)
+        y_lab = outcome
+
+    bal_rows = []
+    if method == "matching":
+        cal = float(caliper) * float(np.std(logit_ps, ddof=1))
+        tr_idx = np.where(t == 1)[0]
+        co_idx = list(np.where(t == 0)[0])
+        matched_t, matched_c = [], []
+        for ti in tr_idx:
+            if not co_idx:
+                break
+            dists = np.abs(logit_ps[co_idx] - logit_ps[ti])
+            j = int(np.argmin(dists))
+            if dists[j] <= cal:
+                matched_t.append(ti)
+                matched_c.append(co_idx.pop(j))
+        if len(matched_t) < 5:
+            r.warn(f"Only {len(matched_t)} pairs matched within caliper {caliper} SD; consider widening caliper or using IPTW.")
+            return r
+        idx = np.array(matched_t + matched_c)
+        for col in X.columns:
+            bal_rows.append([col, abs(_smd(X[col], t)), abs(_smd(X[col].iloc[idx], t.iloc[idx]))])
+        diff = y_arr[matched_t] - y_arr[matched_c]
+        est, lo, hi = mean_ci(pd.Series(diff))
+        t_stat, p_val = stats.ttest_rel(y_arr[matched_t], y_arr[matched_c])
+        r.table("Matched treatment effect (ATT)", ["Method", "Matched pairs", "Estimate (diff)", "95% CI", "p"],
+                [["1:1 Nearest-neighbor (caliper)", len(matched_t), est, ci_fmt(lo, hi, 3), p_fmt(p_val)]],
+                f"Treated = {treatment} ({t_label}); caliper = {caliper} SD of logit(PS).")
+    else:
+        p_tr = float(t.mean())
+        w = np.where(t == 1, p_tr / ps, (1.0 - p_tr) / (1.0 - ps))
+        for col in X.columns:
+            bal_rows.append([col, abs(_smd(X[col], t)), abs(_smd(X[col], t, w))])
+        w_ols = sm.WLS(y_arr, sm.add_constant(t.to_numpy(dtype=float)), weights=w).fit(cov_type="HC3")
+        est = float(w_ols.params[1])
+        se = float(w_ols.bse[1])
+        lo, hi = est - 1.959964 * se, est + 1.959964 * se
+        p_val = float(w_ols.pvalues[1])
+        r.table("IPTW treatment effect (ATE)", ["Method", "N", "Estimate (diff)", "Robust SE", "95% CI", "p"],
+                [["Stabilized IPTW (HC3)", len(d), est, se, ci_fmt(lo, hi, 3), p_fmt(p_val)]],
+                f"Treated = {treatment} ({t_label}); propensity scores trimmed to [0.01, 0.99]." + (" Binary outcome difference is the Risk Difference." if is_bin else ""))
+
+    r.table("Covariate balance (|SMD|)", ["Covariate", "Unadjusted |SMD|", "Adjusted |SMD|", "Balanced (<0.10)"],
+            [[c, b, a, "Yes" if a < 0.10 else "No"] for c, b, a in bal_rows],
+            "Standardized Mean Difference < 0.10 indicates good covariate balance.")
+    max_after = max((a for _, _, a in bal_rows), default=0.0)
+    r.text(f"Maximum |SMD| after adjustment was {max_after:.3f} ({'all covariates balanced (<0.10)' if max_after < 0.10 else 'some residual imbalance remains'}).")
+
+    p = plt()
+    fig, ax = p.subplots(figsize=(6.2, max(2.8, 0.35 * len(bal_rows) + 1.1)))
+    ys = np.arange(len(bal_rows))
+    ax.scatter([b for _, b, _ in bal_rows], ys, color="#94a3b8", marker="o", s=45, label="Unadjusted")
+    ax.scatter([a for _, _, a in bal_rows], ys, color="#1d4ed8", marker="D", s=48, label="Adjusted")
+    ax.axvline(0.10, color="#dc2626", ls="--", lw=1.1, label="SMD = 0.10")
+    ax.set_yticks(ys, [c for c, _, _ in bal_rows])
+    ax.set_xlabel("Absolute Standardized Mean Difference (|SMD|)")
+    ax.set_title("Love plot: covariate balance before vs. after adjustment")
+    ax.legend(frameon=False, loc="lower right")
+    fig.tight_layout()
+    return r
+
+
+def multiple_imputation(df, outcome, predictors, m=5, model="linear", event=None, categorical=None, seed=42):
+    import statsmodels.api as sm
+    r = Report("Multiple imputation (MICE + Rubin's rules)", "Iterative chained-equations imputation with Rubin's pooling rules across m imputed datasets.")
+    preds = list(predictors) if isinstance(predictors, (list, tuple)) else [predictors]
+    cols = list(dict.fromkeys([outcome] + preds))
+    sub = df[cols].copy()
+    miss_summary = [[c, int(sub[c].isna().sum()), f"{100 * sub[c].isna().mean():.1f}%"] for c in cols]
+    r.table("Missingness profile", ["Variable", "Missing N", "Missing %"], miss_summary)
+
+    m = max(2, min(int(m), 25))
+    rng = np.random.default_rng(int(seed))
+    cats = set(categorical or []) | {c for c in cols if not pd.api.types.is_numeric_dtype(sub[c])}
+    num_cols = [c for c in cols if c not in cats]
+
+    q_list, u_list, param_names = [], [], None
+    for imp in range(m):
+        work = sub.copy()
+        obs_mask = {c: work[c].notna().to_numpy() for c in cols}
+        # Initial fill
+        for c in num_cols:
+            vals = pd.to_numeric(work[c], errors="coerce")
+            obs = vals.dropna().to_numpy()
+            if len(obs) == 0:
+                work[c] = 0.0
+            else:
+                work[c] = vals.where(vals.notna(), pd.Series(rng.choice(obs, size=len(work), replace=True), index=work.index))
+        for c in cats:
+            obs = work[c].dropna().astype(str).to_numpy()
+            if len(obs) == 0:
+                work[c] = "NA"
+            else:
+                work[c] = work[c].astype(str).where(obs_mask[c], pd.Series(rng.choice(obs, size=len(work), replace=True), index=work.index))
+        # Chained equations (3 sweeps for numeric missing variables)
+        for _ in range(3):
+            for c in num_cols:
+                miss_idx = ~obs_mask[c]
+                if not miss_idx.any():
+                    continue
+                other_nums = [o for o in num_cols if o != c]
+                if not other_nums:
+                    continue
+                Xo = work.loc[obs_mask[c], other_nums].to_numpy(dtype=float)
+                yo = work.loc[obs_mask[c], c].to_numpy(dtype=float)
+                Xm = work.loc[miss_idx, other_nums].to_numpy(dtype=float)
+                Xo_c = np.column_stack([np.ones(len(Xo)), Xo])
+                Xm_c = np.column_stack([np.ones(len(Xm)), Xm])
+                beta, _, _, _ = np.linalg.lstsq(Xo_c, yo, rcond=None)
+                resid = yo - Xo_c @ beta
+                sigma = float(np.std(resid, ddof=min(len(yo) - 1, Xo_c.shape[1]))) if len(yo) > Xo_c.shape[1] else float(np.std(yo))
+                work.loc[miss_idx, c] = Xm_c @ beta + rng.normal(0.0, max(sigma, 1e-8), size=int(miss_idx.sum()))
+        # Fit analysis model
+        X_parts = []
+        for c in preds:
+            if c in cats:
+                X_parts.append(pd.get_dummies(work[c].astype(str), prefix=c, drop_first=True, dtype=float))
+            else:
+                X_parts.append(pd.to_numeric(work[c], errors="coerce").astype(float).to_frame(c))
+        X = sm.add_constant(pd.concat(X_parts, axis=1), has_constant="add")
+        if model == "logistic":
+            y_bin, _ = _binary_indicator(work[outcome], event)
+            fit = sm.Logit(y_bin.to_numpy(dtype=float), X).fit(disp=False, maxiter=150)
+        else:
+            y_num = pd.to_numeric(work[outcome], errors="coerce").to_numpy(dtype=float)
+            fit = sm.OLS(y_num, X).fit()
+        if param_names is None:
+            param_names = list(X.columns)
+        q_list.append(fit.params.reindex(param_names).to_numpy(dtype=float))
+        u_list.append((fit.bse.reindex(param_names).to_numpy(dtype=float)) ** 2)
+
+    Q = np.vstack(q_list)
+    U = np.vstack(u_list)
+    q_bar = Q.mean(axis=0)
+    u_bar = U.mean(axis=0)
+    B = Q.var(axis=0, ddof=1)
+    T = u_bar + (1.0 + 1.0 / m) * B
+    se_pool = np.sqrt(np.maximum(T, 1e-18))
+    fmi = np.where(T > 0, ((1.0 + 1.0 / m) * B) / T, 0.0)
+    rows = []
+    for i, name in enumerate(param_names):
+        z = q_bar[i] / se_pool[i]
+        pv = 2.0 * stats.norm.sf(abs(z))
+        lo, hi = q_bar[i] - 1.959964 * se_pool[i], q_bar[i] + 1.959964 * se_pool[i]
+        if model == "logistic" and name != "const":
+            rows.append([name, math.exp(q_bar[i]), ci_fmt(math.exp(lo), math.exp(hi), 2), se_pool[i], p_fmt(pv), f"{100 * fmi[i]:.1f}%"])
+        else:
+            rows.append([name, q_bar[i], ci_fmt(lo, hi, 3), se_pool[i], p_fmt(pv), f"{100 * fmi[i]:.1f}%"])
+    est_hdr = "Pooled OR" if model == "logistic" else "Pooled β"
+    r.table(f"Rubin's pooled estimates (m = {m})", ["Term", est_hdr, "95% CI", "Pooled SE", "p", "FMI"], rows,
+            "FMI = Fraction of Missing Information. Logistic terms (except intercept) are exponentiated to Odds Ratios.")
+    return r
+
+
+def subgroup_forest(df, treatment, outcome, subgroups, treated_value=None, event_value=None, outcome_type="binary"):
+    import statsmodels.api as sm
+    r = Report("Subgroup analysis & interaction forest plot", "Stratified treatment effects across clinical subgroups with formal likelihood-ratio/Wald p-for-interaction.")
+    subs = list(subgroups) if isinstance(subgroups, (list, tuple)) else [subgroups]
+    d = complete(df, [treatment, outcome] + subs, rep=r)
+    t, t_lab = _binary_indicator(d[treatment], treated_value)
+    is_bin = outcome_type == "binary"
+    if is_bin:
+        y, y_lab = _binary_indicator(d[outcome], event_value)
+        y = y.to_numpy(dtype=float)
+    else:
+        y = pd.to_numeric(d[outcome], errors="coerce").to_numpy(dtype=float)
+        y_lab = outcome
+    t_arr = t.to_numpy(dtype=float)
+
+    def _fit_one(yy, tt):
+        if len(yy) < 6 or tt.sum() < 2 or (1 - tt).sum() < 2:
+            return float("nan"), float("nan"), float("nan")
+        if is_bin:
+            a = int(((tt == 1) & (yy == 1)).sum())
+            b = int(((tt == 1) & (yy == 0)).sum())
+            c = int(((tt == 0) & (yy == 1)).sum())
+            dd = int(((tt == 0) & (yy == 0)).sum())
+            if min(a, b, c, dd) == 0:
+                a, b, c, dd = a + 0.5, b + 0.5, c + 0.5, dd + 0.5
+            orr = (a * dd) / (b * c)
+            se = math.sqrt(1 / a + 1 / b + 1 / c + 1 / dd)
+            return orr, math.exp(math.log(orr) - 1.959964 * se), math.exp(math.log(orr) + 1.959964 * se)
+        x1, x0 = yy[tt == 1], yy[tt == 0]
+        diff = float(x1.mean() - x0.mean())
+        se = math.sqrt(float(x1.var(ddof=1)) / len(x1) + float(x0.var(ddof=1)) / len(x0))
+        return diff, diff - 1.959964 * se, diff + 1.959964 * se
+
+    rows = []
+    ov, ov_lo, ov_hi = _fit_one(y, t_arr)
+    rows.append(["Overall", "All", len(y), ov, ci_fmt(ov_lo, ov_hi, 2), ""])
+    plot_items = [("Overall", ov, ov_lo, ov_hi, "", True)]
+
+    for sg in subs:
+        # Interaction test: reduced (t + sg) vs full (t + sg + t:sg)
+        sg_dum = pd.get_dummies(d[sg].astype(str), prefix="sg", drop_first=True, dtype=float)
+        p_int = float("nan")
+        if sg_dum.shape[1] >= 1:
+            X_red = sm.add_constant(pd.concat([pd.Series(t_arr, name="t", index=d.index), sg_dum], axis=1))
+            inter = sg_dum.mul(t_arr, axis=0).add_suffix("_x_t")
+            X_full = pd.concat([X_red, inter], axis=1)
+            try:
+                if is_bin:
+                    m0 = sm.Logit(y, X_red).fit(disp=False, maxiter=100)
+                    m1 = sm.Logit(y, X_full).fit(disp=False, maxiter=100)
+                    lr = max(0.0, 2.0 * (m1.llf - m0.llf))
+                    p_int = float(stats.chi2.sf(lr, sg_dum.shape[1]))
+                else:
+                    m0 = sm.OLS(y, X_red).fit()
+                    m1 = sm.OLS(y, X_full).fit()
+                    f_stat, p_int, _ = m1.compare_f_test(m0)
+                    p_int = float(p_int)
+            except Exception:
+                p_int = float("nan")
+        first = True
+        for lv, grp in d.groupby(sg, dropna=True):
+            idx = grp.index.to_numpy()
+            est, lo, hi = _fit_one(y[idx], t_arr[idx])
+            ptxt = p_fmt(p_int) if first else ""
+            rows.append([sg if first else "", str(lv), len(idx), est, ci_fmt(lo, hi, 2), ptxt])
+            plot_items.append((f"{sg}: {lv}", est, lo, hi, ptxt, False))
+            first = False
+
+    hdr = "Odds Ratio" if is_bin else "Mean Difference"
+    r.table("Subgroup treatment effects", ["Subgroup", "Level", "N", hdr, "95% CI", "p-interaction"], rows,
+            f"Treated = {treatment} ({t_lab}); Outcome = {y_lab}.")
+
+    p = plt()
+    fig, ax = p.subplots(figsize=(6.8, max(3.0, 0.38 * len(plot_items) + 1.0)))
+    ys = np.arange(len(plot_items))[::-1]
+    for y_pos, (lbl, est, lo, hi, pint, is_ov) in zip(ys, plot_items):
+        if math.isnan(est):
+            continue
+        ax.plot([lo, hi], [y_pos, y_pos], color="#0f172a" if is_ov else "#334155", lw=2.0 if is_ov else 1.2)
+        ax.plot(est, y_pos, "D" if is_ov else "s", color="#dc2626" if is_ov else "#1d4ed8", ms=6.5 if is_ov else 4.5)
+    ax.axvline(1.0 if is_bin else 0.0, color="#94a3b8", ls="--", lw=1)
+    if is_bin:
+        ax.set_xscale("log")
+    ax.set_yticks(ys, [x[0] for x in plot_items])
+    ax.set_xlabel(f"{hdr} (95% CI)")
+    ax.set_title("Subgroup forest plot")
+    fig.tight_layout()
+    return r
+
+
+# ---------------------------------------------------------------------------- clinical ML & prediction models
+
+def decision_curve(df, outcome, prob, event_value=None, prob_ref=None, max_pt=0.8):
+    import statsmodels.api as sm
+    r = Report("Decision curve analysis & calibration", "Clinical utility (Net Benefit), Brier score, AUROC, and logistic calibration slope/intercept.")
+    cols = [outcome, prob] + ([prob_ref] if prob_ref else [])
+    d = complete(df, cols, numeric=[prob] + ([prob_ref] if prob_ref else []), rep=r)
+    y, y_lab = _binary_indicator(d[outcome], event_value)
+    y_arr = y.to_numpy(dtype=float)
+    p1 = np.clip(d[prob].to_numpy(dtype=float), 1e-6, 1.0 - 1e-6)
+    n = len(y_arr)
+    prev = float(y_arr.mean())
+    brier = float(np.mean((y_arr - p1) ** 2))
+    # AUROC via Mann-Whitney U
+    pos, neg = p1[y_arr == 1], p1[y_arr == 0]
+    auc = float(stats.mannwhitneyu(pos, neg, alternative="two-sided").statistic / (len(pos) * len(neg))) if len(pos) and len(neg) else float("nan")
+    # Calibration slope & intercept
+    lp = np.log(p1 / (1.0 - p1))
+    cal_fit = sm.Logit(y_arr, sm.add_constant(lp)).fit(disp=False, maxiter=150)
+    cal_int, cal_slope = float(cal_fit.params[0]), float(cal_fit.params[1])
+
+    r.table("Model discrimination & calibration", ["Metric", "Value", "Ideal"],
+            [["N (Events)", f"{n} ({int(y_arr.sum())}, {100 * prev:.1f}%)", "—"],
+             ["AUROC (C-statistic)", auc, "1.000"],
+             ["Brier score", brier, "0.000"],
+             ["Calibration intercept (in-the-large)", cal_int, "0.000"],
+             ["Calibration slope", cal_slope, "1.000"]],
+            f"Event: {outcome} = {y_lab}. Calibration slope < 1 indicates overfitting; > 1 indicates underfitting.")
+
+    pts = np.linspace(0.01, min(0.95, float(max_pt)), 60)
+    nb_mod, nb_all, nb_ref = [], [], []
+    p2 = np.clip(d[prob_ref].to_numpy(dtype=float), 1e-6, 1.0 - 1e-6) if prob_ref else None
+    for pt in pts:
+        w = pt / (1.0 - pt)
+        nb_mod.append(float(((p1 >= pt) & (y_arr == 1)).sum() / n - ((p1 >= pt) & (y_arr == 0)).sum() / n * w))
+        nb_all.append(prev - (1.0 - prev) * w)
+        if p2 is not None:
+            nb_ref.append(float(((p2 >= pt) & (y_arr == 1)).sum() / n - ((p2 >= pt) & (y_arr == 0)).sum() / n * w))
+
+    # Summary table at key clinical thresholds
+    key_pts = [0.05, 0.10, 0.20, 0.30, 0.50]
+    dca_rows = []
+    for pt in key_pts:
+        if pt > float(max_pt):
+            continue
+        w = pt / (1.0 - pt)
+        nbm = float(((p1 >= pt) & (y_arr == 1)).sum() / n - ((p1 >= pt) & (y_arr == 0)).sum() / n * w)
+        nba = prev - (1.0 - prev) * w
+        avoided = 100.0 * (nbm - max(nba, 0.0)) / w
+        dca_rows.append([f"{int(pt * 100)}%", nbm, nba, 0.0, avoided])
+    r.table("Net benefit at key threshold probabilities", ["Threshold", "Model NB", "Treat All NB", "Treat None NB", "Net interventions avoided / 100"], dca_rows)
+
+    p = plt()
+    fig, (ax1, ax2) = p.subplots(1, 2, figsize=(9.2, 3.8))
+    ax1.plot(pts, nb_mod, color="#1d4ed8", lw=2, label=prob)
+    if p2 is not None:
+        ax1.plot(pts, nb_ref, color="#0d9488", lw=1.7, ls="-.", label=prob_ref)
+    ax1.plot(pts, nb_all, color="#64748b", lw=1.2, ls="--", label="Treat All")
+    ax1.axhline(0, color="#0f172a", lw=1, ls=":", label="Treat None")
+    ax1.set_ylim(bottom=min(-0.05, min(nb_mod) - 0.02), top=max(prev + 0.05, max(nb_mod) + 0.03))
+    ax1.set_xlabel("Threshold probability")
+    ax1.set_ylabel("Net benefit")
+    ax1.set_title("Decision curve analysis (DCA)")
+    ax1.legend(frameon=False, fontsize=8)
+
+    # Calibration deciles
+    bins = pd.qcut(p1, q=min(10, max(3, len(np.unique(p1)))), duplicates="drop")
+    cal_df = pd.DataFrame({"p": p1, "y": y_arr, "b": bins}).groupby("b", observed=True).agg(mp=("p", "mean"), my=("y", "mean"))
+    ax2.plot([0, 1], [0, 1], color="#94a3b8", ls="--", lw=1.1, label="Ideal")
+    ax2.plot(cal_df["mp"], cal_df["my"], "o-", color="#1d4ed8", lw=1.8, ms=5, label="Observed (deciles)")
+    ax2.set_xlim(0, 1)
+    ax2.set_ylim(0, 1)
+    ax2.set_xlabel("Predicted probability")
+    ax2.set_ylabel("Observed event rate")
+    ax2.set_title(f"Calibration plot (slope {cal_slope:.2f})")
+    ax2.legend(frameon=False, fontsize=8)
+    fig.tight_layout()
+    return r
+
+
+def _delong_v(pos, neg):
+    m, n = len(pos), len(neg)
+    # Structural components V10 (length m) and V01 (length n)
+    diff = pos[:, None] - neg[None, :]
+    psi = (diff > 0).astype(float) + 0.5 * (diff == 0).astype(float)
+    auc = float(psi.mean())
+    v10 = psi.mean(axis=1)
+    v01 = psi.mean(axis=0)
+    return auc, v10, v01
+
+
+def delong_roc(df, outcome, score_a, score_b, event_value=None):
+    r = Report("DeLong's paired ROC comparison & NRI/IDI", "Exact DeLong test for two correlated ROC curves on the same cohort, plus continuous NRI and IDI.")
+    d = complete(df, [outcome, score_a, score_b], numeric=[score_a, score_b], rep=r)
+    y, y_lab = _binary_indicator(d[outcome], event_value)
+    y_arr = y.to_numpy(dtype=int)
+    sa = d[score_a].to_numpy(dtype=float)
+    sb = d[score_b].to_numpy(dtype=float)
+    pos_mask, neg_mask = y_arr == 1, y_arr == 0
+    m, n = int(pos_mask.sum()), int(neg_mask.sum())
+    if m < 3 or n < 3:
+        r.warn("Need at least 3 events and 3 non-events for DeLong's test.")
+        return r
+
+    auc_a, v10_a, v01_a = _delong_v(sa[pos_mask], sa[neg_mask])
+    auc_b, v10_b, v01_b = _delong_v(sb[pos_mask], sb[neg_mask])
+    s10 = np.cov(np.vstack([v10_a, v10_b]), ddof=1)
+    s01 = np.cov(np.vstack([v01_a, v01_b]), ddof=1)
+    S = s10 / m + s01 / n
+    se_a = math.sqrt(max(float(S[0, 0]), 1e-12))
+    se_b = math.sqrt(max(float(S[1, 1]), 1e-12))
+    diff = auc_a - auc_b
+    se_diff = math.sqrt(max(float(S[0, 0] + S[1, 1] - 2.0 * S[0, 1]), 1e-12))
+    z = diff / se_diff
+    pv = 2.0 * stats.norm.sf(abs(z))
+
+    # Continuous NRI & IDI (comparing score_a as new model vs score_b as reference)
+    up_ev = float((sa[pos_mask] > sb[pos_mask]).mean())
+    dn_ev = float((sa[pos_mask] < sb[pos_mask]).mean())
+    dn_ne = float((sa[neg_mask] < sb[neg_mask]).mean())
+    up_ne = float((sa[neg_mask] > sb[neg_mask]).mean())
+    nri_ev = up_ev - dn_ev
+    nri_ne = dn_ne - up_ne
+    nri = nri_ev + nri_ne
+    se_nri = math.sqrt((up_ev + dn_ev - nri_ev ** 2) / m + (dn_ne + up_ne - nri_ne ** 2) / n)
+    p_nri = 2.0 * stats.norm.sf(abs(nri / max(se_nri, 1e-12)))
+    d_ev = sa[pos_mask] - sb[pos_mask]
+    d_ne = sa[neg_mask] - sb[neg_mask]
+    idi = float(d_ev.mean() - d_ne.mean())
+    se_idi = math.sqrt(float(d_ev.var(ddof=1)) / m + float(d_ne.var(ddof=1)) / n)
+    p_idi = 2.0 * stats.norm.sf(abs(idi / max(se_idi, 1e-12)))
+
+    r.table("Paired ROC comparison (DeLong)", ["Model / Comparison", "AUROC / Δ", "SE", "95% CI", "z", "p"],
+            [[score_a, auc_a, se_a, ci_fmt(max(0, auc_a - 1.96 * se_a), min(1, auc_a + 1.96 * se_a), 3), "", ""],
+             [score_b, auc_b, se_b, ci_fmt(max(0, auc_b - 1.96 * se_b), min(1, auc_b + 1.96 * se_b), 3), "", ""],
+             [f"Difference ({score_a} − {score_b})", diff, se_diff, ci_fmt(diff - 1.96 * se_diff, diff + 1.96 * se_diff, 3), z, p_fmt(pv)]],
+            f"Event: {outcome} = {y_lab} (Events = {m}, Non-events = {n}).")
+    r.table("Reclassification (New = Model A vs Reference = Model B)", ["Metric", "Estimate", "SE", "p"],
+            [["Continuous NRI (total)", nri, se_nri, p_fmt(p_nri)],
+             ["  Event NRI (P[up|event] − P[down|event])", nri_ev, "", ""],
+             ["  Non-event NRI (P[down|non-event] − P[up|non-event])", nri_ne, "", ""],
+             ["IDI (Integrated Discrimination Improvement)", idi, se_idi, p_fmt(p_idi)]])
+
+    def _roc_pts(scores):
+        order = np.argsort(-scores)
+        yy = y_arr[order]
+        tps = np.cumsum(yy == 1) / m
+        fps = np.cumsum(yy == 0) / n
+        return np.concatenate([[0.0], fps, [1.0]]), np.concatenate([[0.0], tps, [1.0]])
+
+    fa, ta = _roc_pts(sa)
+    fb, tb = _roc_pts(sb)
+    p = plt()
+    fig, ax = p.subplots(figsize=(5.2, 4.4))
+    ax.plot(fa, ta, color="#1d4ed8", lw=2, label=f"{score_a} (AUC {auc_a:.3f})")
+    ax.plot(fb, tb, color="#0d9488", lw=2, ls="--", label=f"{score_b} (AUC {auc_b:.3f})")
+    ax.plot([0, 1], [0, 1], color="#cbd5e1", ls=":", lw=1)
+    ax.set_xlabel("1 − Specificity (False positive rate)")
+    ax.set_ylabel("Sensitivity (True positive rate)")
+    ax.set_title(f"Paired ROC comparison (DeLong {p_text(pv)})")
+    ax.legend(frameon=False, loc="lower right")
+    fig.tight_layout()
+    return r
+
+
+# ---------------------------------------------------------------------------- advanced survival (competing risks & RMST)
+
+def _aalen_johansen(times, status, primary_code=1, competing_code=2):
+    uniq_t = np.sort(np.unique(times[(status == primary_code) | (status == competing_code)]))
+    s_prev = 1.0
+    cif = 0.0
+    out_t, out_cif, out_km = [0.0], [0.0], [0.0]
+    s_km = 1.0
+    for t in uniq_t:
+        at_risk = float(np.sum(times >= t))
+        if at_risk <= 0:
+            break
+        d1 = float(np.sum((times == t) & (status == primary_code)))
+        d2 = float(np.sum((times == t) & (status == competing_code)))
+        cif += s_prev * (d1 / at_risk)
+        s_prev *= (1.0 - (d1 + d2) / at_risk)
+        s_km *= (1.0 - d1 / at_risk)
+        out_t.append(float(t))
+        out_cif.append(float(cif))
+        out_km.append(float(1.0 - s_km))
+    return np.array(out_t), np.array(out_cif), np.array(out_km)
+
+
+def competing_risks(df, time, status, group=None, event_code=1, competing_code=2):
+    r = Report("Competing risks (Aalen–Johansen CIF)", "Cumulative Incidence Function accounting for competing events vs. naive 1 − Kaplan–Meier.")
+    cols = [time, status] + ([group] if group else [])
+    d = complete(df, cols, numeric=[time, status], rep=r)
+    t_all = d[time].to_numpy(dtype=float)
+    st_all = d[status].to_numpy(dtype=int)
+    ec, cc = int(event_code), int(competing_code)
+    landmarks = [float(np.percentile(t_all, q)) for q in (25, 50, 75)]
+
+    groups = [("All", d)] if not group else [(str(g), sub) for g, sub in d.groupby(group, dropna=True)]
+    rows = []
+    p = plt()
+    fig, ax = p.subplots(figsize=(6.4, 4.0))
+    colors = ["#1d4ed8", "#dc2626", "#0d9488", "#d97706", "#7c3aed"]
+    for idx, (gname, sub) in enumerate(groups):
+        tt = sub[time].to_numpy(dtype=float)
+        ss = sub[status].to_numpy(dtype=int)
+        ut, cif, km1 = _aalen_johansen(tt, ss, ec, cc)
+        vals = [float(cif[np.searchsorted(ut, lm, side="right") - 1]) for lm in landmarks]
+        km_end = float(km1[-1])
+        rows.append([gname, len(sub), int((ss == ec).sum()), int((ss == cc).sum()), vals[0], vals[1], vals[2], float(cif[-1]), km_end])
+        ax.step(ut, cif, where="post", lw=2, color=colors[idx % len(colors)], label=f"{gname} (CIF)")
+        if len(groups) == 1:
+            ax.step(ut, km1, where="post", lw=1.4, ls="--", color="#94a3b8", label="Naive 1 − KM (overestimate)")
+
+    r.table("Cumulative incidence by landmark time",
+            ["Group", "N", f"Primary ({ec})", f"Competing ({cc})", f"CIF @ {landmarks[0]:.1f}", f"CIF @ {landmarks[1]:.1f}", f"CIF @ {landmarks[2]:.1f}", "Max CIF", "Naive 1−KM"],
+            rows, "Naive 1 − KM treats competing events as censored and overestimates cumulative incidence.")
+
+    # Gray-style subdistribution score test across 2+ groups (Fine-Gray risk set: competing events stay at risk)
+    if group and len(groups) >= 2:
+        g_vals = d[group].astype(str).to_numpy()
+        g_uniq = sorted(pd.unique(g_vals))
+        ev_times = np.sort(np.unique(t_all[st_all == ec]))
+        O = np.zeros(len(g_uniq))
+        E = np.zeros(len(g_uniq))
+        V = np.zeros((len(g_uniq), len(g_uniq)))
+        for tk in ev_times:
+            # In subdistribution risk set, subjects who had competing event remain at risk
+            at_risk = (t_all >= tk) | (st_all == cc)
+            d_tot = float(np.sum((t_all == tk) & (st_all == ec)))
+            n_tot = float(np.sum(at_risk))
+            if n_tot <= 1 or d_tot == 0:
+                continue
+            n_g = np.array([float(np.sum(at_risk & (g_vals == g))) for g in g_uniq])
+            d_g = np.array([float(np.sum((t_all == tk) & (st_all == ec) & (g_vals == g))) for g in g_uniq])
+            O += d_g
+            E += d_tot * (n_g / n_tot)
+            factor = d_tot * (n_tot - d_tot) / (n_tot * n_tot * (n_tot - 1.0))
+            V += factor * (np.diag(n_g * n_tot) - np.outer(n_g, n_g))
+        diff_oe = (O - E)[:-1]
+        V_sub = V[:-1, :-1]
+        try:
+            chi2 = float(diff_oe @ np.linalg.pinv(V_sub) @ diff_oe)
+            pv = float(stats.chi2.sf(chi2, len(g_uniq) - 1))
+            r.table("Subdistribution comparison (Gray's test)", ["Groups", "χ²", "df", "p"], [[len(g_uniq), chi2, len(g_uniq) - 1, p_fmt(pv)]])
+            ax.set_title(f"Competing risks CIF (Gray's test {p_text(pv)})")
+        except Exception:
+            ax.set_title("Competing risks CIF")
+    else:
+        ax.set_title("Competing risks cumulative incidence")
+    ax.set_xlabel(time)
+    ax.set_ylabel("Cumulative incidence")
+    ax.set_ylim(0, 1.02)
+    ax.legend(frameon=False)
+    fig.tight_layout()
+    return r
+
+
+def rmst_analysis(df, time, event, group, event_value=None, tau=None):
+    r = Report("Restricted mean survival time (RMST)", "Area under the Kaplan–Meier curve up to horizon τ — valid even when survival curves cross.")
+    d = complete(df, [time, event, group], numeric=[time], rep=r)
+    ev, ev_lab = _binary_indicator(d[event], event_value)
+    d = d.assign(_ev=ev.to_numpy(dtype=int))
+    g_names = sorted(d[group].astype(str).unique())
+    if len(g_names) != 2:
+        r.warn(f"RMST comparison requires exactly 2 groups in {group} (found {len(g_names)}).")
+        return r
+    g0, g1 = g_names[0], g_names[1]
+    d0 = d[d[group].astype(str) == g0]
+    d1 = d[d[group].astype(str) == g1]
+    max_common = min(float(d0[time].max()), float(d1[time].max()))
+    tau_val = float(tau) if tau is not None and float(tau) > 0 else max_common
+    tau_val = min(tau_val, max_common)
+
+    def _km_rmst(sub, horizon):
+        tt = sub[time].to_numpy(dtype=float)
+        ee = sub["_ev"].to_numpy(dtype=int)
+        ev_t = np.sort(np.unique(tt[(ee == 1) & (tt <= horizon)]))
+        ts = [0.0]
+        ss = [1.0]
+        s_cur = 1.0
+        dj_list, nj_list = [], []
+        for tk in ev_t:
+            nj = float(np.sum(tt >= tk))
+            dj = float(np.sum((tt == tk) & (ee == 1)))
+            if nj <= 0:
+                break
+            s_cur *= (1.0 - dj / nj)
+            ts.append(float(tk))
+            ss.append(float(s_cur))
+            dj_list.append(dj)
+            nj_list.append(nj)
+        ts.append(horizon)
+        ss.append(s_cur)
+        ts_a, ss_a = np.array(ts), np.array(ss)
+        areas = ss_a[:-1] * np.diff(ts_a)
+        rmst = float(areas.sum())
+        # Greenwood variance of RMST
+        var = 0.0
+        for i in range(len(ev_t)):
+            rem_area = float(areas[i + 1:].sum())
+            nj, dj = nj_list[i], dj_list[i]
+            if nj > dj:
+                var += (rem_area ** 2) * (dj / (nj * (nj - dj)))
+        return rmst, math.sqrt(max(var, 1e-12)), ts_a, ss_a
+
+    r0, se0, t0, s0 = _km_rmst(d0, tau_val)
+    r1, se1, t1, s1 = _km_rmst(d1, tau_val)
+    diff = r1 - r0
+    se_diff = math.sqrt(se1 ** 2 + se0 ** 2)
+    z_d = diff / se_diff
+    p_d = 2.0 * stats.norm.sf(abs(z_d))
+    ratio = r1 / max(r0, 1e-12)
+    se_lrat = math.sqrt((se1 / max(r1, 1e-12)) ** 2 + (se0 / max(r0, 1e-12)) ** 2)
+    p_r = 2.0 * stats.norm.sf(abs(math.log(ratio) / max(se_lrat, 1e-12)))
+
+    r.table(f"RMST up to τ = {tau_val:.2f}", ["Group / Contrast", "Estimate", "SE", "95% CI", "p"],
+            [[g0, r0, se0, ci_fmt(r0 - 1.96 * se0, r0 + 1.96 * se0, 2), ""],
+             [g1, r1, se1, ci_fmt(r1 - 1.96 * se1, r1 + 1.96 * se1, 2), ""],
+             [f"Difference ({g1} − {g0})", diff, se_diff, ci_fmt(diff - 1.96 * se_diff, diff + 1.96 * se_diff, 2), p_fmt(p_d)],
+             [f"Ratio ({g1} / {g0})", ratio, "", ci_fmt(math.exp(math.log(ratio) - 1.96 * se_lrat), math.exp(math.log(ratio) + 1.96 * se_lrat), 2), p_fmt(p_r)]],
+            f"Event: {event} = {ev_lab}. Horizon τ = {tau_val:.2f}.")
+    r.text(f"Up to {time} = {tau_val:.2f}, {g1} gained {diff:.2f} time units (95% CI {diff - 1.96 * se_diff:.2f} to {diff + 1.96 * se_diff:.2f}, {p_text(p_d)}) relative to {g0}.")
+
+    p = plt()
+    fig, ax = p.subplots(figsize=(6.2, 3.8))
+    ax.step(t0, s0, where="post", color="#64748b", lw=2, label=f"{g0} (RMST {r0:.2f})")
+    ax.step(t1, s1, where="post", color="#1d4ed8", lw=2, label=f"{g1} (RMST {r1:.2f})")
+    ax.fill_between(t1, s1, step="post", alpha=0.12, color="#1d4ed8")
+    ax.axvline(tau_val, color="#dc2626", ls="--", lw=1.1, label=f"τ = {tau_val:.2f}")
+    ax.set_xlabel(time)
+    ax.set_ylabel("Survival probability")
+    ax.set_ylim(0, 1.03)
+    ax.set_title(f"Restricted mean survival time (Δ = {diff:.2f}, {p_text(p_d)})")
+    ax.legend(frameon=False)
+    fig.tight_layout()
+    return r
+
+
+# ---------------------------------------------------------------------------- method comparison & clinical trial plots
+
+def passing_bablok(df, method_a, method_b, variance_ratio=1.0):
+    r = Report("Passing–Bablok & Deming regression", "Method-comparison regression accounting for measurement error in both assays (reference = Method A, new = Method B).")
+    d = complete(df, [method_a, method_b], numeric=[method_a, method_b], rep=r)
+    x = d[method_a].to_numpy(dtype=float)
+    y = d[method_b].to_numpy(dtype=float)
+    n = len(x)
+    if n < 5:
+        r.warn("Need at least 5 paired measurements for Passing–Bablok / Deming regression.")
+        return r
+
+    # Passing-Bablok (1983) shifted median of pairwise slopes
+    slopes = []
+    # Cap pairwise loop for very large datasets by deterministic subsampling if n > 400
+    if n > 400:
+        idx = np.linspace(0, n - 1, 400).astype(int)
+        xs, ys = x[idx], y[idx]
+    else:
+        xs, ys = x, y
+    ns = len(xs)
+    for i in range(ns - 1):
+        dx = xs[i + 1:] - xs[i]
+        dy = ys[i + 1:] - ys[i]
+        mask = ~((dx == 0) & (dy == 0))
+        dx, dy = dx[mask], dy[mask]
+        s = np.where(dx == 0, np.where(dy > 0, np.inf, -np.inf), dy / dx)
+        s = s[s != -1.0]
+        slopes.append(s)
+    S = np.sort(np.concatenate(slopes)) if slopes else np.array([1.0])
+    N = len(S)
+    K = int(np.sum(S < -1.0))
+    if N % 2 == 1:
+        b_pb = float(S[(N - 1) // 2 + K]) if ((N - 1) // 2 + K) < N else float(np.median(S))
+    else:
+        idx1 = min(N - 1, N // 2 - 1 + K)
+        idx2 = min(N - 1, N // 2 + K)
+        b_pb = float(0.5 * (S[idx1] + S[idx2]))
+    a_pb = float(np.median(y - b_pb * x))
+    c_gamma = 1.959964 * math.sqrt(ns * (ns - 1) * (2 * ns + 5) / 18.0)
+    m1 = max(0, int(round((N - c_gamma) / 2.0)))
+    m2 = min(N - 1, N - 1 - m1)
+    b_lo = float(S[min(N - 1, m1 + K)])
+    b_hi = float(S[min(N - 1, m2 + K)])
+    a_lo = float(np.median(y - b_hi * x))
+    a_hi = float(np.median(y - b_lo * x))
+
+    # Deming regression with variance ratio lambda = var(ey)/var(ex)
+    lam = max(float(variance_ratio), 1e-6)
+    mx, my = float(x.mean()), float(y.mean())
+    sxx = float(np.sum((x - mx) ** 2)) / (n - 1)
+    syy = float(np.sum((y - my) ** 2)) / (n - 1)
+    sxy = float(np.sum((x - mx) * (y - my))) / (n - 1)
+    b_dem = ((syy - lam * sxx) + math.sqrt((syy - lam * sxx) ** 2 + 4.0 * lam * sxy ** 2)) / (2.0 * sxy) if sxy != 0 else 1.0
+    a_dem = my - b_dem * mx
+
+    r.table("Method comparison regression", ["Method", "Slope (95% CI)", "Intercept (95% CI)", "Proportional bias?", "Systematic bias?"],
+            [["Passing–Bablok", f"{b_pb:.3f} ({b_lo:.3f} to {b_hi:.3f})", f"{a_pb:.3f} ({a_lo:.3f} to {a_hi:.3f})",
+              "No (CI includes 1)" if b_lo <= 1.0 <= b_hi else "Yes (CI excludes 1)",
+              "No (CI includes 0)" if a_lo <= 0.0 <= a_hi else "Yes (CI excludes 0)"],
+             [f"Deming (λ = {lam:g})", f"{b_dem:.3f}", f"{a_dem:.3f}", "—", "—"]],
+            f"Reference = {method_a}, New assay = {method_b} (N = {n}).")
+
+    p = plt()
+    fig, ax = p.subplots(figsize=(5.4, 4.4))
+    ax.scatter(x, y, s=22, alpha=0.65, color="#334155")
+    xg = np.linspace(float(x.min()), float(x.max()), 50)
+    ax.plot(xg, xg, color="#94a3b8", ls=":", lw=1.2, label="Identity (y = x)")
+    ax.plot(xg, a_pb + b_pb * xg, color="#1d4ed8", lw=2, label=f"Passing–Bablok (y = {a_pb:.2f} + {b_pb:.2f}x)")
+    ax.plot(xg, a_dem + b_dem * xg, color="#0d9488", ls="--", lw=1.6, label=f"Deming (y = {a_dem:.2f} + {b_dem:.2f}x)")
+    ax.set_xlabel(method_a)
+    ax.set_ylabel(method_b)
+    ax.set_title("Method comparison regression")
+    ax.legend(frameon=False, fontsize=8)
+    fig.tight_layout()
+    return r
+
+
+def clinical_trial_plots(df, subject, value, group=None, kind="waterfall", event_col=None):
+    r = Report(f"Clinical trial {kind} plot", "RECIST-style waterfall plot (% change from baseline) or swimmer plot (subject follow-up duration).")
+    cols = [subject, value] + ([group] if group else []) + ([event_col] if event_col else [])
+    d = complete(df, cols, numeric=[value], rep=r).copy()
+    if len(d) > 80:
+        r.warn(f"Showing top 80 of {len(d)} subjects for visual clarity.")
+        d = d.head(80)
+    p = plt()
+    if kind == "swimmer":
+        d = d.sort_values(value, ascending=True).reset_index(drop=True)
+        fig, ax = p.subplots(figsize=(7.0, max(3.2, 0.24 * len(d) + 1.0)))
+        palette = ["#1d4ed8", "#0d9488", "#d97706", "#dc2626", "#7c3aed"]
+        g_map = {}
+        if group:
+            for i, g in enumerate(sorted(d[group].astype(str).unique())):
+                g_map[g] = palette[i % len(palette)]
+        for i, row in d.iterrows():
+            col = g_map.get(str(row[group]), "#1d4ed8") if group else "#1d4ed8"
+            ax.barh(i, float(row[value]), height=0.72, color=col, alpha=0.88)
+            if event_col and str(row[event_col]).strip() not in ("", "0", "False", "No", "nan"):
+                ax.plot(float(row[value]), i, marker="D", color="#dc2626", ms=5)
+        ax.set_yticks(range(len(d)), d[subject].astype(str), fontsize=7)
+        ax.set_xlabel(value)
+        ax.set_title("Swimmer plot (subject follow-up & events)")
+        r.table("Follow-up summary", ["N subjects", "Median duration", "Min", "Max"],
+                [[len(d), float(d[value].median()), float(d[value].min()), float(d[value].max())]])
+    else:
+        d = d.sort_values(value, ascending=False).reset_index(drop=True)
+        vals = d[value].to_numpy(dtype=float)
+        fig, ax = p.subplots(figsize=(7.4, 4.0))
+        bar_cols = ["#059669" if v <= -30 else "#dc2626" if v >= 20 else "#3b82f6" for v in vals]
+        ax.bar(np.arange(len(vals)), vals, color=bar_cols, width=0.8)
+        ax.axhline(-30, color="#059669", ls="--", lw=1.1, label="Partial response (−30%)")
+        ax.axhline(20, color="#dc2626", ls="--", lw=1.1, label="Progressive disease (+20%)")
+        ax.axhline(0, color="#0f172a", lw=0.8)
+        ax.set_ylabel(f"{value} (% change)")
+        ax.set_xlabel("Subjects (sorted by best response)")
+        ax.set_title("Waterfall plot (RECIST response thresholds)")
+        ax.legend(frameon=False, fontsize=8)
+        pr = int(np.sum(vals <= -30))
+        pd_n = int(np.sum(vals >= 20))
+        sd_n = len(vals) - pr - pd_n
+        r.table("RECIST response distribution", ["Category", "Count", "Percent"],
+                [["Partial / Complete Response (≤ −30%)", pr, f"{100 * pr / len(vals):.1f}%"],
+                 ["Stable Disease (−30% to +20%)", sd_n, f"{100 * sd_n / len(vals):.1f}%"],
+                 ["Progressive Disease (≥ +20%)", pd_n, f"{100 * pd_n / len(vals):.1f}%"]])
+    fig.tight_layout()
+    return r
+
+
+# ---------------------------------------------------------------------------- DTA meta-analysis & meta-regression
+
+def dta_meta(df, tp, fp, fn, tn, label=None):
+    from statsmodels.stats.meta_analysis import combine_effects
+    import statsmodels.api as sm
+    r = Report("Diagnostic test accuracy (DTA) meta-analysis", "DerSimonian–Laird pooled sensitivity/specificity/DOR, Moses–Littenberg SROC curve, and Deeks' funnel test.")
+    cols = [tp, fp, fn, tn] + ([label] if label else [])
+    d = complete(df, cols, numeric=[tp, fp, fn, tn], rep=r)
+    k = len(d)
+    if k < 3:
+        r.warn("Need at least 3 studies for DTA meta-analysis and SROC estimation.")
+        return r
+    TP = d[tp].to_numpy(dtype=float) + 0.5
+    FP = d[fp].to_numpy(dtype=float) + 0.5
+    FN = d[fn].to_numpy(dtype=float) + 0.5
+    TN = d[tn].to_numpy(dtype=float) + 0.5
+    sens = TP / (TP + FN)
+    spec = TN / (TN + FP)
+    lsens = np.log(sens / (1.0 - sens))
+    vsens = 1.0 / TP + 1.0 / FN
+    lspec = np.log(spec / (1.0 - spec))
+    vspec = 1.0 / TN + 1.0 / FP
+    ldor = lsens + lspec
+    vdor = vsens + vspec
+
+    res_se = combine_effects(lsens, vsens, method_re="dl")
+    res_sp = combine_effects(lspec, vspec, method_re="dl")
+    res_dor = combine_effects(ldor, vdor, method_re="dl")
+
+    inv_logit = lambda x: 1.0 / (1.0 + math.exp(-x))
+    p_se = inv_logit(float(res_se.mean_effect_re))
+    p_se_lo, p_se_hi = inv_logit(float(res_se.conf_int_eff()[1][0])), inv_logit(float(res_se.conf_int_eff()[1][1]))
+    p_sp = inv_logit(float(res_sp.mean_effect_re))
+    p_sp_lo, p_sp_hi = inv_logit(float(res_sp.conf_int_eff()[1][0])), inv_logit(float(res_sp.conf_int_eff()[1][1]))
+    p_dor = math.exp(float(res_dor.mean_effect_re))
+    p_dor_lo, p_dor_hi = math.exp(float(res_dor.conf_int_eff()[1][0])), math.exp(float(res_dor.conf_int_eff()[1][1]))
+    lr_pos = p_se / max(1.0 - p_sp, 1e-9)
+    lr_neg = (1.0 - p_se) / max(p_sp, 1e-9)
+
+    # Moses-Littenberg SROC: D = a + b*S where D = lsens + lspec, S = lsens - lspec
+    S_var = lsens - lspec
+    w_sroc = 1.0 / vdor
+    sroc_fit = sm.WLS(ldor, sm.add_constant(S_var), weights=w_sroc).fit()
+    a_sroc, b_sroc = float(sroc_fit.params[0]), float(sroc_fit.params[1])
+    fpr_grid = np.linspace(0.005, 0.995, 120)
+    logit_fpr = np.log(fpr_grid / (1.0 - fpr_grid))
+    # D = logit(TPR) - logit(FPR), S = logit(TPR) + logit(FPR) => logit(TPR) = (a + (1+b)*logit(FPR)) / (1-b)
+    denom_b = 1.0 - b_sroc if abs(1.0 - b_sroc) > 0.1 else 1.0
+    logit_tpr = np.clip((a_sroc + (1.0 + b_sroc) * logit_fpr) / denom_b, -15, 15)
+    tpr_grid = 1.0 / (1.0 + np.exp(-logit_tpr))
+    sroc_auc = float(np.trapezoid(tpr_grid, fpr_grid)) if hasattr(np, "trapezoid") else float(np.trapz(tpr_grid, fpr_grid))
+
+    # Deeks' funnel plot asymmetry test
+    n1 = TP + FN
+    n2 = TN + FP
+    ess = (4.0 * n1 * n2) / (n1 + n2)
+    inv_sqrt_ess = 1.0 / np.sqrt(ess)
+    deeks_fit = sm.WLS(ldor, sm.add_constant(inv_sqrt_ess), weights=ess).fit()
+    p_deeks = float(deeks_fit.pvalues[1])
+
+    r.table("Pooled diagnostic accuracy (random effects)", ["Metric", "Estimate", "95% CI", "I²"],
+            [["Sensitivity", f"{100 * p_se:.1f}%", f"{100 * p_se_lo:.1f}% to {100 * p_se_hi:.1f}%", f"{100 * res_se.i2:.1f}%"],
+             ["Specificity", f"{100 * p_sp:.1f}%", f"{100 * p_sp_lo:.1f}% to {100 * p_sp_hi:.1f}%", f"{100 * res_sp.i2:.1f}%"],
+             ["Diagnostic Odds Ratio (DOR)", p_dor, ci_fmt(p_dor_lo, p_dor_hi, 2), f"{100 * res_dor.i2:.1f}%"],
+             ["Positive Likelihood Ratio (LR+)", lr_pos, "—", "—"],
+             ["Negative Likelihood Ratio (LR−)", lr_neg, "—", "—"],
+             ["SROC Area Under Curve (AUC)", sroc_auc, "—", "—"],
+             ["Deeks' publication bias test (p)", p_fmt(p_deeks), "p < 0.10 suggests asymmetry", "—"]],
+            f"Based on k = {k} diagnostic accuracy studies (0.5 continuity correction applied).")
+
+    p = plt()
+    fig, ax = p.subplots(figsize=(5.4, 4.6))
+    ax.scatter(1.0 - spec, sens, s=np.clip(np.sqrt(n1 + n2) * 4, 25, 180), alpha=0.65, color="#64748b", label="Primary studies")
+    ax.plot(fpr_grid, tpr_grid, color="#1d4ed8", lw=2.2, label=f"SROC curve (AUC = {sroc_auc:.3f})")
+    ax.plot(1.0 - p_sp, p_se, "D", color="#dc2626", ms=8, label=f"Summary point ({100 * p_se:.1f}% / {100 * p_sp:.1f}%)")
+    ax.plot([0, 1], [0, 1], color="#cbd5e1", ls=":", lw=1)
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
+    ax.set_xlabel("1 − Specificity (False positive rate)")
+    ax.set_ylabel("Sensitivity (True positive rate)")
+    ax.set_title("Summary ROC (SROC) curve")
+    ax.legend(frameon=False, loc="lower right", fontsize=8)
+    fig.tight_layout()
+    return r
+
+
+def meta_regression(df, effect, moderator, se=None, ci_low=None, ci_high=None, log_scale=False):
+    import statsmodels.api as sm
+    from statsmodels.stats.meta_analysis import combine_effects
+    r = Report("Mixed-effects meta-regression", "Explains study-level heterogeneity (I²) using a continuous moderator via weighted least squares + DerSimonian–Laird τ².")
+    cols = [effect, moderator] + [c for c in (se, ci_low, ci_high) if c]
+    d = complete(df, cols, numeric=cols, rep=r)
+    y = d[effect].to_numpy(dtype=float)
+    if log_scale:
+        y = np.log(y)
+    if se:
+        s = d[se].to_numpy(dtype=float)
+    else:
+        lo, hi = d[ci_low].to_numpy(dtype=float), d[ci_high].to_numpy(dtype=float)
+        if log_scale:
+            lo, hi = np.log(lo), np.log(hi)
+        s = (hi - lo) / (2.0 * 1.959964)
+    v = s ** 2
+    x = d[moderator].to_numpy(dtype=float)
+    X = sm.add_constant(x)
+
+    # Base tau2 without moderator
+    base_tau2 = float(combine_effects(y, v, method_re="dl").tau2)
+    # Fixed-effect WLS residuals to estimate residual tau2 (DerSimonian-Laird method of moments)
+    w_fe = 1.0 / v
+    fit_fe = sm.WLS(y, X, weights=w_fe).fit()
+    Q_e = float(np.sum(w_fe * (y - fit_fe.fittedvalues) ** 2))
+    df_e = max(1, len(y) - 2)
+    W_mat = np.diag(w_fe)
+    XtWX_inv = np.linalg.pinv(X.T @ W_mat @ X)
+    C_val = float(np.sum(w_fe) - np.trace(XtWX_inv @ (X.T @ (W_mat @ W_mat) @ X)))
+    tau2_res = max(0.0, (Q_e - df_e) / max(C_val, 1e-12))
+    r2_het = max(0.0, min(1.0, 1.0 - tau2_res / base_tau2)) if base_tau2 > 0 else 0.0
+
+    w_re = 1.0 / (v + tau2_res)
+    fit_re = sm.WLS(y, X, weights=w_re).fit()
+    b0, b1 = float(fit_re.params[0]), float(fit_re.params[1])
+    se0, se1 = float(fit_re.bse[0]), float(fit_re.bse[1])
+    p0, p1 = float(fit_re.pvalues[0]), float(fit_re.pvalues[1])
+
+    r.table("Meta-regression coefficients", ["Term", "Estimate", "SE", "95% CI", "p"],
+            [["Intercept", b0, se0, ci_fmt(b0 - 1.96 * se0, b0 + 1.96 * se0, 3), p_fmt(p0)],
+             [moderator, b1, se1, ci_fmt(b1 - 1.96 * se1, b1 + 1.96 * se1, 3), p_fmt(p1)]],
+            f"k = {len(y)} studies. Residual τ² = {tau2_res:.4f} (baseline τ² = {base_tau2:.4f}); R² (heterogeneity explained) = {100 * r2_het:.1f}%.")
+
+    p = plt()
+    fig, ax = p.subplots(figsize=(6.0, 4.0))
+    sizes = np.clip(w_re / np.max(w_re) * 220, 24, 240)
+    ax.scatter(x, y, s=sizes, alpha=0.65, color="#1d4ed8", edgecolor="#fff", lw=0.8)
+    xg = np.linspace(float(x.min()), float(x.max()), 60)
+    ax.plot(xg, b0 + b1 * xg, color="#dc2626", lw=2, label=f"Slope = {b1:.3f} ({p_text(p1)})")
+    ax.set_xlabel(moderator)
+    ax.set_ylabel(f"log({effect})" if log_scale else effect)
+    ax.set_title(f"Meta-regression bubble plot (R² = {100 * r2_het:.1f}%)")
+    ax.legend(frameon=False)
+    fig.tight_layout()
+    return r
+
+
+# ---------------------------------------------------------------------------- molecular biology & bioinformatics
+
+def _bh_fdr(pvals):
+    p = np.asarray(pvals, dtype=float)
+    n = len(p)
+    if n == 0:
+        return np.array([])
+    order = np.argsort(p)
+    ranked = p[order]
+    q = ranked * n / np.arange(1, n + 1)
+    q = np.minimum.accumulate(q[::-1])[::-1]
+    q = np.clip(q, 0.0, 1.0)
+    out = np.empty(n)
+    out[order] = q
+    return out
+
+
+def differential_expression(df, group, features, case_value=None, log_transformed=False, fdr=0.05):
+    r = Report("Differential expression & volcano plot", "Feature-wise fold-change (log₂FC), Welch t-test, and Benjamini–Hochberg FDR correction across genes/proteins/biomarkers.")
+    feats = list(features) if isinstance(features, (list, tuple)) else [features]
+    d = df[[group] + feats].dropna(subset=[group]).copy()
+    g_ind, case_lab = _binary_indicator(d[group], case_value)
+    rows = []
+    for f in feats:
+        vals = pd.to_numeric(d[f], errors="coerce")
+        x1 = vals[g_ind == 1].dropna().to_numpy(dtype=float)
+        x0 = vals[g_ind == 0].dropna().to_numpy(dtype=float)
+        if len(x1) < 2 or len(x0) < 2:
+            continue
+        m1, m0 = float(x1.mean()), float(x0.mean())
+        if log_transformed:
+            lfc = m1 - m0
+        else:
+            lfc = math.log2((max(m1, 1e-9) + 1e-6) / (max(m0, 1e-9) + 1e-6))
+        t_st, pv = stats.ttest_ind(x1, x0, equal_var=False)
+        rows.append([f, m1, m0, lfc, float(t_st), float(pv)])
+    if not rows:
+        r.warn("No valid numeric features with ≥2 observations per group.")
+        return r
+    pvals = np.array([row[5] for row in rows])
+    qvals = _bh_fdr(pvals)
+    bonf = np.minimum(1.0, pvals * len(pvals))
+    enriched = []
+    for row, qv, bv in zip(rows, qvals, bonf):
+        sig = "Up" if (qv < fdr and row[3] > 0) else ("Down" if (qv < fdr and row[3] < 0) else "NS")
+        enriched.append([row[0], row[1], row[2], row[3], p_fmt(row[5]), p_fmt(qv), p_fmt(bv), sig, row[5], qv])
+    enriched.sort(key=lambda z: z[8])
+
+    n_up = sum(1 for z in enriched if z[7] == "Up")
+    n_dn = sum(1 for z in enriched if z[7] == "Down")
+    r.table(f"Top differentially expressed features (FDR < {fdr})",
+            ["Feature", f"Mean ({case_lab})", "Mean (Control)", "log₂FC", "p", "FDR (BH q)", "Bonferroni", "Status"],
+            [z[:8] for z in enriched[:40]],
+            f"Tested {len(enriched)} features: {n_up} upregulated, {n_dn} downregulated at BH-FDR < {fdr}.")
+
+    p = plt()
+    fig, ax = p.subplots(figsize=(6.2, 4.2))
+    lfcs = np.array([z[3] for z in enriched])
+    neg_logp = -np.log10(np.maximum([z[8] for z in enriched], 1e-300))
+    cols = ["#dc2626" if z[7] == "Up" else "#1d4ed8" if z[7] == "Down" else "#94a3b8" for z in enriched]
+    ax.scatter(lfcs, neg_logp, c=cols, s=36, alpha=0.82, edgecolor="#fff", lw=0.4)
+    ax.axhline(-math.log10(fdr), color="#64748b", ls="--", lw=1)
+    ax.axvline(1.0, color="#cbd5e1", ls=":", lw=1)
+    ax.axvline(-1.0, color="#cbd5e1", ls=":", lw=1)
+    for z in enriched[:8]:
+        if z[7] != "NS":
+            ax.annotate(z[0], (z[3], -math.log10(max(z[8], 1e-300))), fontsize=7.5, xytext=(4, 3), textcoords="offset points")
+    ax.set_xlabel("log₂ Fold Change")
+    ax.set_ylabel("−log₁₀(p-value)")
+    ax.set_title(f"Volcano plot ({n_up} up, {n_dn} down at FDR < {fdr})")
+    fig.tight_layout()
+    return r
+
+
+def multiple_testing(df, p_col, label=None, alpha=0.05):
+    from statsmodels.stats.multitest import multipletests
+    r = Report("Multiple testing correction (FDR / FWER)", "Benjamini–Hochberg FDR, Benjamini–Yekutieli, Holm–Bonferroni, and Bonferroni adjusted p-values.")
+    cols = [p_col] + ([label] if label else [])
+    d = complete(df, cols, numeric=[p_col], rep=r)
+    pv = np.clip(d[p_col].to_numpy(dtype=float), 0.0, 1.0)
+    lbls = d[label].astype(str).tolist() if label else [f"Test {i + 1}" for i in range(len(pv))]
+    rej_bh, q_bh, _, _ = multipletests(pv, alpha=alpha, method="fdr_bh")
+    rej_by, q_by, _, _ = multipletests(pv, alpha=alpha, method="fdr_by")
+    rej_hm, q_hm, _, _ = multipletests(pv, alpha=alpha, method="holm")
+    rej_bf, q_bf, _, _ = multipletests(pv, alpha=alpha, method="bonferroni")
+    r.table(f"Summary at α = {alpha}", ["Method", "Significant tests", "% of total"],
+            [["Unadjusted (raw p)", int(np.sum(pv < alpha)), f"{100 * np.mean(pv < alpha):.1f}%"],
+             ["Benjamini–Hochberg (FDR)", int(np.sum(rej_bh)), f"{100 * np.mean(rej_bh):.1f}%"],
+             ["Benjamini–Yekutieli (FDR)", int(np.sum(rej_by)), f"{100 * np.mean(rej_by):.1f}%"],
+             ["Holm–Bonferroni (FWER)", int(np.sum(rej_hm)), f"{100 * np.mean(rej_hm):.1f}%"],
+             ["Bonferroni (FWER)", int(np.sum(rej_bf)), f"{100 * np.mean(rej_bf):.1f}%"]])
+    order = np.argsort(pv)[:40]
+    r.table("Top adjusted results", ["Feature", "Raw p", "BH q-value", "Holm p", "Bonferroni p", "BH Significant"],
+            [[lbls[i], p_fmt(pv[i]), p_fmt(q_bh[i]), p_fmt(q_hm[i]), p_fmt(q_bf[i]), "Yes" if rej_bh[i] else "No"] for i in order])
+    p = plt()
+    fig, ax = p.subplots(figsize=(5.6, 3.4))
+    ax.hist(pv, bins=20, range=(0, 1), color="#1d4ed8", alpha=0.75, edgecolor="#fff")
+    ax.axhline(len(pv) / 20.0, color="#dc2626", ls="--", lw=1.1, label="Uniform null")
+    ax.set_xlabel("Raw p-value")
+    ax.set_ylabel("Count")
+    ax.set_title("p-value distribution")
+    ax.legend(frameon=False)
+    fig.tight_layout()
+    return r
+
+
+def hardy_weinberg(df, genotype, outcome=None, case_value=None):
+    r = Report("Hardy–Weinberg equilibrium & genetic association", "Exact χ² HWE test, Minor Allele Frequency (MAF), and case-control allelic/dominant/recessive odds ratios.")
+    cols = [genotype] + ([outcome] if outcome else [])
+    d = complete(df, cols, rep=r)
+    vc = d[genotype].astype(str).value_counts()
+    if len(vc) != 3:
+        r.warn(f"Expected 3 genotypes (e.g. AA, Aa, aa or 0, 1, 2) in {genotype}; found {len(vc)}: {list(vc.index)}.")
+        return r
+    # Order genotypes: homozygous major, heterozygous, homozygous minor
+    levs = sorted(vc.index.tolist())
+    # If numeric 0,1,2 -> keep order; if string like AA, Aa, aa -> detect het (2 distinct chars)
+    het = [g for g in levs if len(g) == 2 and g[0] != g[1]]
+    if len(het) == 1:
+        homs = sorted([g for g in levs if g != het[0]], key=lambda g: -vc[g])
+        g0, g1, g2 = homs[0], het[0], homs[1]
+    else:
+        g0, g1, g2 = levs[0], levs[1], levs[2]
+
+    def _hwe_row(label_str, series):
+        n0 = int((series == g0).sum())
+        n1 = int((series == g1).sum())
+        n2 = int((series == g2).sum())
+        n = n0 + n1 + n2
+        p_al = (2 * n0 + n1) / (2 * n)
+        q_al = 1.0 - p_al
+        e0, e1, e2 = n * p_al ** 2, 2 * n * p_al * q_al, n * q_al ** 2
+        chi2 = sum((o - e) ** 2 / max(e, 1e-12) for o, e in ((n0, e0), (n1, e1), (n2, e2)))
+        pv = float(stats.chi2.sf(chi2, 1))
+        return [label_str, n, f"{n0} ({e0:.1f})", f"{n1} ({e1:.1f})", f"{n2} ({e2:.1f})", f"{100 * min(p_al, q_al):.1f}%", chi2, p_fmt(pv)], (n0, n1, n2)
+
+    hwe_rows = []
+    all_row, _ = _hwe_row("All subjects", d[genotype].astype(str))
+    hwe_rows.append(all_row)
+
+    if outcome:
+        y, y_lab = _binary_indicator(d[outcome], case_value)
+        c_row, (c0, c1, c2) = _hwe_row(f"Cases ({y_lab})", d.loc[y == 1, genotype].astype(str))
+        u_row, (u0, u1, u2) = _hwe_row("Controls", d.loc[y == 0, genotype].astype(str))
+        hwe_rows.extend([c_row, u_row])
+
+        def _or2x2(a, b, c, dd):
+            if min(a, b, c, dd) == 0:
+                a, b, c, dd = a + 0.5, b + 0.5, c + 0.5, dd + 0.5
+            orr = (a * dd) / (b * c)
+            se = math.sqrt(1 / a + 1 / b + 1 / c + 1 / dd)
+            z = math.log(orr) / se
+            return orr, ci_fmt(math.exp(math.log(orr) - 1.96 * se), math.exp(math.log(orr) + 1.96 * se), 2), p_fmt(2 * stats.norm.sf(abs(z)))
+
+        models = [
+            ("Allelic (minor vs major)", *_or2x2(2 * c2 + c1, 2 * c0 + c1, 2 * u2 + u1, 2 * u0 + u1)),
+            (f"Dominant ({g1}+{g2} vs {g0})", *_or2x2(c1 + c2, c0, u1 + u2, u0)),
+            (f"Recessive ({g2} vs {g0}+{g1})", *_or2x2(c2, c0 + c1, u2, u0 + u1)),
+            (f"Heterozygous ({g1} vs {g0})", *_or2x2(c1, c0, u1, u0)),
+        ]
+        r.table("Case–control genetic association", ["Inheritance model", "Odds Ratio", "95% CI", "p"], models)
+
+    r.table("Hardy–Weinberg equilibrium", ["Group", "N", f"{g0} (Exp)", f"{g1} (Exp)", f"{g2} (Exp)", "MAF", "HWE χ²", "HWE p"], hwe_rows,
+            "HWE p < 0.05 in controls may indicate genotyping error or population stratification.")
+    return r
+
+
+def pathway_enrichment(df, pathway, overlap, pathway_size, background_size=20000, query_size=100):
+    r = Report("Pathway / gene-set over-representation analysis", "Exact hypergeometric test with Fold Enrichment and Benjamini–Hochberg FDR.")
+    d = complete(df, [pathway, overlap, pathway_size], numeric=[overlap, pathway_size], rep=r)
+    M = int(background_size)
+    N = int(query_size)
+    rows = []
+    for _, row in d.iterrows():
+        k = int(row[overlap])
+        K = int(row[pathway_size])
+        exp_k = max(N * K / max(M, 1), 1e-9)
+        fe = k / exp_k
+        pv = float(stats.hypergeom.sf(k - 1, M, K, N))
+        rows.append([str(row[pathway]), k, K, fe, pv])
+    pvals = np.array([x[4] for x in rows])
+    qvals = _bh_fdr(pvals)
+    out = sorted([[x[0], x[1], x[2], x[3], p_fmt(x[4]), p_fmt(q), x[4], q] for x, q in zip(rows, qvals)], key=lambda z: z[6])
+    r.table("Enriched pathways", ["Pathway / Term", "Overlap (k)", "Set size (K)", "Fold enrichment", "p", "FDR (BH q)"],
+            [z[:6] for z in out[:30]], f"Background universe M = {M:,}; query gene list N = {N:,}.")
+
+    top = out[:15][::-1]
+    p = plt()
+    fig, ax = p.subplots(figsize=(6.4, max(3.0, 0.34 * len(top) + 1.0)))
+    ys = np.arange(len(top))
+    sc = ax.scatter([z[3] for z in top], ys, s=[max(35, z[1] * 14) for z in top],
+                    c=[-math.log10(max(z[7], 1e-300)) for z in top], cmap="viridis", edgecolor="#0f172a", lw=0.5)
+    ax.set_yticks(ys, [z[0][:38] for z in top])
+    ax.set_xlabel("Fold enrichment")
+    ax.set_title("Pathway enrichment dot plot (size = overlap, color = −log₁₀ FDR)")
+    fig.colorbar(sc, ax=ax, label="−log₁₀(FDR)")
+    fig.tight_layout()
+    return r
+
+

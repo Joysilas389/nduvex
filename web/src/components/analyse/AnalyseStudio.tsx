@@ -21,19 +21,23 @@ const ChartBuilder = lazy(() => import("./builder/ChartBuilder").then((m) => ({ 
 const MissingDataTool = lazy(() => import("./MissingDataTool").then((m) => ({ default: m.MissingDataTool })));
 const EpiCalcTool = lazy(() => import("./EpiCalcTool").then((m) => ({ default: m.EpiCalcTool })));
 const MlEvalTool = lazy(() => import("./MlEvalTool").then((m) => ({ default: m.MlEvalTool })));
+const ClinicalTrialTool = lazy(() => import("./ClinicalTrialTool").then((m) => ({ default: m.ClinicalTrialTool })));
+const BioinformaticsTool = lazy(() => import("./BioinformaticsTool").then((m) => ({ default: m.BioinformaticsTool })));
 
-type Tool = "procedures" | "builder" | "compare" | "paired" | "regress" | "survival" | "epi" | "epicalc" | "mleval" | "missing" | "charts" | "sample";
-const NO_DATA_TOOLS = new Set<Tool>(["sample", "epicalc", "mleval"]);
+type Tool = "procedures" | "builder" | "compare" | "paired" | "regress" | "survival" | "epi" | "epicalc" | "mleval" | "trials" | "bioinfo" | "missing" | "charts" | "sample";
+const NO_DATA_TOOLS = new Set<Tool>(["sample", "epicalc", "mleval", "trials", "bioinfo"]);
 
 const TOOLS: { key: Tool; label: string; note: string; icon: string }[] = [
-  { key: "procedures", label: "Statistical tests", note: "Tests, models, survival and more", icon: "bi-grid-3x3-gap" },
+  { key: "procedures", label: "Statistical tests", note: "57 tests: PSM, DCA, CIF, RMST, DTA, omics", icon: "bi-grid-3x3-gap" },
   { key: "compare", label: "Compare groups", note: "Table 1 with tests and effect sizes", icon: "bi-layout-split" },
   { key: "paired", label: "Paired", note: "Before and after, two raters", icon: "bi-arrow-left-right" },
   { key: "regress", label: "Regression", note: "Linear and logistic, robust errors", icon: "bi-graph-up" },
   { key: "survival", label: "Survival", note: "Kaplan–Meier and log-rank", icon: "bi-activity" },
   { key: "epi", label: "Risk and tests", note: "Risk and odds ratios, test accuracy", icon: "bi-shield-plus" },
   { key: "epicalc", label: "Epi calculators", note: "2×2, Wilson CI, RR/OR, NNT, IRR", icon: "bi-calculator" },
+  { key: "trials", label: "Clinical trials", note: "Randomization, TOST, E-value, OBF", icon: "bi-clipboard2-pulse" },
   { key: "mleval", label: "Clinical AI / ML", note: "Confusion matrix & TRIPOD+AI", icon: "bi-cpu" },
+  { key: "bioinfo", label: "Molecular / Omics", note: "HWE, qPCR ΔΔCt, Volcano, IC50", icon: "bi-eyedropper" },
   { key: "missing", label: "Missing data", note: "Missingness profile & sensitivity", icon: "bi-grid-3x3" },
   { key: "builder", label: "Chart builder", note: "40+ chart types: line, bar, pie and more", icon: "bi-palette" },
   { key: "charts", label: "Charts", note: "Suggested figures, journal export", icon: "bi-bar-chart-line" },
@@ -100,6 +104,8 @@ export function AnalyseStudio({ p, file, onFile }: { p: DatasetProfile | null; f
               {tool === "sample" ? <SampleSizeTool />
                 : tool === "epicalc" ? <EpiCalcTool />
                 : tool === "mleval" ? <MlEvalTool />
+                : tool === "trials" ? <ClinicalTrialTool />
+                : tool === "bioinfo" ? <BioinformaticsTool />
                 : !p ? <NeedData tool={TOOLS.find((t) => t.key === tool)!.label} onFile={onFile} />
                 : tool === "missing" ? <MissingDataTool p={p} />
                 : tool === "compare" ? <CompareGroups p={p} file={file} preset={preset} />
