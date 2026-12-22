@@ -7,7 +7,7 @@ import { AiError, MODELS, PROXY, ask, loadPrefs, savePrefs, type Model, type Pre
 import { personalHints } from "../../ai/privacy";
 import { FAMILIES, TEMPLATES } from "./manuscriptTemplates";
 import { useProject } from "../../project/store";
-import { STYLES, forAi, keysIn, loadFolders, loadLibrary, type Paper, type Style } from "./library";
+import { STYLES, forAi, isNonResearchJunk, keysIn, loadFolders, loadLibrary, type Paper, type Style } from "./library";
 import { runOriginalityReport, runLiveOriginalityScan, aiStatement, type OriginalityReport, type LiveOriginalityHit } from "./originality";
 import { runDynamicGrammarCheck, applySingleReplacement, addIgnoredTerm, type GrammarLang, type GrammarReport } from "./grammar";
 import { MarkdownLite } from "./MarkdownLite";
@@ -192,14 +192,25 @@ export function PaperWriter() {
   const plan = (k: keyof WriterDraft["plan"], v: string) => setD((x) => ({ ...x, plan: { ...x.plan, [k]: v } }));
   const setOutline = (o: Part[]) => setD((x) => ({ ...x, outline: o }));
 
-  // The papers that go with AI requests: a folder, or the whole library, papers read first, 25 at most.
+  // The papers that go with AI requests: filtered to peer-reviewed sources, ranked by topic relevance & read status, 25 at most.
   const papers = useMemo(() => {
     const src = d.plan.sources;
     if (src === "none") return [];
-    const set = src.startsWith("f:") ? lib.filter((p) => p.folders?.includes(src.slice(2))) : lib;
-    const rank = (p: Paper) => (p.status === "read" ? 0 : p.status === "reading" ? 1 : 2);
-    return [...set].sort((a, b) => rank(a) - rank(b)).slice(0, 25);
-  }, [lib, d.plan.sources]);
+    const set = (src.startsWith("f:") ? lib.filter((p) => p.folders?.includes(src.slice(2))) : lib)
+      .filter((p) => !isNonResearchJunk(p));
+    const topicTokens = [...new Set(
+      `${d.plan.title} ${d.plan.question}`.toLowerCase().replace(/[^a-z0-9\s-]/g, " ").split(/\s+/).filter((w) => w.length >= 4),
+    )];
+    const topicScore = (p: Paper) => {
+      if (!topicTokens.length) return 0;
+      const words = new Set(`${p.title} ${p.abstract ?? ""}`.toLowerCase().replace(/[^a-z0-9\s-]/g, " ").split(/\s+/));
+      return topicTokens.filter((t) => words.has(t)).length;
+    };
+    const statusRank = (p: Paper) => (p.status === "read" ? 0 : p.status === "reading" ? 1 : 2);
+    return [...set]
+      .sort((a, b) => topicScore(b) - topicScore(a) || statusRank(a) - statusRank(b))
+      .slice(0, 25);
+  }, [lib, d.plan.sources, d.plan.title, d.plan.question]);
   const sentKeys = new Set(papers.map((p) => p.key));
   const context = () => {
     const today = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
@@ -215,7 +226,7 @@ export function PaperWriter() {
       }
     } catch { /* ignore */ }
     const knownFacts = [
-      `Electronic databases searched in NDUVEX: 7 (Europe PMC, PubMed, OpenAlex, Crossref, Semantic Scholar, ClinicalTrials.gov, and DOAJ).`,
+      `Electronic databases searched in NDUVEX: 6 bibliographic databases (Europe PMC, PubMed, OpenAlex, Crossref, Semantic Scholar, and DOAJ) plus ClinicalTrials.gov for trial registries (7 total).`,
       `Date of most recent check: ${today}.`,
       `Papers currently saved in Source Library: ${lib.length}.`,
       screeningNote,
@@ -241,7 +252,7 @@ export function PaperWriter() {
     setD((x) => ({ ...x, outline: o, step: "write", doc: x.doc ?? outlineDoc(x.plan.title, o) }));
     setCur(writable(o)[0] ? refOf(o, writable(o)[0]) : "");
   };
-  const rebuild = () => { if (confirm("Start the document again from the outline? The text written so far will be replaced.")) { setD((x) => ({ ...x, doc: outlineDoc(x.plan.title, x.outline) })); ed?.commands.setContent(outlineDoc(d.plan.title, d.outline)); } };
+  const rebuild = () => { if (confirm("Start the document again from the outline? The text written so far will be replaced.")) { setD((x) => ({ ...x, doc: outlineDoc(d.plan.title, x.outline) })); ed?.commands.setContent(outlineDoc(d.plan.title, d.outline)); } };
 
   // ----- Export -----
   const resolved = () => resolveDoc(ed?.getJSON() ?? d.doc ?? outlineDoc(d.plan.title, d.outline), loadLibrary(), d.style);
@@ -252,7 +263,12 @@ export function PaperWriter() {
     const r = resolved();
     const { toHtml } = await editorTools();
     setPrinting(toHtml(r.doc));
-    setTimeout(() => { window.print(); setPrinting(""); }, 120);
+    const cleanup = () => {
+      setPrinting("");
+      window.removeEventListener("afterprint", cleanup);
+    };
+    window.addEventListener("afterprint", cleanup);
+    requestAnimationFrame(() => setTimeout(() => { window.print(); }, 150));
   };
   const refreshRefs = async () => {
     if (!ed) return;
@@ -582,7 +598,7 @@ export function PaperWriter() {
                                   const fixedIds = new Set<string>();
                                   for (const g of gramReport.issues) {
                                     if (g.isSpellingGuess || !g.replacements[0]) continue;
-                                    const res = applySingleReplacement(html, g.match, g.replacements[0]);
+                                    const res = applySingleReplacement(html, g.match, g.replacements[0], { context: g.excerpt });
                                     if (res.applied) { html = res.html; count++; fixedIds.add(g.id); }
                                   }
                                   if (count > 0) {
@@ -610,7 +626,8 @@ export function PaperWriter() {
                                       const g = targets[i];
                                       setFixAllProgress(`Fixing grammar ${i + 1}/${targets.length}…`);
                                       const rep = g.replacements[0] || await fixGrammarWithAi(g.match, g.explanation, g.excerpt);
-                                      const res = applySingleReplacement(html, g.match, rep);
+                                      if (!rep) continue;
+                                      const res = applySingleReplacement(html, g.match, rep, { context: g.excerpt });
                                       if (res.applied) { html = res.html; count++; fixedIds.add(g.id); }
                                     }
                                     if (count > 0) {
@@ -649,7 +666,7 @@ export function PaperWriter() {
                                     <div className="d-flex flex-wrap gap-1 mt-1">
                                       {ed && g.replacements.map((rep) => (
                                         <button key={rep} type="button" className="btn btn-outline-success btn-sm py-0 px-2" style={{ fontSize: ".74rem" }} onClick={() => {
-                                          const { html, applied } = applySingleReplacement(ed.getHTML(), g.match, rep);
+                                          const { html, applied } = applySingleReplacement(ed.getHTML(), g.match, rep, { context: g.excerpt });
                                           if (applied) {
                                             ed.commands.setContent(html);
                                             setD((x) => ({ ...x, doc: ed.getJSON() }));
@@ -678,15 +695,20 @@ export function PaperWriter() {
                                           setFixingKey(g.id);
                                           try {
                                             const fixed = await fixGrammarWithAi(g.match, g.explanation, g.excerpt);
-                                            const { html, applied } = applySingleReplacement(ed.getHTML(), g.match, fixed);
-                                            if (applied) {
-                                              ed.commands.setContent(html);
-                                              setD((x) => ({ ...x, doc: ed.getJSON() }));
+                                            if (!fixed) {
                                               setGramReport((prev) => prev ? { ...prev, issues: prev.issues.filter((i) => i.id !== g.id) } : prev);
-                                              note(`AI fixed “${g.match}” → “${fixed}”`);
-                                              logAgent("research", "AI fixed grammar issue", `${g.section}: “${g.match}” → “${fixed}”`, "done", "research");
+                                              note(`No change needed for “${g.match}”`);
                                             } else {
-                                              note(`AI suggested: “${fixed}” (edit manually in editor)`);
+                                              const { html, applied } = applySingleReplacement(ed.getHTML(), g.match, fixed, { context: g.excerpt });
+                                              if (applied) {
+                                                ed.commands.setContent(html);
+                                                setD((x) => ({ ...x, doc: ed.getJSON() }));
+                                                setGramReport((prev) => prev ? { ...prev, issues: prev.issues.filter((i) => i.id !== g.id) } : prev);
+                                                note(`AI fixed “${g.match}” → “${fixed}”`);
+                                                logAgent("research", "AI fixed grammar issue", `${g.section}: “${g.match}” → “${fixed}”`, "done", "research");
+                                              } else {
+                                                note(`AI suggested: “${fixed}” (edit manually in editor)`);
+                                              }
                                             }
                                           } catch (e) {
                                             note(e instanceof Error ? e.message : "AI fix failed");
@@ -748,7 +770,7 @@ export function PaperWriter() {
                             <button type="button" className="btn btn-outline-success btn-sm py-0 px-2" disabled={citeFillBusy} onClick={async () => {
                               const list = [...secs.entries()].filter(([k, v]) => !isRefs(k) && v.trim()).map(([k, v]) => ({ title: titleOf(k), text: v }));
                               setCiteFillBusy(true);
-                              setCiteFillProgress("Searching 7 databases for verified citations…");
+                              setCiteFillProgress("Searching peer-reviewed databases for verified citations…");
                               try {
                                 const { fills, skipped, updatedLib } = await findVerifiedCitations(list, loadLibrary(), {
                                   topic: d.plan.title || d.plan.question,
@@ -761,7 +783,11 @@ export function PaperWriter() {
                                   let html = ed.getHTML();
                                   let replaced = 0;
                                   for (const f of fills) {
-                                    const res = applySingleReplacement(html, "[citation needed]", `[@${f.key}]`);
+                                    // Anchor replacement strictly to the verified sentence so skipped sentences are never overwritten.
+                                    let res = applySingleReplacement(html, "<mark>[citation needed]</mark>", `<mark>[@${f.key}]</mark>`, { context: f.originalPhrase, rawHtml: true });
+                                    if (!res.applied) {
+                                      res = applySingleReplacement(html, "[citation needed]", `<mark>[@${f.key}]</mark>`, { context: f.originalPhrase, rawHtml: true });
+                                    }
                                     if (res.applied) { html = res.html; replaced++; }
                                   }
                                   if (replaced > 0) {
@@ -967,7 +993,7 @@ export function PaperWriter() {
                                         disabled={!(blankDrafts[b.id] ?? "").trim()}
                                         onClick={() => {
                                           const val = (blankDrafts[b.id] ?? "").trim();
-                                          const res = applySingleReplacement(ed.getHTML(), b.token, val);
+                                          const res = applySingleReplacement(ed.getHTML(), b.token, val, { context: b.context });
                                           if (res.applied) {
                                             ed.commands.setContent(res.html);
                                             const updatedDoc = ed.getJSON();

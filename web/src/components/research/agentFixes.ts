@@ -3,12 +3,14 @@
 // the researcher's Source Library before inserting [@key].
 
 import { ask, loadPrefs, PROXY } from "../../ai/client";
-import { addPapers, saveLibrary, search, type Paper } from "./library";
+import { addPapers, CITE_KEYS, isNonResearchJunk, keysIn, saveLibrary, search, type Paper } from "./library";
 import { sentences } from "./originality";
 
 function stripQuotes(s: string): string {
   return s.trim().replace(/^["“]|["”]$/g, "").trim();
 }
+
+const NOOP_RE = /\b(no change(?:s)? (?:required|needed)|flagged in error|correct as written|no error(?:s)?|keep as is|no replacement needed|no_change)\b/i;
 
 /** Use NDUVEX AI to paraphrase a single flagged sentence cleanly while preserving numbers & [@key] citations. */
 export async function paraphraseWithAi(
@@ -40,14 +42,21 @@ export async function fixGrammarWithAi(
   if (!PROXY) throw new Error("NDUVEX AI proxy is not configured on this site.");
   const out = await ask({
     system:
-      "You are a precise academic copyeditor. Return ONLY the corrected replacement for the flagged text snippet. " +
+      "You are a precise academic copyeditor. Return ONLY the exact replacement for the 'Flagged text to replace' span — NEVER return the surrounding sentence. " +
+      "If the flagged text is already correct, return the exact token NO_CHANGE. " +
       "Preserve every number, medical term, and [@key] citation. Do NOT add markdown (** or #), quotes, or commentary.",
     user: `Context: ${excerpt}\nFlagged text to replace: ${match}\nIssue: ${explanation}`,
     prefs: loadPrefs(),
     signal: signal ?? new AbortController().signal,
     onText: () => {},
   });
-  return stripQuotes(out.replace(/\*\*/g, "").replace(/^#+\s*/gm, ""));
+  const clean = stripQuotes(out.replace(/\*\*/g, "").replace(/^#+\s*/gm, ""));
+  if (!clean || NOOP_RE.test(clean) || clean.toLowerCase() === match.trim().toLowerCase()) return "";
+  // Guard against the model returning the entire surrounding sentence for a short flagged span.
+  if (match.trim().length < 40 && clean.length > Math.max(match.trim().length * 3, match.trim().length + 35)) {
+    return "";
+  }
+  return clean;
 }
 
 export type CitationFillResult = {
@@ -58,24 +67,32 @@ export type CitationFillResult = {
   paper: Paper;
 };
 
-const STOP = new Set([
-  "with", "from", "that", "this", "have", "were", "been", "they", "them", "their", "there", "these", "those",
-  "into", "over", "under", "about", "after", "before", "between", "among", "during", "within", "across",
-  "while", "where", "which", "when", "what", "will", "would", "could", "should", "also", "more", "most",
-  "some", "such", "than", "then", "both", "each", "only", "many", "much", "other", "very", "here", "used",
-  "using", "reported", "study", "studies", "systematic", "review", "meta", "analysis", "results", "methods",
-  "evidence", "associated", "conducted", "included", "including", "assessed", "background", "conclusion",
+/** Tokenize text into lowercase word-boundary tokens (>=3 chars, excluding basic grammatical glue). */
+const GLUE = new Set([
+  "the", "and", "for", "with", "from", "that", "this", "have", "were", "been", "they", "them", "their", "there",
+  "these", "those", "into", "over", "under", "about", "after", "before", "between", "among", "during", "within",
+  "across", "while", "where", "which", "when", "what", "will", "would", "could", "should", "also", "more", "most",
+  "some", "such", "than", "then", "both", "each", "only", "many", "much", "other", "very", "here", "used", "using",
+  "not", "are", "was", "but", "can", "may", "all", "any", "has", "had", "its", "our", "out", "who", "how", "one", "two",
 ]);
 
-function extractTerms(text: string, max = 8): string[] {
+function wordTokens(text: string): string[] {
+  return text
+    .replace(/\[[^\]]*\]/g, " ")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, " ")
+    .split(/\s+/)
+    .map((w) => w.replace(/^-+|-+$/g, ""))
+    .filter((w) => w.length >= 3 && !/^\d+$/.test(w) && !GLUE.has(w));
+}
+
+function uniqueTokens(text: string, max = 10): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
-  for (const w of text.replace(/\[[^\]]*\]/g, " ").replace(/[^a-zA-Z0-9\s-]/g, " ").split(/\s+/)) {
-    const clean = w.trim().replace(/^-+|-+$/g, "");
-    const lw = clean.toLowerCase();
-    if (lw.length < 3 || STOP.has(lw) || /^\d+$/.test(lw) || seen.has(lw)) continue;
-    seen.add(lw);
-    out.push(lw);
+  for (const w of wordTokens(text)) {
+    if (seen.has(w)) continue;
+    seen.add(w);
+    out.push(w);
     if (out.length >= max) break;
   }
   return out;
@@ -83,9 +100,9 @@ function extractTerms(text: string, max = 8): string[] {
 
 /**
  * Scan sentences containing [citation needed], check the user's saved Source Library FIRST,
- * then query all 7 live academic databases anchored strictly to the manuscript's topic.
- * Never inserts off-topic papers: every candidate must pass a strict relevance gate
- * (topic terms + sentence term overlap + optional AI support confirmation).
+ * then query live peer-reviewed academic databases anchored strictly to the manuscript's topic.
+ * Never inserts off-topic papers or conference digests: every candidate must pass word-boundary
+ * relevance scoring AND mandatory AI claim-support confirmation (fails closed if unsure).
  */
 export async function findVerifiedCitations(
   sections: { title: string; text: string }[],
@@ -108,22 +125,24 @@ export async function findVerifiedCitations(
   const picked = targets.slice(0, opts.maxItems ?? 6);
   if (!picked.length) return { fills: [], skipped: 0, updatedLib: existingLib };
 
-  const topicTerms = extractTerms(opts.topic ?? "", 5);
+  const topicTerms = uniqueTokens(opts.topic ?? "", 8);
   let currentLib = [...existingLib];
   const fills: CitationFillResult[] = [];
   let skipped = 0;
 
   const scorePaper = (p: Paper, sentTerms: string[]) => {
-    const titleText = p.title.toLowerCase();
-    const fullText = `${p.title} ${p.abstract ?? ""}`.toLowerCase();
-    const topicTitleHits = topicTerms.filter((t) => titleText.includes(t)).length;
-    const topicFullHits = topicTerms.filter((t) => fullText.includes(t)).length;
-    const sentHits = sentTerms.filter((t) => fullText.includes(t)).length;
+    if (isNonResearchJunk(p) || p.kind === "protocol") return { p, relevant: false, score: 0 };
+    const titleWords = new Set(wordTokens(p.title ?? ""));
+    const fullWords = new Set(wordTokens(`${p.title ?? ""} ${p.abstract ?? ""}`));
+    const topicTitleHits = topicTerms.filter((t) => titleWords.has(t)).length;
+    const topicFullHits = topicTerms.filter((t) => fullWords.has(t)).length;
+    const sentHits = sentTerms.filter((t) => fullWords.has(t)).length;
+    const minTopic = topicTerms.length >= 3 ? 2 : Math.min(1, topicTerms.length);
     const relevant =
       topicTerms.length === 0
         ? sentHits >= Math.min(3, sentTerms.length)
-        : (topicTitleHits >= 1 || topicFullHits >= 2) && sentHits >= Math.min(2, sentTerms.length);
-    return { p, relevant, score: topicTitleHits * 4 + topicFullHits * 2 + sentHits * 2 };
+        : (topicTitleHits >= 1 && topicFullHits >= minTopic) && sentHits >= Math.min(2, sentTerms.length);
+    return { p, relevant, score: topicTitleHits * 4 + topicFullHits * 2 + sentHits * 2 + (p.abstract ? 1 : 0) };
   };
 
   for (let i = 0; i < picked.length; i++) {
@@ -131,7 +150,7 @@ export async function findVerifiedCitations(
     const item = picked[i];
     opts.onProgress?.(i, picked.length, `Verifying citation ${i + 1}/${picked.length}…`);
 
-    const sentTerms = extractTerms(item.sentence, 7);
+    const sentTerms = uniqueTokens(item.sentence, 8);
     if (sentTerms.length < 2) {
       skipped++;
       continue;
@@ -147,10 +166,10 @@ export async function findVerifiedCitations(
 
       let candidates = libCandidates.map((x) => x.p);
 
-      // 2. If no strong library match, search 7 live databases anchored to the manuscript topic.
+      // 2. If no strong library match, search peer-reviewed databases anchored to the manuscript topic.
       if (!candidates.length) {
-        const queryTerms = [...new Set([...topicTerms.slice(0, 3), ...sentTerms.slice(0, 5)])].join(" ");
-        const res = await search("all", queryTerms, {}, opts.signal);
+        const queryTerms = [...new Set([...topicTerms.slice(0, 4), ...sentTerms.slice(0, 4)])].join(" ");
+        const res = await search("all", queryTerms, { excludeProtocols: true }, opts.signal);
         candidates = res.papers
           .map((p) => scorePaper(p, sentTerms))
           .filter((x) => x.relevant)
@@ -164,34 +183,36 @@ export async function findVerifiedCitations(
         continue;
       }
 
-      // 3. When AI proxy is configured, double-check which candidate ACTUALLY supports the sentence.
-      let best: Paper | null = candidates[0];
+      // 3. Require explicit AI claim-support verification (fail closed when AI is unavailable or uncertain).
+      let best: Paper | null = null;
       if (PROXY && candidates.length > 0) {
         try {
           const listText = candidates
-            .map((c, idx) => `[${idx}] "${c.title}" (${c.year}) — ${(c.abstract ?? "").slice(0, 260)}`)
+            .map((c, idx) => `[${idx}] "${c.title}" (${c.year}, ${c.journal || "unknown venue"}) — ${(c.abstract ?? "").slice(0, 360)}`)
             .join("\n");
           const verdict = await ask({
             system:
-              "You verify whether a real published paper genuinely supports a manuscript sentence. " +
-              "Reply with ONLY a single integer index (0, 1, 2, or 3) of the best supporting ON-TOPIC paper, " +
-              "OR reply with the single word NONE if none of them actually match the claim and topic.",
+              "You are a strict peer-review citation verifier. Decide whether ANY candidate paper genuinely belongs to the manuscript's domain AND directly supports the specific claim.\n" +
+              "Reject any paper from an unrelated clinical/scientific domain even if it shares generic words (e.g. 'systematic review', 'meta-analysis', 'prediction', 'risk').\n" +
+              "Reply with ONLY a single integer index (0, 1, 2, or 3) for the best supporting paper, OR reply with the single word NONE.",
             user: `Manuscript topic: ${opts.topic || "unspecified"}\nClaim needing citation: ${item.sentence}\n\nCandidate papers:\n${listText}`,
             prefs: loadPrefs(),
             signal: opts.signal ?? new AbortController().signal,
             onText: () => {},
           });
           const trimmed = verdict.trim().toUpperCase();
-          if (trimmed.includes("NONE")) {
-            best = null;
-          } else {
+          if (!trimmed.includes("NONE")) {
             const idxMatch = trimmed.match(/\b([0-3])\b/);
             best = idxMatch && candidates[Number(idxMatch[1])] ? candidates[Number(idxMatch[1])] : null;
           }
         } catch {
-          // If AI check fails, keep only if strongly matched by topic + sentence score.
-          best = scorePaper(candidates[0], sentTerms).score >= 8 ? candidates[0] : null;
+          // Fail closed: never insert an unverified paper if AI verification fails.
+          best = null;
         }
+      } else {
+        // Without AI proxy, only accept a very strong multi-term topic + sentence match with an abstract.
+        const top = scorePaper(candidates[0], sentTerms);
+        best = top.score >= 14 && (candidates[0].abstract ?? "").length > 60 ? candidates[0] : null;
       }
 
       if (!best) {
@@ -264,10 +285,11 @@ export function fillKnownBlanksHtml(
   };
   const mk = (s: string) => `<mark>${s}</mark>`;
 
-  // Database counts & names
+  // Database counts & names (avoid duplicating ClinicalTrials.gov if already listed in dbNames)
   swap(/(?![^<]*>)\[blank\](\s+electronic databases)/gi, (_m, tail) => `${mk(String(facts.dbCount))}${tail}`);
   swap(/(?![^<]*>)\(MEDLINE,\s*Embase,\s*CINAHL,\s*\[blank\]\)/gi, () => `(${mk(facts.dbNames)})`);
-  swap(/(?![^<]*>)(trial and grey literature sources\s*\()\[blank\](\))/gi, (_m, pre, post) => `${pre}${mk("ClinicalTrials.gov")}${post}`);
+  const greyFallback = /clinicaltrials\.gov/i.test(facts.dbNames) ? "reference lists of included studies" : "ClinicalTrials.gov";
+  swap(/(?![^<]*>)(trial and grey literature sources\s*\()\[blank\](\))/gi, (_m, pre, post) => `${pre}${mk(greyFallback)}${post}`);
 
   // Search date
   swap(/(?![^<]*>)\[(?:date of last search|last search date|search date|date)\]/gi, () => mk(facts.searchDate));
@@ -328,23 +350,26 @@ export function extractPendingBlanks(plainText: string, max = 15): PendingBlank[
   return out;
 }
 
-const HIGHLIGHT_RE = /\[(?![@\d\]])[^\]]{1,120}\]/;
+/** Match non-citation bracketed placeholders (excludes [@key], numeric [1,2], and [citation needed]). */
+const HIGHLIGHT_RE = /\[(?![@\d\]])(?!citation needed\])[^\]]{1,120}\]/i;
 
 /**
- * Count every yellow-highlighted bracket placeholder in plain text
- * (matching DocEditor's exact rule: every [...] except [@key] and numeric [1,2]).
+ * Count every yellow-highlighted non-citation placeholder in plain text
+ * (excludes [@key], numeric [1,2], and [citation needed] which is handled by verified citation search).
  */
 export function countHighlightedPlaceholders(text: string): number {
-  const re = /\[(?![@\d\]])[^\]]{1,120}\]/g;
+  const re = /\[(?![@\d\]])(?!citation needed\])[^\]]{1,120}\]/gi;
   return (text.match(re) ?? []).length;
 }
 
+const unescHtml = (s: string) =>
+  s.replace(/&nbsp;/g, " ").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+
 /**
- * Resolve ALL yellow-highlighted placeholders in the live editor HTML in fast AI batches.
+ * Resolve ALL yellow-highlighted non-citation placeholders in the live editor HTML in fast AI batches.
  * Grounded strictly in verified workspace facts + saved Source Library abstracts.
- * Never fabricates patient counts, registration IDs, p-values, or fake citations:
- * where data genuinely do not exist yet, writes clean honest academic prose without brackets
- * and returns a count of resolved blocks.
+ * Never fabricates patient counts, registration IDs, p-values, or fake citations;
+ * leaves [citation needed] untouched for verified citation search.
  */
 export async function fillAllHighlightedWithAi(
   html: string,
@@ -357,11 +382,12 @@ export async function fillAllHighlightedWithAi(
 ): Promise<{ html: string; updatedBlocks: number; remaining: number }> {
   if (!PROXY) throw new Error("NDUVEX AI proxy is not configured on this site.");
 
-  const blockRe = /(<(?:p|li)[^>]*>)([\s\S]*?)(<\/(?:p|li)>)/gi;
+  // Match only leaf <p> blocks so TipTap's <li><p>...</p></li> structure is never corrupted.
+  const blockRe = /(<p[^>]*>)([\s\S]*?)(<\/p>)/gi;
   const blocks: { full: string; open: string; inner: string; close: string; plain: string; start: number; end: number }[] = [];
   let m: RegExpExecArray | null;
   while ((m = blockRe.exec(html)) !== null) {
-    const plain = m[2].replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+    const plain = unescHtml(m[2].replace(/<[^>]+>/g, ""));
     if (HIGHLIGHT_RE.test(plain)) {
       blocks.push({ full: m[0], open: m[1], inner: m[2], close: m[3], plain, start: m.index, end: m.index + m[0].length });
     }
@@ -384,25 +410,24 @@ export async function fillAllHighlightedWithAi(
     const payload = slice.map((blk, i) => ({ index: i, text: blk.plain }));
     const system =
       "You are an exact, scientifically honest academic editor completing bracketed placeholders " +
-      "(such as [blank], [date of last search], [number], [estimate], [citation needed], [tool], [name/role, blank], etc.) " +
+      "(such as [blank], [date of last search], [number], [estimate], [tool], [name/role, blank], etc.) " +
       "in a manuscript draft.\n\n" +
       "STRICT ACCURACY RULES:\n" +
-      "1. Use ONLY the verified workspace facts and saved Source Library abstracts provided below.\n" +
-      "2. Replace EVERY bracketed placeholder [...] (EXCEPT [@key] citations, which you MUST keep intact!).\n" +
+      "1. Use ONLY the verified workspace facts provided below.\n" +
+      "2. Replace every non-citation bracketed placeholder [...] while keeping ALL [@key] citations AND any [citation needed] markers EXACTLY intact.\n" +
       "3. NEVER invent or fabricate sample sizes, patient counts, pooled effect sizes, confidence intervals, p-values, I², " +
-      "PROSPERO/registration IDs, ethics approval numbers, author names, or fake citations.\n" +
+      "PROSPERO/registration IDs, ethics approval numbers, author names, or citations.\n" +
       "4. For genuinely unknown study-specific data not in the facts below, write clean, honest, submission-ready academic prose " +
       "WITHOUT square brackets (e.g., 'not prospectively registered', 'pending final pooled extraction', 'not applicable for a secondary analysis of published studies', " +
       "'to be reported following full-text synthesis', 'consensus discussion with a senior reviewer if needed').\n" +
-      "5. For methodological blanks that follow standard reporting guidelines (e.g. risk-of-bias tool for a systematic review of observational studies), " +
-      "state standard appropriate phrasing clearly (e.g., 'Newcastle–Ottawa Scale for observational studies or RoB 2 for trials').\n" +
+      "5. For methodological blanks that follow standard reporting guidelines (e.g. risk-of-bias tool), " +
+      "state standard appropriate phrasing clearly.\n" +
       "6. Return ONLY a valid JSON array with the exact same indices: " +
-      '[{"index": 0, "text": "clean rewritten paragraph with zero remaining [...] except [@key] citations"}]. ' +
+      '[{"index": 0, "text": "clean rewritten paragraph"}]. ' +
       "No markdown (** or #), no commentary.";
 
     const user =
       `Verified workspace facts:\n${opts.contextFacts}\n\n` +
-      `Saved Source Library papers (cite ONLY these [@key] keys when relevant):\n${opts.librarySummary || "(none)"}\n\n` +
       `Passages to complete:\n${JSON.stringify(payload)}`;
 
     try {
@@ -459,7 +484,7 @@ export async function fillAllHighlightedWithAi(
     updatedBlocks++;
   }
 
-  const remainingPlain = out.replace(/<[^>]+>/g, " ");
+  const remainingPlain = unescHtml(out.replace(/<[^>]+>/g, " "));
   const remaining = countHighlightedPlaceholders(remainingPlain);
   opts.onProgress?.(totalBatches, totalBatches, "Done");
   return { html: out, updatedBlocks, remaining };
@@ -472,32 +497,17 @@ export type CitationAuditItem = {
   detail: string;
 };
 
-/** Count unique [@key] citations appearing in plain text or HTML body. */
+/** Count unique [@key] citations appearing in plain text or HTML body (including multi-citations [@a; @b]). */
 export function countCitedKeys(text: string): number {
-  const keys = new Set<string>();
-  const re = /\[@([a-zA-Z0-9_.:-]+)\]/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text))) keys.add(m[1]);
-  return keys.size;
+  return new Set(keysIn(text)).size;
 }
 
-const isPosterOrConferenceJunk = (p: Paper): boolean => {
-  const t = (p.title ?? "").trim();
-  const v = (p.journal ?? "").trim();
-  if (/\b(poster session|oral presentation|meeting abstracts?|conference abstracts?|abstracts? of the)\b/i.test(t)) return true;
-  if (!p.authors?.length && /\bsuppl(?:ement)?\b/i.test(v)) return true;
-  return false;
-};
-
-const isMethodologicalPaper = (p: Paper): boolean =>
-  /\b(prisma|grade|probast|newcastle[-–\s]?ottawa|rob\s*2|robins|cochrane|strobe|consort|tripod|cosmin|quada|meta-analysis methods|random[- ]effects|freeman[-–]tukey|egger)\b/i.test(
-    `${p.title ?? ""} ${p.abstract ?? ""}`,
-  );
-
 /**
- * Audit every [@key] citation in `html` against the Source Library and the paper's topic.
- * Removes broken keys, conference/poster listings, and AI-confirmed off-topic citations,
- * replacing them with editable yellow `<mark>[citation needed]</mark>` markers.
+ * Audit every [@key] citation in `html` (including multi-citations like [@a; @b]) against the
+ * Source Library and the paper's topic. Completely domain-agnostic: derives relevance from the
+ * manuscript's own topic and citing sentence(s). Removes missing keys, conference/poster digests,
+ * trial protocols, and AI-confirmed off-topic citations, replacing them with editable yellow
+ * `<mark>[citation needed]</mark>` markers.
  */
 export async function auditAndCleanCitations(
   html: string,
@@ -507,12 +517,17 @@ export async function auditAndCleanCitations(
     onProgress?: (label: string) => void;
   },
 ): Promise<{ html: string; removed: CitationAuditItem[]; keptCount: number }> {
-  const citedKeys = new Set<string>();
-  const keyRe = /\[@([a-zA-Z0-9_.:-]+)\]/g;
-  let km: RegExpExecArray | null;
-  while ((km = keyRe.exec(html))) citedKeys.add(km[1]);
-
+  const plain = unescHtml(html.replace(/<[^>]+>/g, " "));
+  const citedKeys = new Set(keysIn(plain));
   if (!citedKeys.size) return { html, removed: [], keptCount: 0 };
+
+  // Capture one citing sentence per key so the auditor can judge actual contextual fit.
+  const citeSentence = new Map<string, string>();
+  for (const s of sentences(plain)) {
+    for (const k of keysIn(s)) {
+      if (!citeSentence.has(k)) citeSentence.set(k, s.replace(/\s+/g, " ").trim().slice(0, 240));
+    }
+  }
 
   const byKey = new Map(lib.map((p) => [p.key, p]));
   const removedMap = new Map<string, CitationAuditItem>();
@@ -524,47 +539,61 @@ export async function auditAndCleanCitations(
       removedMap.set(key, { key, title: "(not in Source Library)", reason: "missing", detail: "Citation key not found in your saved Source Library." });
       continue;
     }
-    if (isPosterOrConferenceJunk(p)) {
-      removedMap.set(key, { key, title: p.title || key, reason: "conference", detail: "Conference poster/supplement digest rather than a peer-reviewed primary or review paper." });
+    if (isNonResearchJunk(p)) {
+      removedMap.set(key, { key, title: p.title || key, reason: "conference", detail: "Conference poster/supplement digest or correction notice rather than a peer-reviewed paper." });
       continue;
     }
     toVerify.push(p);
   }
 
-  // Single fast AI batch check to catch genuinely off-topic papers (e.g., ACL basketball, Tai Chi, jaw surgery).
+  // Domain-agnostic AI batch audit (batches of 12) evaluating title, journal, abstract, and citing sentence.
   if (PROXY && toVerify.length > 0 && opts.topic.trim()) {
-    opts.onProgress?.(`Checking ${toVerify.length} citations for topic relevance…`);
-    const rows = toVerify.map((p) => {
-      const abs = (p.abstract ?? "").replace(/\s+/g, " ").slice(0, 200);
-      return `key="${p.key}" | ${p.year} | ${p.title}${abs ? ` | ${abs}` : ""}`;
-    }).join("\n");
+    const BATCH = 12;
+    const totalBatches = Math.ceil(toVerify.length / BATCH);
+    for (let b = 0; b < totalBatches; b++) {
+      const slice = toVerify.slice(b * BATCH, b * BATCH + BATCH);
+      opts.onProgress?.(`Auditing citations for topic & claim relevance (batch ${b + 1}/${totalBatches})…`);
+      const rows = slice.map((p) => {
+        const abs = (p.abstract ?? "").replace(/\s+/g, " ").slice(0, 350);
+        const ctx = citeSentence.get(p.key) ?? "";
+        return `key="${p.key}" | ${p.year} | ${p.journal || "unknown venue"} | title="${p.title}"${abs ? ` | abstract="${abs}"` : ""}${ctx ? ` | cited_in="${ctx}"` : ""}`;
+      }).join("\n");
 
-    try {
-      const raw = await ask({
-        system: "You are a strict peer-review citation auditor. Return ONLY a JSON array of objects: [{\"key\":\"...\",\"reason\":\"short reason\"}].",
-        user: `Manuscript topic: ${opts.topic.trim()}\n\nIdentify ONLY citations whose subject matter is CLEARLY UNRELATED (off-topic) to this manuscript's clinical/scientific domain.\n- KEEP all directly relevant papers, adjacent obstetric/maternal-fetal/diabetes/prediction papers, and genuine reporting-guideline or statistical-methods papers (e.g., PRISMA, GRADE, PROBAST, Newcastle-Ottawa, RoB 2, Cochrane).\n- FLAG clearly unrelated topics (e.g., orthopaedics/ACL, cancer rehabilitation, depression apps, dental/jaw surgery, oral leukoplakia, trauma mortality) even if they happen to mention "meta-analysis" or "prediction".\n- If all are relevant, return [].\n\nCited papers:\n${rows}`,
-        prefs: loadPrefs(),
-        signal: new AbortController().signal,
-        onText: () => {},
-      });
-      const jsonMatch = raw.match(/\[[\s\S]*\]/);
-      if (jsonMatch) {
-        const parsed = JSON.parse(jsonMatch[0]) as Array<{ key?: string; reason?: string }>;
-        for (const item of parsed) {
-          const k = (item.key ?? "").trim();
-          const p = byKey.get(k);
-          if (!k || !p || removedMap.has(k) || !citedKeys.has(k)) continue;
-          if (isMethodologicalPaper(p)) continue; // Safety guard against dropping core methodology papers
-          removedMap.set(k, {
-            key: k,
-            title: p.title || k,
-            reason: "off-topic",
-            detail: (item.reason ?? "Subject matter unrelated to manuscript topic.").trim(),
-          });
+      try {
+        const raw = await ask({
+          system:
+            "You are a strict, domain-agnostic peer-review citation auditor. " +
+            "Return ONLY a valid JSON array of objects: [{\"key\":\"...\",\"reason\":\"short reason\"}]. Return [] if all citations are valid.",
+          user:
+            `Manuscript topic: ${opts.topic.trim()}\n\n` +
+            "For each cited paper below, flag ONLY papers that are genuinely OFF-TOPIC or inappropriate for the citing sentence:\n" +
+            "- FLAG any paper whose primary clinical/scientific subject belongs to a completely different medical specialty, disease, population, or field than the manuscript topic — EVEN IF it is a systematic review, meta-analysis, or prediction study that happens to mention PRISMA, GRADE, PROBAST, Egger, or random-effects in its abstract.\n" +
+            "- FLAG conference poster listings, editorial notes, or papers that clearly do not support the citing sentence.\n" +
+            "- KEEP papers directly in the manuscript's domain, closely related biological/clinical background papers, and genuine standalone reporting-guideline or statistical-methodology papers (where the paper's PRIMARY subject is the guideline/method itself, not an unrelated disease).\n\n" +
+            `Cited papers:\n${rows}`,
+          prefs: loadPrefs(),
+          signal: new AbortController().signal,
+          onText: () => {},
+        });
+        const stripped = raw.replace(/```(?:json)?/gi, "").trim();
+        const jsonMatch = stripped.match(/\[[\s\S]*\]/);
+        if (jsonMatch) {
+          const parsed = JSON.parse(jsonMatch[0]) as Array<{ key?: string; reason?: string }>;
+          for (const item of parsed) {
+            const k = (item.key ?? "").trim().replace(/^@/, "");
+            const p = byKey.get(k);
+            if (!k || !p || removedMap.has(k) || !citedKeys.has(k)) continue;
+            removedMap.set(k, {
+              key: k,
+              title: p.title || k,
+              reason: "off-topic",
+              detail: (item.reason ?? "Subject matter unrelated to manuscript topic.").trim(),
+            });
+          }
         }
+      } catch {
+        // Fail safe on network error for this batch.
       }
-    } catch {
-      // Fail safe: if AI check fails, keep unverified library citations intact.
     }
   }
 
@@ -574,25 +603,18 @@ export async function auditAndCleanCitations(
   const badKeys = new Set(removed.map((r) => r.key));
   let out = html;
 
-  // Replace bracketed multi-citation lists containing any bad key first: e.g. [@bad; @good] -> [@good]
-  out = out.replace(/(\[@[^\]]+\](?:\s*[;,]\s*\[@[^\]]+\])*)/g, (group) => {
-    const keys = [...group.matchAll(/\[@([a-zA-Z0-9_.:-]+)\]/g)].map((m) => m[1]);
-    if (!keys.some((k) => badKeys.has(k))) return group;
+  // Replace both single [@bad] and multi-citation [@good; @bad] brackets cleanly using CITE_KEYS.
+  out = out.replace(CITE_KEYS, (whole, inner: string) => {
+    const keys = inner.split(/[;,]/).map((k) => k.trim().replace(/^@/, "")).filter(Boolean);
+    if (!keys.some((k) => badKeys.has(k))) return whole;
     const good = keys.filter((k) => !badKeys.has(k));
-    if (good.length) return good.map((k) => `[@${k}]`).join("; ");
+    if (good.length) return `[${good.map((k) => `@${k}`).join("; ")}]`;
     return "<mark>[citation needed]</mark>";
   });
 
-  // Catch any standalone [@bad] missed by the grouping regex
-  for (const key of badKeys) {
-    const esc = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    out = out.replace(new RegExp(`\\[@${esc}\\]`, "g"), "<mark>[citation needed]</mark>");
-  }
-
-  // Clean up awkward empty parentheses like "(<mark>[citation needed]</mark>)" left around single removed cites
+  // Clean up awkward empty parentheses like "(<mark>[citation needed]</mark>)" left around removed cites.
   out = out.replace(/\(\s*<mark>\[citation needed\]<\/mark>\s*\)/g, "<mark>[citation needed]</mark>");
 
-  // Remove stale bad references directly from any References heading in the HTML? Leave References to Build/Export so nothing unexpected disappears.
   const keptCount = citedKeys.size - removed.length;
   return { html: out, removed, keptCount };
 }

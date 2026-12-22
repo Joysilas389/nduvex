@@ -158,7 +158,7 @@ function textNodes(n: JSONContent, out: JSONContent[] = []): JSONContent[] {
   for (const c of n.content ?? []) textNodes(c, out);
   return out;
 }
-const isRefsHeading = (n: JSONContent) => n.type === "heading" && /^(references|bibliography|reference list)$/i.test(nodeText(n).trim());
+const isRefsHeading = (n: JSONContent) => n.type === "heading" && /^(?:\d+\.?\s+)?(references|bibliography|reference list):?$/i.test(nodeText(n).trim());
 /**
  * A copy of the document with [@key] citations in the chosen style, and the reference list
  * under the References heading (added at the end if there is none). Unknown keys stay as they are.
@@ -187,8 +187,12 @@ export function resolveDoc(doc: JSONContent, lib: Paper[], style: Style): { doc:
       if (u) seenUrl.add(u);
       return true;
     });
+    // Also index all library papers so stale auto-built references for removed citations don't linger.
+    const libDois = new Set(lib.map((p) => (p.doi ?? "").trim().toLowerCase().replace(/^https?:\/\/(?:dx\.)?doi\.org\//, "")).filter(Boolean));
+    const libUrls = new Set(lib.map((p) => (p.url ?? "").trim().toLowerCase()).filter(Boolean));
+    const libTitles = lib.map((p) => normRef(p.title ?? "")).filter((t) => t.length >= 24);
     const list: JSONContent[] = uniqueRefs.map((t, i) => ({ type: "paragraph", attrs: { ref: numbered ? "num" : "hang" }, content: [{ type: "text", text: numbered ? `${i + 1}. ${t}` : t }] }));
-    // Keep only genuinely extra manual entries the researcher typed under References (skip built/duplicate refs).
+    // Keep only genuinely extra manual entries the researcher typed under References (skip built/duplicate/stale library refs).
     let end = at < 0 ? body.length : body.findIndex((n, k) => k > at && n.type === "heading" && (n.attrs?.level ?? 1) <= (body[at].attrs?.level ?? 2));
     if (end < 0) end = body.length;
     const typed = at < 0 ? [] : body.slice(at + 1, end).filter((n) => {
@@ -196,7 +200,8 @@ export function resolveDoc(doc: JSONContent, lib: Paper[], style: Style): { doc:
       if (!txt) return false;
       if (n.attrs?.ref) return false;
       const d = doiOf(txt), u = urlOf(txt), nm = normRef(txt);
-      if ((d && seenDoi.has(d)) || (u && seenUrl.has(u)) || seenNorm.has(nm)) return false;
+      if ((d && (seenDoi.has(d) || libDois.has(d))) || (u && (seenUrl.has(u) || libUrls.has(u))) || seenNorm.has(nm)) return false;
+      if (libTitles.some((lt) => nm.includes(lt))) return false;
       seenNorm.add(nm);
       if (d) seenDoi.add(d);
       if (u) seenUrl.add(u);
@@ -204,8 +209,9 @@ export function resolveDoc(doc: JSONContent, lib: Paper[], style: Style): { doc:
     });
     const head: JSONContent = at < 0 ? { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "References" }] } : body[at];
     copy.content = [...main, head, ...list, ...typed, ...(at < 0 ? [] : body.slice(end))];
+    return { doc: copy, missing: r.missing, count: uniqueRefs.length };
   }
-  return { doc: copy, missing: r.missing, count: r.refs.length };
+  return { doc: copy, missing: r.missing, count: 0 };
 }
 
 // ---------- Word ----------

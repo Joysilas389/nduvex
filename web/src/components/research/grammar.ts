@@ -109,7 +109,7 @@ function basicCounts(sections: { title: string; text: string }[]) {
  * while keeping exact character lengths for offsets.
  */
 function maskCitations(text: string): string {
-  return text.replace(/\[@[a-z0-9_;,\s-]+\]/gi, (m) => " ".repeat(m.length));
+  return text.replace(/\[[^\]]{1,120}\]/g, (m) => " ".repeat(m.length));
 }
 
 /**
@@ -176,11 +176,13 @@ export async function runDynamicGrammarCheck(
         ltSucceeded = true;
         for (const m of data.matches ?? []) {
           const absStart = chunk.offset + m.offset;
-          const exactMatch = sec.text.slice(absStart, absStart + m.length).trim();
-          if (!exactMatch || /^\[@/.test(exactMatch)) continue;
+          const rawMatch = sec.text.slice(absStart, absStart + m.length);
+          const exactMatch = rawMatch.trim();
+          if (!exactMatch || /^\[/.test(exactMatch)) continue;
           const ruleId = m.rule?.id || "LANGUAGETOOL";
-          // Skip punctuation flags triggered solely by masked citation placeholders.
-          if (ruleId === "WHITESPACE_RULE" && /\[@/.test(sec.text.slice(Math.max(0, absStart - 2), absStart + m.length + 2))) {
+          // Skip ANY LanguageTool match overlapping or immediately adjacent to a masked [@key] or [...] placeholder.
+          const windowAround = sec.text.slice(Math.max(0, absStart - 2), absStart + m.length + 2);
+          if (/\[@|\[[^\]]*\]/.test(windowAround)) {
             continue;
           }
           const isSpellingGuess = /^MORFOLOGIK_RULE/i.test(ruleId);
@@ -248,9 +250,10 @@ export async function runDynamicGrammarCheck(
           const parsed = JSON.parse(matchArr[0]) as Array<{ word?: string; suggestion?: string; reason?: string }>;
           if (Array.isArray(parsed)) {
             for (const p of parsed) {
-              if (p.word && p.suggestion) {
-                verifiedTypos.set(p.word.toLowerCase(), { suggestion: p.suggestion, reason: p.reason || "Verified misspelling" });
-              }
+              const w = (p.word ?? "").trim();
+              const sug = (p.suggestion ?? "").trim();
+              if (!w || !sug || sug.toLowerCase() === w.toLowerCase() || sug.split(/\s+/).length > 3) continue;
+              verifiedTypos.set(w.toLowerCase(), { suggestion: sug, reason: p.reason || "Verified misspelling" });
             }
           }
         }
@@ -289,12 +292,14 @@ export async function runDynamicGrammarCheck(
       .map((s) => `## ${s.title}\n${s.text.slice(0, 2200)}`)
       .join("\n\n")
       .slice(0, 14000);
+    const fullText = nonEmpty.map((s) => s.text).join("\n");
+    const noOpRe = /\b(no change(?:s)? (?:required|needed)|flagged in error|correct as written|no error(?:s)?|keep as is|no replacement needed)\b/i;
     const system =
       "You are an academic copyeditor. Analyze ONLY the actual manuscript text provided. " +
       "Do NOT use canned buzzword lists or invent errors. Identify real grammar, syntax, tense-consistency, " +
-      "clarity, or precision issues grounded in exact quotes from the text. " +
-      "Respond ONLY with a valid JSON array of up to 15 objects with keys: " +
-      '{"section": string, "category": string, "match": string (exact quote <=120 chars), "replacements": string[] (1-2 concrete rewrites), "explanation": string}.';
+      "clarity, or precision issues grounded in exact verbatim quotes from the text. " +
+      "Skip anything that needs no change. Respond ONLY with a valid JSON array of up to 15 objects with keys: " +
+      '{"section": string, "category": string, "match": string (exact verbatim quote <=120 chars), "replacements": string[] (1-2 concrete rewrites), "explanation": string}.';
     try {
       const raw = await ask({
         system,
@@ -315,17 +320,26 @@ export async function runDynamicGrammarCheck(
         if (Array.isArray(parsed)) {
           enginesUsed.push("NDUVEX AI");
           for (const item of parsed) {
-            if (!item.match || !item.explanation) continue;
+            const m = (item.match ?? "").trim();
+            const exp = (item.explanation ?? "").trim();
+            if (!m || !exp || m.length > 180 || noOpRe.test(exp)) continue;
+            // Require verbatim presence in the manuscript so we never splice a truncated/hallucinated quote.
+            if (!fullText.includes(m)) continue;
+            const reps = (Array.isArray(item.replacements) ? item.replacements : [])
+              .map((r) => (typeof r === "string" ? r.trim() : ""))
+              .filter((r) => r && r.toLowerCase() !== m.toLowerCase() && !noOpRe.test(r))
+              .slice(0, 2);
+            if (!reps.length) continue;
             issues.push({
               id: `ai_${++seq}`,
               section: item.section || "Manuscript",
               engine: "NDUVEX AI",
               category: item.category || "Academic Style",
               ruleId: "AI_REVIEW",
-              match: item.match.slice(0, 140),
-              replacements: Array.isArray(item.replacements) ? item.replacements.filter(Boolean).slice(0, 2) : [],
-              explanation: item.explanation,
-              excerpt: item.match.slice(0, 160),
+              match: m,
+              replacements: reps,
+              explanation: exp,
+              excerpt: m.slice(0, 160),
             });
           }
         }
@@ -351,15 +365,59 @@ export async function runDynamicGrammarCheck(
   };
 }
 
+const escHtmlText = (s: string) =>
+  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
 /**
  * Safely apply a single dynamic suggestion returned by LanguageTool or NDUVEX AI inside editor HTML.
- * Only replaces the exact text inside visible text nodes (never inside HTML tags/attributes).
+ * - Never matches inside HTML tags/attributes.
+ * - Enforces word boundaries when `target` starts/ends with a word char (prevents "fact" matching inside "factors").
+ * - Escapes HTML entities in `replacement` (unless `opts.rawHtml` is true).
+ * - Uses `opts.context` (excerpt) to disambiguate when `target` appears multiple times.
  */
-export function applySingleReplacement(html: string, target: string, replacement: string): { html: string; applied: boolean } {
+export function applySingleReplacement(
+  html: string,
+  target: string,
+  replacement: string,
+  opts?: { context?: string; rawHtml?: boolean },
+): { html: string; applied: boolean } {
   if (!target || !replacement || target === replacement) return { html, applied: false };
   const escaped = target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  // Match target only outside HTML tags.
-  const re = new RegExp(`(?![^<]*>)${escaped}`);
-  if (!re.test(html)) return { html, applied: false };
-  return { html: html.replace(re, () => replacement), applied: true };
+  const startBoundary = /^\w/.test(target) ? "\\b" : "";
+  const endBoundary = /\w$/.test(target) ? "\\b" : "";
+  const re = new RegExp(`(?![^<]*>)${startBoundary}${escaped}${endBoundary}`, "g");
+
+  const matches: { index: number; length: number }[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html)) !== null) {
+    matches.push({ index: m.index, length: m[0].length });
+  }
+  if (!matches.length) return { html, applied: false };
+
+  let chosen = matches[0];
+  if (matches.length > 1 && opts?.context) {
+    const ctxTokens = opts.context
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, " ")
+      .split(/\s+/)
+      .filter((w) => w.length >= 3);
+    if (ctxTokens.length) {
+      let bestScore = -1;
+      for (const hit of matches) {
+        const surrounding = html
+          .slice(Math.max(0, hit.index - 120), Math.min(html.length, hit.index + hit.length + 120))
+          .replace(/<[^>]+>/g, " ")
+          .toLowerCase();
+        const score = ctxTokens.filter((w) => surrounding.includes(w)).length;
+        if (score > bestScore) {
+          bestScore = score;
+          chosen = hit;
+        }
+      }
+    }
+  }
+
+  const safeRep = opts?.rawHtml ? replacement : escHtmlText(replacement);
+  const out = html.slice(0, chosen.index) + safeRep + html.slice(chosen.index + chosen.length);
+  return { html: out, applied: true };
 }
