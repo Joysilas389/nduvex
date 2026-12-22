@@ -105,13 +105,96 @@ export function findUndefinedAcronyms(text: string): string[] {
   return undefinedList.slice(0, 8);
 }
 
-/** Run a comprehensive 10-point human journal peer review right inside NDUVEX. */
+export interface PeerReviewDesignOpts {
+  designKey?: string;
+  designName?: string;
+  guideline?: string;
+}
+
+const DESIGN_CHECKS: { match: RegExp; label: string; rules: { re: RegExp; msg: string }[] }[] = [
+  {
+    match: /prisma|systematic|meta|scoping|umbrella/i,
+    label: "PRISMA 2020 (Systematic Review / Meta-Analysis)",
+    rules: [
+      { re: /prospero|osf|regist|protocol/i, msg: "PRISMA: State protocol registration (e.g., PROSPERO/OSF) or explicitly note non-registration." },
+      { re: /risk of bias|newcastle|rob\s*2|probast|quadas|robins/i, msg: "PRISMA: Specify a formal risk-of-bias tool (e.g., NOS, RoB 2, ROBINS-I, PROBAST, QUADAS-2)." },
+      { re: /heterogeneit|i²|i\^2|tau²|subgroup|narrative/i, msg: "PRISMA: Report heterogeneity assessment (I²/τ²) or explain why quantitative pooling was not performed." },
+    ],
+  },
+  {
+    match: /consort|rct|randomi[sz]ed|trial/i,
+    label: "CONSORT (Randomized Controlled Trial)",
+    rules: [
+      { re: /clinicaltrials|isrctn|anzctr|pactr|regist/i, msg: "CONSORT: Include prospective trial registration number (e.g., ClinicalTrials.gov / PACTR)." },
+      { re: /randomi[sz]|allocation|conceal|block/i, msg: "CONSORT: Describe random sequence generation and allocation concealment." },
+      { re: /blinding|blinded|masked|open[- ]label/i, msg: "CONSORT: State who was blinded (participants, clinicians, outcome assessors) or note open-label design." },
+      { re: /sample size|power|intention[- ]to[- ]treat|\bitt\b/i, msg: "CONSORT: Report a priori sample size/power calculation and intention-to-treat (ITT) analysis." },
+      { re: /adverse|harm|safety|side effect/i, msg: "CONSORT: Report adverse events / harms across trial arms." },
+    ],
+  },
+  {
+    match: /strobe|cohort|case[- ]control|cross[- ]sectional|observational|epidemiolog/i,
+    label: "STROBE (Observational Study)",
+    rules: [
+      { re: /confound|adjust|multivariab|propensity|stratif/i, msg: "STROBE: Describe how confounders were controlled (multivariable adjustment, propensity scores, or stratification)." },
+      { re: /missing|imput|complete[- ]case|loss to follow/i, msg: "STROBE: Explain how missing data or loss to follow-up was handled." },
+      { re: /eligib|inclusion|exclusion|setting/i, msg: "STROBE: Clearly define study setting, recruitment dates, and eligibility criteria." },
+    ],
+  },
+  {
+    match: /stard|diagnostic|accuracy|screening/i,
+    label: "STARD (Diagnostic Accuracy)",
+    rules: [
+      { re: /reference standard|gold standard/i, msg: "STARD: Define the reference (gold) standard clearly." },
+      { re: /sensitivit|specificit|auroc|auc|likelihood ratio|predictive value/i, msg: "STARD: Report diagnostic metrics (sensitivity, specificity, LR+/LR−, or AUROC) with 95% CIs." },
+      { re: /indeterminate|missing|cut[- ]?off|threshold/i, msg: "STARD: State prespecified cut-off/threshold and how indeterminate or missing index-test results were handled." },
+    ],
+  },
+  {
+    match: /tripod|prediction|machine learning|\bml\b|\bai\b|prognostic/i,
+    label: "TRIPOD+AI (Clinical Prediction / ML)",
+    rules: [
+      { re: /validation|split|cross[- ]validation|bootstrap|external/i, msg: "TRIPOD+AI: Specify internal (cross-validation/bootstrap) and/or external validation strategy." },
+      { re: /calibrat|brier|decision curve|\bdca\b/i, msg: "TRIPOD+AI: Report calibration (slope/intercept/Brier) and clinical utility (Decision Curve Analysis), not just AUROC." },
+      { re: /leakage|pre[- ]?process|missing|imput/i, msg: "TRIPOD+AI: State how missing predictors were handled without train/test data leakage." },
+    ],
+  },
+  {
+    match: /coreq|srqr|qualitative|mixed[- ]methods|interview|thematic/i,
+    label: "COREQ / SRQR (Qualitative & Mixed-Methods)",
+    rules: [
+      { re: /reflexiv|positionality|researcher characteristics/i, msg: "COREQ/SRQR: Include researcher reflexivity / positionality statement." },
+      { re: /saturation|purposive|snowball|sampling/i, msg: "COREQ/SRQR: Describe purposive sampling strategy and thematic saturation." },
+      { re: /coding|thematic|framework|trustworthiness|triangulat|member check/i, msg: "COREQ/SRQR: Detail coding process, independent coders, and trustworthiness/triangulation." },
+    ],
+  },
+  {
+    match: /care|case report|case series/i,
+    label: "CARE (Case Report / Series)",
+    rules: [
+      { re: /timeline|follow[- ]?up|presentation/i, msg: "CARE: Include chronological clinical timeline and follow-up outcomes." },
+      { re: /informed consent|written consent/i, msg: "CARE: Explicitly confirm written informed consent from the patient(s) for publication." },
+    ],
+  },
+  {
+    match: /arrive|miqe|lab|molecular|bioinform|genomic|omics|experimental|in vitro|animal/i,
+    label: "ARRIVE / MIQE (Laboratory, Molecular & Bioinformatics)",
+    rules: [
+      { re: /replicate|triplicate|biological replicate|control/i, msg: "Lab/Omics: Specify biological/technical replicates and positive/negative controls." },
+      { re: /fdr|benjamini|bonferroni|holm|multiple testing|q[- ]?value/i, msg: "Lab/Omics: Specify multiple-testing correction (e.g., BH-FDR, Holm, Bonferroni) for high-dimensional tests." },
+      { re: /batch|normali[sz]|repository|geo|github|zenodo|code availab/i, msg: "Lab/Omics: Report normalization/batch-effect handling and data/code repository availability." },
+    ],
+  },
+];
+
+/** Run a comprehensive 10-point human journal peer review right inside NDUVEX across ALL research designs. */
 export async function runManuscriptPeerReview(
   doc: JSONContent,
   html: string,
   lib: Paper[],
   style: Style,
   topic: string,
+  design: PeerReviewDesignOpts = {},
 ): Promise<PeerReviewReport> {
   const findings: PeerReviewFinding[] = [];
   const fullText = (doc.content ?? []).map((n) => nodeText(n)).join("\n");
@@ -143,11 +226,13 @@ export async function runManuscriptPeerReview(
     }
   }
 
-  // 3. IMRaD, Limitations & Declarations structure check
+  // 3. IMRaD, Limitations & Declarations structure check (protocol-aware)
+  const designHint = `${design.designKey ?? ""} ${design.designName ?? ""} ${design.guideline ?? ""} ${topic}`;
+  const isProtocol = /\b(protocol|spirit|prisma-p)\b/i.test(`${design.designKey ?? ""} ${design.designName ?? ""} ${design.guideline ?? ""}`);
   const requiredSecs: [RegExp, string][] = [
     [/intro|background/i, "Introduction"],
     [/method/i, "Methods"],
-    [/result/i, "Results"],
+    ...(!isProtocol ? [[/result/i, "Results"] as [RegExp, string]] : []),
     [/discussion/i, "Discussion"],
     [/conclusion/i, "Conclusion"],
     [/declaration|ethics|funding/i, "Declarations (Ethics, Funding, Conflicts of Interest)"],
@@ -159,7 +244,17 @@ export async function runManuscriptPeerReview(
     }
   }
   if (!/\blimitation/i.test(fullText)) {
-    findings.push({ category: "structure", severity: "warn", message: "Discussion does not explicitly address study limitations (required by PRISMA/STROBE/CONSORT).", autoFixable: false });
+    findings.push({ category: "structure", severity: "warn", message: "Discussion does not explicitly address study limitations (required by PRISMA/STROBE/CONSORT/TRIPOD/COREQ).", autoFixable: false });
+  }
+
+  // 3b. Study-design-specific reporting-guideline checklist (PRISMA, CONSORT, STROBE, STARD, TRIPOD+AI, COREQ, CARE, ARRIVE/MIQE)
+  const matchedDesigns = DESIGN_CHECKS.filter((d) => d.match.test(designHint));
+  for (const dc of matchedDesigns.slice(0, 2)) {
+    for (const rule of dc.rules) {
+      if (!rule.re.test(fullText)) {
+        findings.push({ category: "completeness", severity: "warn", message: rule.msg, autoFixable: false });
+      }
+    }
   }
 
   // 4. Statistical & numerical reporting integrity
@@ -251,22 +346,24 @@ export async function runManuscriptPeerReview(
     findings.push({ category: "citation", severity: "error", message: `${citeTagCount} unresolved [citation needed] tag${citeTagCount > 1 ? "s" : ""} remain in the manuscript.`, autoFixable: true });
   }
   const pendingHits = (fullText.match(/pending final pooled extraction|will be reported following full[- ]text synthesis|to be reported following full[- ]text synthesis/gi) ?? []).length;
-  if (pendingHits > 0) {
+  if (pendingHits > 0 && !isProtocol) {
     findings.push({
       category: "completeness",
       severity: "warn",
-      message: `Manuscript contains ${pendingHits} "pending full-text synthesis / extraction" placeholder${pendingHits > 1 ? "s" : ""} — reads as a Protocol until real extracted numbers and plots from Screening & Meta-Analysis are inserted.`,
+      message: `Manuscript contains ${pendingHits} "pending full-text synthesis / extraction" placeholder${pendingHits > 1 ? "s" : ""} — reads as a Protocol until real extracted numbers and plots are inserted.`,
       autoFixable: false,
     });
   }
 
-  // 10. Senior Journal Editor AI review (internal consistency, methods rigor, clinical soundness)
+  // 10. Senior Journal Editor AI review (tailored to the exact study design & reporting guideline)
   if (PROXY) {
     try {
+      const designLabel = design.designName || matchedDesigns[0]?.label || "scientific research study";
+      const guideLabel = design.guideline || "international reporting guidelines";
       const reply = (await ask({
         system:
-          "You are a senior peer reviewer for a top medical journal (Lancet/BMJ/JAMA). Review this manuscript excerpt for: (1) internal numerical consistency between Abstract and Results, (2) methodological or bias blind spots, and (3) any misplaced citations or unsupported conclusions. Reply with 'PASS' if strong, OR 1–2 concise bullet points of the highest-impact reviewer comments.",
-        user: `Topic: ${topic}\n\nManuscript excerpt:\n${fullText.slice(0, 6500)}`,
+          `You are a senior peer reviewer for a top international journal reviewing a ${designLabel} reported to ${guideLabel}. Check this manuscript excerpt for: (1) internal consistency between Abstract and Results, (2) design-specific methodological or bias blind spots, and (3) misplaced citations or unsupported conclusions. Reply with 'PASS' if strong, OR 1–2 concise bullet points of the highest-impact reviewer comments.`,
+        user: `Study design: ${designLabel} (${guideLabel})\nTopic: ${topic}\n\nManuscript excerpt:\n${fullText.slice(0, 6500)}`,
         prefs: loadPrefs(),
         signal: new AbortController().signal,
         onText: () => {},
