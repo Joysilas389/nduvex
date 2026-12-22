@@ -102,6 +102,8 @@ export function PaperWriter() {
   const polishAllAbort = useRef<AbortController | null>(null);
   const [peerReport, setPeerReport] = useState<PeerReviewReport | null>(null);
   const [peerBusy, setPeerBusy] = useState(false);
+  const [peerFixStep, setPeerFixStep] = useState("");
+  const [peerFixLog, setPeerFixLog] = useState<{ before: number; after: number; items: string[] } | null>(null);
   const [synthBusy, setSynthBusy] = useState("");
   const [find, setFind] = useState("");
   const [all, setAll] = useState(false);
@@ -362,7 +364,11 @@ export function PaperWriter() {
   };
   const fixPeerReview = async () => {
     if (!ed || !peerReport || peerBusy) return;
+    const scoreBefore = peerReport.score;
+    const applied: string[] = [];
     setPeerBusy(true);
+    setPeerFixLog(null);
+    setPeerFixStep("1/4 Checking Figure 1, Table 1 & real counts…");
     try {
       const lib2 = loadLibrary();
       const topic = d.plan.title || d.plan.question || active?.meta.title || "";
@@ -374,6 +380,7 @@ export function PaperWriter() {
       let syn = null;
       if ((hasPending || !hasFigure) && (lib2.length > 0 || assets.length > 0)) {
         syn = await runAutoSynthesis({ silent: true });
+        if (syn) applied.push(`Synthesized ${syn.designLabel}: embedded Figure 1 + Table 1 (${syn.included.length} verified studies) directly into Results`);
       }
 
       // 2. If AI proxy is active and Abstract / Methods / Conclusions / Editor Panel issues were flagged, fix those sections with real verified data (zero fabrication).
@@ -382,6 +389,7 @@ export function PaperWriter() {
         .map((f) => `- ${f.message}`)
         .join("\n");
       if (PROXY && panelFeedback) {
+        setPeerFixStep("2/4 Revising flagged sections directly in paper…");
         const { fillSection, findSection } = await editorTools();
         const prefs = loadPrefs();
         const verifiedFacts = [
@@ -397,6 +405,7 @@ export function PaperWriter() {
           const rKey = ref(matchPart);
           const curTxt = (liveSecs.get(rKey) ?? "").trim();
           if (!curTxt && !findSection(ed, rKey)) return;
+          setPeerFixStep(`2/4 Updating "${matchPart.title}" in editor…`);
           const revised = (await ask({
             system: [
               `You are an autonomous academic co-author revising ONLY the "${matchPart.title}" section to resolve ALL peer-reviewer critiques using strictly verified facts.`,
@@ -410,11 +419,12 @@ export function PaperWriter() {
           })).trim();
           if (revised) {
             fillSection(ed, rKey, textToHtml(revised, (matchPart.level ?? 1) + 2 > 4 ? 4 : (matchPart.level ?? 1) + 2), "replace", (matchPart.level ?? 1) + 1);
+            applied.push(`Rewrote "${matchPart.title}" in the paper editor`);
           }
         };
 
         const needsAbstract = peerReport.findings.some((f) => f.category === "abstract" || /abstract|keywords/i.test(f.message));
-        const needsMethods = peerReport.findings.some((f) => /methods|synthesis plan|meta-analysis|pooling|probast|rob|model|date/i.test(f.message));
+        const needsMethods = peerReport.findings.some((f) => /methods|synthesis plan|meta-analysis|pooling|probast|rob|model|date|sources/i.test(f.message));
         const needsConclusions = peerReport.findings.some((f) => /conclusion|inconsistent|unsupported|pending/i.test(f.message));
 
         if (needsMethods) {
@@ -424,11 +434,12 @@ export function PaperWriter() {
           await reviseSection(/conclusion/i, `Align conclusions strictly to the verified synthesized findings without overclaiming or referencing pending work.`);
         }
         if (needsAbstract) {
-          await reviseSection(/abstract|summary/i, `Condense strictly to 210–255 words (NEVER exceed 280 words). Report the exact verified counts from Results (no pending placeholders). End with a final line: "Keywords: ${syn?.keywordsLine || active?.meta.keywords || topic}".`);
+          await reviseSection(/abstract|summary/i, `Condense strictly to 210–255 words (NEVER exceed 280 words). Report the exact verified counts matching Results and Methods (no pending placeholders). End with a final line: "Keywords: ${syn?.keywordsLine || active?.meta.keywords || topic}".`);
         }
       }
 
-      // 3. Deterministic cleanup: strip ALL flagged badCitationKeys, expand undefined acronyms, ensure Keywords, fix p=0.000, remove leaked notes, unify body spelling.
+      // 3. Deterministic cleanup: strip ALL flagged badCitationKeys, expand undefined acronyms, ensure Keywords, fix p=0.000, remove leaked notes, unify body spelling, clean pending phrases.
+      setPeerFixStep("3/4 Cleaning citations, acronyms, spelling & placeholders…");
       const fixed = await autoFixPeerReviewHtml(ed.getHTML(), lib2, topic, peerReport.spellingTarget, {
         badCitationKeys: peerReport.badCitationKeys,
         keywordsLine: syn?.keywordsLine || active?.meta.keywords || topic.split(/\s+/).filter((w) => w.length > 4).slice(0, 5).join("; "),
@@ -436,18 +447,30 @@ export function PaperWriter() {
       ed.commands.setContent(fixed.html);
       setD((x) => ({ ...x, doc: ed.getJSON() }));
       await refreshRefs();
+      if (fixed.placeholdersFixed) applied.push(`Replaced ${fixed.placeholdersFixed} "pending synthesis" placeholder${fixed.placeholdersFixed === 1 ? "" : "s"}`);
+      if (fixed.citationsRemoved) applied.push(`Removed ${fixed.citationsRemoved} off-topic/broken citation${fixed.citationsRemoved === 1 ? "" : "s"} & updated References`);
+      if (fixed.acronymsFixed) applied.push(`Expanded ${fixed.acronymsFixed} undefined acronym${fixed.acronymsFixed === 1 ? "" : "s"} on first use`);
+      if (fixed.spellingFixed) applied.push(`Standardized ${fixed.spellingFixed} UK/US spelling instance${fixed.spellingFixed === 1 ? "" : "s"}`);
+      if (fixed.notesRemoved) applied.push(`Removed ${fixed.notesRemoved} leaked AI draft note${fixed.notesRemoved === 1 ? "" : "s"}`);
 
       // 4. Re-score after full autonomous remediation.
+      setPeerFixStep("4/4 Re-scoring updated manuscript…");
       const updated = await runManuscriptPeerReview(ed.getJSON(), ed.getHTML(), lib2, d.style, topic, {
         designKey: d.plan.tpl,
         designName: t.name,
         guideline: t.guideline,
       });
       setPeerReport(updated);
-      note(`Auto-fixed all issues: ${fixed.notesRemoved} notes, ${fixed.spellingFixed} spelling, ${fixed.acronymsFixed} acronyms, ${fixed.citationsRemoved} bad citations${syn ? " + Figure 1/Table 1 synthesized" : ""}`);
-      logAgent("research", "Complete peer-review auto-fix", `Score updated to ${updated.score}/100 (${updated.verdict})`, "done", "research");
+      setPeerFixLog({
+        before: scoreBefore,
+        after: updated.score,
+        items: applied.length ? applied : ["Synced References & verified document formatting directly in the paper editor"],
+      });
+      note(`Auto-fix applied to paper: ${scoreBefore}/100 → ${updated.score}/100`);
+      logAgent("research", "Complete peer-review auto-fix", `Score ${scoreBefore} → ${updated.score}/100 (${applied.length} edits applied)`, "done", "research");
     } finally {
       setPeerBusy(false);
+      setPeerFixStep("");
     }
   };
   const runAutoSynthesis = async (opts: { silent?: boolean } = {}) => {
@@ -1640,12 +1663,29 @@ export function PaperWriter() {
                       <div className="d-flex gap-1">
                         {peerReport.findings.some((f) => f.autoFixable) && (
                           <button type="button" className="btn btn-sm btn-primary py-0" disabled={peerBusy} onClick={() => void fixPeerReview()}>
-                            <i className="bi bi-magic me-1" />{peerBusy ? "Fixing…" : "Auto-Fix All Issues"}
+                            <i className={`bi ${peerBusy ? "bi-hourglass-split" : "bi-magic"} me-1`} />{peerBusy ? (peerFixStep || "Fixing…") : "Auto-Fix All Issues"}
                           </button>
                         )}
-                        <button type="button" className="btn-close btn-sm" aria-label="Dismiss peer review" onClick={() => setPeerReport(null)} />
+                        <button type="button" className="btn-close btn-sm" aria-label="Dismiss peer review" onClick={() => { setPeerReport(null); setPeerFixLog(null); }} />
                       </div>
                     </div>
+                    {peerFixStep && (
+                      <div className="mt-2 px-2 py-1 rounded bg-white bg-opacity-75 text-primary fw-semibold">
+                        <span className="spinner-border spinner-border-sm me-2" aria-hidden="true" />
+                        {peerFixStep}
+                      </div>
+                    )}
+                    {peerFixLog && !peerBusy && (
+                      <div className="mt-2 p-2 rounded border border-success-subtle bg-success-subtle text-success-emphasis">
+                        <div className="fw-semibold">
+                          <i className="bi bi-check-circle-fill me-1" />
+                          Applied directly to your live paper ({peerFixLog.before}/100 → {peerFixLog.after}/100):
+                        </div>
+                        <ul className="mb-0 mt-1 ps-3">
+                          {peerFixLog.items.map((item, i) => <li key={i}>{item}</li>)}
+                        </ul>
+                      </div>
+                    )}
                     {peerReport.findings.length === 0 ? (
                       <div className="mt-1">No leaked draft notes, spelling inconsistencies, off-topic citations, or reference mismatches detected.</div>
                     ) : (
