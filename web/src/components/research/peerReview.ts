@@ -363,8 +363,12 @@ export async function runManuscriptPeerReview(
     });
   }
 
-  // 6. UK vs US medical spelling consistency & stray markdown
-  const sp = detectSpellingConsistency(fullText);
+  // 6. UK vs US medical spelling consistency (manuscript body only — never alter published titles in References) & stray markdown
+  const bodyOnlyText = (doc.content ?? [])
+    .slice(0, (() => { const idx = (doc.content ?? []).findIndex((n) => n.type === "heading" && /^(?:\d+\.?\s*)?(?:references|bibliography|works cited)$/i.test(nodeText(n).trim())); return idx >= 0 ? idx : undefined; })())
+    .map((n) => nodeText(n))
+    .join("\n");
+  const sp = detectSpellingConsistency(bodyOnlyText);
   const spellingMismatchCount = sp.mismatches.reduce((s, m) => s + m.count, 0);
   if (spellingMismatchCount > 0) {
     const sample = sp.mismatches.slice(0, 4).map((m) => `${m.from} → ${m.to}`).join(", ");

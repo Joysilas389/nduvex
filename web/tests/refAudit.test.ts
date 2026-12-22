@@ -156,3 +156,21 @@ test("Lancet-rigor peerReview catches impossible 95% CI, Abstract-Results mismat
   assert.ok(rep.findings.some((f) => /Causal overclaiming/i.test(f.message)));
   assert.ok(rep.findings.some((f) => /Referenced Figure 1/i.test(f.message)));
 });
+
+test("runAutonomousSynthesis computes exact real PRISMA counts, SVG Figure 1, and HTML Table 1 without fabrication", async () => {
+  const { runAutonomousSynthesis } = await import("../src/components/research/autoSynthesis.ts");
+  const libWithJunk = [
+    ...sampleLib,
+    { ...sampleLib[0], id: "3", key: "smith2024_dup" }, // exact DOI duplicate
+    { id: "4", key: "poster2025", title: "Poster Session 2: Unrelated Cardiology", authors: [], year: "2025", journal: "Abstracts", added: "2026-01-01" },
+  ];
+  const syn = await runAutonomousSynthesis(libWithJunk, "IUFD prediction in gestational and chronic diabetes");
+  assert.equal(syn.identified, 4);
+  assert.equal(syn.duplicatesRemoved, 1);
+  assert.equal(syn.screened, 3);
+  assert.equal(syn.included.length, 2);
+  assert.equal(syn.excluded.length, 1);
+  assert.match(syn.prismaSvgDataUrl, /^data:image\/svg\+xml/);
+  assert.match(syn.table1Html, /<table>/);
+  assert.match(syn.resultsNarrativeHtml, /Figure 1/);
+});
