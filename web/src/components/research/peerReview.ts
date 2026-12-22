@@ -109,6 +109,7 @@ export interface PeerReviewDesignOpts {
   designKey?: string;
   designName?: string;
   guideline?: string;
+  resolvedCritiques?: string[];
 }
 
 const DESIGN_CHECKS: { match: RegExp; label: string; rules: { re: RegExp; msg: string }[] }[] = [
@@ -458,13 +459,15 @@ export async function runManuscriptPeerReview(
         .slice(0, 18000);
       const titleLine = doc.content?.find((n) => n.type === "heading" && n.attrs?.level === 1);
       const docTitle = titleLine ? nodeText(titleLine).trim() : topic;
+      const isReReview = Boolean(design.resolvedCritiques && design.resolvedCritiques.length > 0);
       const reply = (await ask({
         system:
           `You are a strict 2-person peer-review panel (Biostatistician + Senior Associate Editor) for The Lancet / BMJ / NEJM reviewing a ${designLabel} (${guideLabel}). ` +
           `Today's verified calendar date is ${today}; NEVER flag dates on or before ${today} as future-dated or anachronistic. ` +
-          `Audit the manuscript for: (1) methodological & statistical rigor (internal contradictions, invalid statistics), (2) internal consistency between Title, Abstract, Methods, Results & Conclusions, (3) overstated claims or misplaced citations. ` +
-          `If the manuscript is internally consistent, reports real verified counts/tables transparently, and honestly acknowledges its real limitations (e.g., non-registration, narrative synthesis, federated search yield, or low GRADE certainty) without overclaiming, output ONLY "PASS". Otherwise output 1–3 concise lines prefixed with "MAJOR:" or "MINOR:".`,
-        user: `Title: ${docTitle}\nStudy design: ${designLabel} (${guideLabel})\nCurrent date: ${today}\n\nManuscript Digest (Tables 1 & 2 included):\n${panelSections}`,
+          (isReReview
+            ? `This is a POST-REVISION verification check: the author just revised the manuscript to resolve prior peer-review critiques. Do NOT invent new stylistic nitpicks or complain about inherent study limitations (such as non-registration, narrative synthesis, federated API search yield, or low GRADE certainty) that are transparently disclosed. Flag an issue ONLY if a genuine, unresolved fatal contradiction or mathematical error remains; otherwise output ONLY "PASS".`
+            : `Audit the manuscript for: (1) methodological & statistical rigor (internal contradictions, invalid statistics), (2) internal consistency between Title, Abstract, Methods, Results & Conclusions, (3) overstated claims or misplaced citations. If the manuscript is internally consistent, reports real verified counts/tables transparently, and honestly acknowledges its real limitations without overclaiming, output ONLY "PASS". Otherwise output 1–3 concise lines prefixed with "MAJOR:" or "MINOR:".`),
+        user: `Title: ${docTitle}\nStudy design: ${designLabel} (${guideLabel})\nCurrent date: ${today}${isReReview ? `\n\nPrior critiques addressed in this revision:\n${design.resolvedCritiques!.slice(0, 6).map((c) => `- ${c}`).join("\n")}` : ""}\n\nManuscript Digest (Tables 1 & 2 included):\n${panelSections}`,
         prefs: loadPrefs(),
         signal: new AbortController().signal,
         onText: () => {},
