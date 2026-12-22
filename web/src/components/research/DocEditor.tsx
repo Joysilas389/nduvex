@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { EditorContent, useEditor, useEditorState, type Editor, type JSONContent } from "@tiptap/react";
 import { Extension, Node, generateHTML } from "@tiptap/core";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
@@ -312,20 +312,17 @@ export default function DocEditor({ content, onChange, onReady, onCite, onArrang
             </button>
           ))}
         </div>
-        <div className="d-flex align-items-center gap-1 pb-1">
-          <button type="button" className="btn btn-sm btn-primary" onMouseDown={(e) => e.preventDefault()} onClick={onCite} title="Insert in-text citation and sync References">
-            <i className="bi bi-journal-plus me-1" />Cite
-          </button>
-          {onArrangeRefs && (
-            <button type="button" className="btn btn-sm btn-outline-primary" onMouseDown={(e) => e.preventDefault()} onClick={onArrangeRefs} title="Sort, number, and sync References section">
-              <i className="bi bi-sort-numeric-down me-1" />Arrange Refs
+        <div className="d-flex flex-wrap align-items-center gap-1 pb-1">
+          {ribbon !== "refs" && (
+            <button type="button" className="btn btn-sm btn-primary" onMouseDown={(e) => e.preventDefault()} onClick={onCite} title="Insert in-text citation and sync References">
+              <i className="bi bi-journal-plus me-1" />Cite
             </button>
           )}
-          {onAuditRefs && (
-            <button type="button" className="btn btn-sm btn-outline-success" disabled={auditingRefs} onMouseDown={(e) => e.preventDefault()} onClick={onAuditRefs} title="Verify citations and References with AI">
-              <i className={`bi ${auditingRefs ? "bi-hourglass-split" : "bi-patch-check"} me-1`} />{auditingRefs ? "Auditing…" : "AI Ref Check"}
-            </button>
-          )}
+          <div className="btn-group btn-group-sm" role="group" aria-label="Zoom controls">
+            <button type="button" className="btn btn-outline-secondary py-0 px-2" title="Zoom out" aria-label="Zoom out" onClick={() => setZoom((z) => Math.max(70, z - 10))}>−</button>
+            <button type="button" className="btn btn-outline-secondary py-0 px-2" title="Reset zoom to 100%" onClick={() => setZoom(100)}>{zoom}%</button>
+            <button type="button" className="btn btn-outline-secondary py-0 px-2" title="Zoom in" aria-label="Zoom in" onClick={() => setZoom((z) => Math.min(150, z + 10))}>+</button>
+          </div>
           <B on={outlineOpen} icon="bi-list-nested" label="Toggle Document Outline" run={() => setOutlineOpen((x) => !x)} />
           <B on={focusMode} icon={focusMode ? "bi-fullscreen-exit" : "bi-arrows-fullscreen"} label={focusMode ? "Exit Focus Mode" : "Focus Mode"} run={() => setFocusMode((x) => !x)} />
         </div>
@@ -393,9 +390,6 @@ export default function DocEditor({ content, onChange, onReady, onCite, onArrang
               <option value={1.5}>1.5× Manuscript</option>
               <option value={1.65}>1.65× Readable</option>
               <option value={2.0}>2.0× Double-spaced</option>
-            </select>
-            <select className="form-select form-select-sm" style={{ maxWidth: 92 }} aria-label="Page zoom" value={zoom} onChange={(e) => setZoom(Number(e.target.value))}>
-              {[85, 100, 115, 130].map((z) => <option key={z} value={z}>{z}%</option>)}
             </select>
             <B on={!hideMarks} icon={hideMarks ? "bi-eye-slash" : "bi-highlighter"} label="Toggle AI highlight visibility" text={hideMarks ? "AI Marks Hidden" : "Show AI Marks"} run={() => setHideMarks((x) => !x)} />
           </>
@@ -468,9 +462,9 @@ export default function DocEditor({ content, onChange, onReady, onCite, onArrang
         </form>
       )}
 
-      <div className={`wd-desk d-flex ${focusMode ? "flex-grow-1 overflow-auto" : ""}`}>
+      <div className={`wd-desk d-flex flex-column flex-md-row ${focusMode ? "flex-grow-1 overflow-auto" : ""}`}>
         {outlineOpen && (
-          <aside className="border-end bg-body-tertiary p-2 flex-shrink-0 d-none d-md-block" style={{ width: 220, maxHeight: focusMode ? "100%" : 680, overflowY: "auto" }} aria-label="Document outline">
+          <aside className="border-bottom border-md-bottom-0 border-md-end bg-body-tertiary p-2 flex-shrink-0 mb-2 mb-md-0 me-md-2 rounded" style={{ width: "100%", maxWidth: 230, maxHeight: focusMode ? "100%" : 520, overflowY: "auto" }} aria-label="Document outline">
             <div className="small fw-semibold text-body-secondary text-uppercase mb-2 px-1">Document Outline</div>
             {st.headings.length === 0 ? (
               <div className="small text-body-secondary px-1">No headings yet.</div>
@@ -492,16 +486,14 @@ export default function DocEditor({ content, onChange, onReady, onCite, onArrang
             )}
           </aside>
         )}
-        <div className="flex-grow-1 d-flex justify-content-center overflow-auto">
+        <div className="flex-grow-1 min-w-0">
           <div
             className="wd-page"
             style={{
-              fontFamily,
-              fontSize: `${fontSize}pt`,
-              lineHeight,
-              transform: zoom !== 100 ? `scale(${zoom / 100})` : undefined,
-              transformOrigin: "top center",
-            }}
+              "--wd-font": fontFamily,
+              "--wd-size": `${((fontSize * zoom) / 100).toFixed(2)}pt`,
+              "--wd-lh": String(lineHeight),
+            } as CSSProperties}
           >
             {hideMarks && <style>{".wd-doc mark { background: transparent !important; color: inherit !important; }"}</style>}
             <EditorContent editor={ed} />
