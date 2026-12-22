@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { applySingleReplacement } from "../src/components/research/grammar.ts";
 import { CITE_KEYS, isNonResearchJunk, keysIn, parsePubmedAbstracts, resolveCitations, type Paper } from "../src/components/research/library.ts";
 import { resolveDoc } from "../src/components/research/writer.ts";
-import { countCitedKeys, fillKnownBlanksHtml } from "../src/components/research/agentFixes.ts";
+import { countCitedKeys, fillKnownBlanksHtml, selfCorrectHtml } from "../src/components/research/agentFixes.ts";
 
 const mkPaper = (over: Partial<Paper>): Paper => ({
   id: over.id ?? "p1",
@@ -126,4 +126,19 @@ test("parsePubmedAbstracts extracts structured XML abstracts by PMID", () => {
     </PubmedArticleSet>`;
   const map = parsePubmedAbstracts(xml);
   assert.equal(map.get("41234567"), "BACKGROUND: IUFD in GDM & chronic diabetes. RESULTS: Odds ratio 2.4 ( p < 0.01).");
+});
+
+test("selfCorrectHtml automatically removes conference/missing citations and fixes text glitches", async () => {
+  const poster = mkPaper({ key: "poster2026", title: "Poster Session 2 : Thursday, 8 October 2026", authors: [], journal: "Pregnancy", issue: "Suppl 2" });
+  const good = mkPaper({ key: "song2025", title: "Causes of IUFD in term singleton pregnancies" });
+  const html = "<p>The the risk of IUFD () is notable [@poster2026; @song2025] and [@ghost999]..</p>";
+  const res = await selfCorrectHtml(html, [poster, good], { topic: "IUFD prediction in diabetes" });
+  assert.equal(res.removedCitations.length, 2);
+  assert.equal(res.textFixes, 3);
+  assert.ok(res.html.includes("[@song2025]"));
+  assert.ok(!res.html.includes("@poster2026"));
+  assert.ok(!res.html.includes("@ghost999"));
+  assert.ok(res.html.includes("<mark>[citation needed]</mark>"));
+  assert.ok(res.html.includes("<mark>The</mark> risk of IUFD is notable"));
+  assert.ok(!res.html.includes(".."));
 });

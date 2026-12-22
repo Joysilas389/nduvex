@@ -11,7 +11,7 @@ import { STYLES, forAi, isNonResearchJunk, keysIn, loadFolders, loadLibrary, typ
 import { runOriginalityReport, runLiveOriginalityScan, aiStatement, type OriginalityReport, type LiveOriginalityHit } from "./originality";
 import { runDynamicGrammarCheck, applySingleReplacement, addIgnoredTerm, type GrammarLang, type GrammarReport } from "./grammar";
 import { MarkdownLite } from "./MarkdownLite";
-import { paraphraseWithAi, fixGrammarWithAi, findVerifiedCitations, fillKnownBlanksHtml, extractPendingBlanks, fillAllHighlightedWithAi, countHighlightedPlaceholders, auditAndCleanCitations, countCitedKeys, type CitationFillResult, type CitationAuditItem } from "./agentFixes";
+import { paraphraseWithAi, fixGrammarWithAi, findVerifiedCitations, fillKnownBlanksHtml, extractPendingBlanks, fillAllHighlightedWithAi, countHighlightedPlaceholders, auditAndCleanCitations, countCitedKeys, selfCorrectHtml, type CitationFillResult, type CitationAuditItem } from "./agentFixes";
 import {
   blankDraft, cleanWriter, loadWriter, nodeText, outlineDoc, parseOutline, partId, resolveDoc, saveWriter, refOf, sectionsOf, templateOutline, titleOf, textToHtml, toDocx, toMarkdown, wordCount,
   type Part, type WriterDraft,
@@ -919,13 +919,19 @@ export function PaperWriter() {
                                   librarySummary: libSummary,
                                   onProgress: (_d, _t, label) => setFixAllProgress(label),
                                 });
-                                ed.commands.setContent(res.html);
+                                setFixAllProgress("Running automatic self-correction check…");
+                                const checked = await selfCorrectHtml(res.html, loadLibrary(), {
+                                  topic: d.plan.title || d.plan.question || active?.meta.title || "",
+                                  onProgress: (label) => setFixAllProgress(label),
+                                });
+                                ed.commands.setContent(checked.html);
                                 const updatedDoc = ed.getJSON();
                                 setD((x) => ({ ...x, doc: updatedDoc }));
+                                if (checked.removedCitations.length) setCiteAuditRemoved(checked.removedCitations);
                                 const fresh = [...sectionsOf(updatedDoc).entries()].filter(([k, v]) => !isRefs(k) && v.trim()).map(([k, v]) => ({ title: titleOf(k), text: v }));
                                 setOrigReport(runOriginalityReport(fresh, loadLibrary(), d.ai));
-                                note(`AI completed ${res.updatedBlocks} highlighted passage${res.updatedBlocks === 1 ? "" : "s"}${res.remaining ? ` (${res.remaining} left)` : " — zero blanks left!"}`);
-                                logAgent("research", "AI filled all highlighted blanks", `Updated ${res.updatedBlocks} passages (+${step1.filled} exact facts) · ${res.remaining} placeholders remaining`, "done", "research");
+                                note(`AI completed ${res.updatedBlocks} passage${res.updatedBlocks === 1 ? "" : "s"} · ${checked.summary}`);
+                                logAgent("research", "AI filled blanks + self-corrected", `Updated ${res.updatedBlocks} passages (+${step1.filled} facts) · ${checked.summary}`, "done", "research");
                               } catch (e) {
                                 note(e instanceof Error ? e.message : "AI blank filling failed");
                               } finally {
@@ -1241,7 +1247,23 @@ export function PaperWriter() {
                 <AnimatePresence>
                   {all && PROXY && <WriteAll key="all" parts={leaves} refOf={ref} label={label} secs={secs} context={context} outline={outlineText(d.outline)} papers={papersText} hasPapers={papers.length > 0} system={(p) => sectionSystem(p, "draft")}
                     earlier={(title) => /discussion|conclusion|abstract/i.test(title)} lit={(title) => LIT.test(title)} sentKeys={sentKeys}
-                    current={() => sectionsOf(ed?.getJSON() ?? null)} onSection={(title, text) => put(title, text, "replace")} onClose={() => setAll(false)} />}
+                    current={() => sectionsOf(ed?.getJSON() ?? null)} onSection={(title, text) => put(title, text, "replace")}
+                    onDone={async () => {
+                      if (!ed) return;
+                      try {
+                        const checked = await selfCorrectHtml(ed.getHTML(), loadLibrary(), {
+                          topic: d.plan.title || d.plan.question || active?.meta.title || "",
+                        });
+                        if (checked.removedCitations.length || checked.textFixes) {
+                          ed.commands.setContent(checked.html);
+                          setD((x) => ({ ...x, doc: ed.getJSON() }));
+                          if (checked.removedCitations.length) setCiteAuditRemoved(checked.removedCitations);
+                        }
+                        note(checked.summary);
+                        logAgent("research", "Agentic self-correction", checked.summary, "done", "research");
+                      } catch { /* non-fatal */ }
+                    }}
+                    onClose={() => setAll(false)} />}
                 </AnimatePresence>
                 <AnimatePresence>
                   {citing && (
@@ -1330,10 +1352,10 @@ function OutlineEditor({ outline, onChange, onStepByStep, onAllAtOnce, hasDoc, o
 type WAProps = {
   parts: Part[]; refOf: (p: Part) => string; label: (p: Part) => string; secs: Map<string, string>; context: () => string; outline: string; papers: () => string; hasPapers: boolean; sentKeys: Set<string>;
   system: (p: Part) => string; earlier: (title: string) => boolean; lit: (title: string) => boolean;
-  current: () => Map<string, string>; onSection: (title: string, text: string) => Promise<void>; onClose: () => void;
+  current: () => Map<string, string>; onSection: (title: string, text: string) => Promise<void>; onDone?: () => Promise<void>; onClose: () => void;
 };
 /** Drafting every section in turn. The researcher sees what is sent first; each section lands in the document as it is written. */
-function WriteAll({ parts, refOf, label, secs, context, outline, papers, hasPapers, sentKeys, system, earlier, lit, current, onSection, onClose }: WAProps) {
+function WriteAll({ parts, refOf, label, secs, context, outline, papers, hasPapers, sentKeys, system, earlier, lit, current, onSection, onDone, onClose }: WAProps) {
   const [prefs, setPrefs] = useState<Prefs>(loadPrefs);
   const [shared, setShared] = useState(() => `${context()}\n\nOutline of the paper:\n${outline}`);
   const [refs, setRefs] = useState(papers);
@@ -1352,6 +1374,7 @@ function WriteAll({ parts, refOf, label, secs, context, outline, papers, hasPape
     const ac = (stop.current = new AbortController());
     setRunning(true); setErr("");
     setState(Object.fromEntries(parts.map((p) => [p.id, todo.includes(p) ? "wait" : "skip"])));
+    let completed = 0;
     for (const p of todo) {
       if (ac.signal.aborted) break;
       setState((s) => ({ ...s, [p.id]: "run" })); setLive("");
@@ -1367,12 +1390,17 @@ function WriteAll({ parts, refOf, label, secs, context, outline, papers, hasPape
         await onSection(refOf(p), safe);
         addLog({ at: new Date().toISOString(), studio: "Research", task: `writer all ${p.title}`, model: prefs.model, sent: user.length, outcome: "put in the document" });
         setState((s) => ({ ...s, [p.id]: "done" }));
+        completed++;
       } catch (e) {
         if ((e as Error).name === "AbortError") { setState((s) => ({ ...s, [p.id]: "wait" })); break; }
         setState((s) => ({ ...s, [p.id]: "error" }));
         setErr(e instanceof AiError ? e.message : "Something went wrong.");
         break;
       }
+    }
+    if (completed > 0 && !ac.signal.aborted) {
+      setLive("Running automatic agentic self-correction pass…");
+      await onDone?.();
     }
     setRunning(false); setLive("");
   };
