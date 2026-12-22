@@ -3,10 +3,10 @@ import { ask, loadPrefs, PROXY } from "../../ai/client";
 import { auditAndCleanCitations, stripUnresolvedCitationTags } from "./agentFixes";
 import type { Paper, Style } from "./library";
 import { auditReferences, type RefAuditReport } from "./refAudit";
-import { nodeText } from "./writer";
+import { nodeText, sectionsOf } from "./writer";
 
 export interface PeerReviewFinding {
-  category: "citation" | "ai_note" | "spelling" | "completeness" | "style";
+  category: "citation" | "ai_note" | "spelling" | "completeness" | "style" | "statistics" | "abstract" | "acronyms" | "structure" | "editor";
   severity: "error" | "warn";
   message: string;
   autoFixable: boolean;
@@ -32,6 +32,9 @@ const LEAKED_NOTE_RE = [
   /before this section is finalis?ed/i,
 ];
 
+/** Common AI clichés / buzzwords flagged by journal editors. */
+const AI_BUZZWORDS_RE = /\b(delve|delving|pivotal|underscore[sd]?|tapestry|testament|multifaceted|leverage[sd]?|foster(?:ing|ed)?|paramount|notably|furthermore|moreover|realm|intricate)\b/gi;
+
 /** Common UK/US medical & academic spelling pairs: [UK, US]. */
 const SPELLING_PAIRS: [string, string][] = [
   ["foetal", "fetal"],
@@ -52,7 +55,13 @@ const SPELLING_PAIRS: [string, string][] = [
   ["analysed", "analyzed"],
   ["centre", "center"],
   ["centres", "centers"],
+  ["tumour", "tumor"],
+  ["behaviour", "behavior"],
 ];
+
+const IGNORE_ACRONYMS = new Set([
+  "DOI", "URL", "PDF", "USA", "UK", "WHO", "CDC", "NIH", "FDA", "SPSS", "SQL", "CSV", "HTTP", "HTTPS", "PMC", "DOAJ", "MEDLINE", "NDUVEX", "SD", "IQR", "SE", "CI", "OR", "RR", "HR", "MD", "AUC", "ROC", "BMI",
+]);
 
 function matchCase(source: string, target: string): string {
   if (source === source.toUpperCase()) return target.toUpperCase();
@@ -79,7 +88,24 @@ export function detectSpellingConsistency(text: string): { target: "UK" | "US"; 
   return { target, mismatches };
 }
 
-/** Run a comprehensive built-in journal peer review right inside NDUVEX. */
+/** Detect acronyms (2-6 uppercase letters) used >= 2 times without a prior parenthetical definition `(ACRONYM)`. */
+export function findUndefinedAcronyms(text: string): string[] {
+  const counts = new Map<string, number>();
+  for (const m of text.matchAll(/\b([A-Z]{3,6})\b/g)) {
+    const ac = m[1];
+    if (IGNORE_ACRONYMS.has(ac)) continue;
+    counts.set(ac, (counts.get(ac) ?? 0) + 1);
+  }
+  const undefinedList: string[] = [];
+  for (const [ac, n] of counts) {
+    if (n < 2) continue;
+    const defined = new RegExp(`\\(${ac}\\)`).test(text);
+    if (!defined) undefinedList.push(ac);
+  }
+  return undefinedList.slice(0, 8);
+}
+
+/** Run a comprehensive 10-point human journal peer review right inside NDUVEX. */
 export async function runManuscriptPeerReview(
   doc: JSONContent,
   html: string,
@@ -89,8 +115,63 @@ export async function runManuscriptPeerReview(
 ): Promise<PeerReviewReport> {
   const findings: PeerReviewFinding[] = [];
   const fullText = (doc.content ?? []).map((n) => nodeText(n)).join("\n");
+  const secs = sectionsOf(doc);
+  const secNames = [...secs.keys()].map((k) => k.toLowerCase());
 
-  // 1. Check leaked AI-to-author draft notes
+  // 1. Title-page & Front-matter completeness
+  const firstHeading = (doc.content ?? []).find((n) => n.type === "heading");
+  const titleTxt = firstHeading ? nodeText(firstHeading).trim() : "";
+  if (!titleTxt || /\[title\]/i.test(titleTxt)) {
+    findings.push({ category: "structure", severity: "error", message: "Manuscript title is missing or still a placeholder.", autoFixable: false });
+  } else if (titleTxt.split(/\s+/).length > 28) {
+    findings.push({ category: "structure", severity: "warn", message: `Title is ${titleTxt.split(/\s+/).length} words; most medical journals recommend ≤25 words.`, autoFixable: false });
+  }
+  if (!/\bkeywords\s*:/i.test(fullText)) {
+    findings.push({ category: "completeness", severity: "warn", message: "Missing Keywords line below Abstract (and Author/Affiliation block on Page 1).", autoFixable: false });
+  }
+
+  // 2. Abstract completeness & journal word-count check
+  const absEntry = [...secs.entries()].find(([k]) => /^abstract\b/i.test(k));
+  if (!absEntry || !absEntry[1].trim()) {
+    findings.push({ category: "abstract", severity: "error", message: "Abstract section is missing or empty.", autoFixable: false });
+  } else {
+    const absWords = (absEntry[1].match(/\S+/g) ?? []).length;
+    if (absWords > 350) {
+      findings.push({ category: "abstract", severity: "warn", message: `Abstract is ${absWords} words (most journals cap abstracts at 250–350 words).`, autoFixable: false });
+    } else if (absWords < 120) {
+      findings.push({ category: "abstract", severity: "warn", message: `Abstract is short (${absWords} words); ensure Background, Methods, Results, and Conclusions are covered.`, autoFixable: false });
+    }
+  }
+
+  // 3. IMRaD, Limitations & Declarations structure check
+  const requiredSecs: [RegExp, string][] = [
+    [/intro|background/i, "Introduction"],
+    [/method/i, "Methods"],
+    [/result/i, "Results"],
+    [/discussion/i, "Discussion"],
+    [/conclusion/i, "Conclusion"],
+    [/declaration|ethics|funding/i, "Declarations (Ethics, Funding, Conflicts of Interest)"],
+    [/reference|bibliography/i, "References"],
+  ];
+  for (const [re, lbl] of requiredSecs) {
+    if (!secNames.some((s) => re.test(s))) {
+      findings.push({ category: "structure", severity: "error", message: `Missing required manuscript section: ${lbl}.`, autoFixable: false });
+    }
+  }
+  if (!/\blimitation/i.test(fullText)) {
+    findings.push({ category: "structure", severity: "warn", message: "Discussion does not explicitly address study limitations (required by PRISMA/STROBE/CONSORT).", autoFixable: false });
+  }
+
+  // 4. Statistical & numerical reporting integrity
+  if (/\bp\s*=\s*0\.000\b/i.test(fullText)) {
+    findings.push({ category: "statistics", severity: "error", message: 'Invalid statistical notation "p = 0.000" detected — journals require "p < 0.001".', autoFixable: true });
+  }
+  const hasEffectRatio = /\b(?:OR|aOR|RR|aRR|HR|aHR)\s*=\s*\d+(?:\.\d+)?/i.test(fullText);
+  if (hasEffectRatio && !/\b95%\s*CI\b/i.test(fullText)) {
+    findings.push({ category: "statistics", severity: "warn", message: "Effect estimates (OR/RR/HR) reported without 95% confidence intervals (95% CI).", autoFixable: false });
+  }
+
+  // 5. Leaked AI-to-author draft notes & AI buzzwords
   let leakedNoteCount = 0;
   for (const node of doc.content ?? []) {
     if (node.type === "paragraph") {
@@ -106,8 +187,17 @@ export async function runManuscriptPeerReview(
       }
     }
   }
+  const buzzMatches = [...new Set((fullText.match(AI_BUZZWORDS_RE) ?? []).map((w) => w.toLowerCase()))];
+  if (buzzMatches.length >= 3) {
+    findings.push({
+      category: "ai_note",
+      severity: "warn",
+      message: `AI-style buzzwords detected (${buzzMatches.slice(0, 5).join(", ")}) — run "Polish ALL sections to human tone" for cleaner journal prose.`,
+      autoFixable: false,
+    });
+  }
 
-  // 2. Check UK vs US medical spelling consistency
+  // 6. UK vs US medical spelling consistency & stray markdown
   const sp = detectSpellingConsistency(fullText);
   const spellingMismatchCount = sp.mismatches.reduce((s, m) => s + m.count, 0);
   if (spellingMismatchCount > 0) {
@@ -119,8 +209,22 @@ export async function runManuscriptPeerReview(
       autoFixable: true,
     });
   }
+  if (/\*\*[^*]+\*\*|^\s*#{1,4}\s+/m.test(fullText)) {
+    findings.push({ category: "style", severity: "error", message: "Raw markdown symbols (** or #) found in manuscript text.", autoFixable: true });
+  }
 
-  // 3. Audit every in-text citation against its cited paper & manuscript topic (deterministic + AI)
+  // 7. Undefined acronyms check
+  const undefAcronyms = findUndefinedAcronyms(fullText);
+  if (undefAcronyms.length > 0) {
+    findings.push({
+      category: "acronyms",
+      severity: "warn",
+      message: `Acronyms used multiple times without parenthetical definition on first use: ${undefAcronyms.join(", ")}.`,
+      autoFixable: false,
+    });
+  }
+
+  // 8. Sentence-to-citation alignment audit (catches off-topic/misplaced citations)
   const citeAudit = await auditAndCleanCitations(html, lib, { topic });
   const badCitationKeys = [...new Set(citeAudit.removed.map((x) => x.key))];
   for (const r of citeAudit.removed) {
@@ -132,7 +236,7 @@ export async function runManuscriptPeerReview(
     });
   }
 
-  // 4. Reference & style consistency audit
+  // 9. Reference list & unified style audit + leftover placeholders
   const refAudit = await auditReferences(doc, lib, style, false);
   for (const iss of refAudit.issues) {
     findings.push({
@@ -142,8 +246,10 @@ export async function runManuscriptPeerReview(
       autoFixable: iss.code !== "missing_key" && iss.code !== "incomplete_meta",
     });
   }
-
-  // 5. Protocol / pending extraction & title-page readiness checks
+  const citeTagCount = (fullText.match(/\[citation[^\]]*\]/gi) ?? []).length;
+  if (citeTagCount > 0) {
+    findings.push({ category: "citation", severity: "error", message: `${citeTagCount} unresolved [citation needed] tag${citeTagCount > 1 ? "s" : ""} remain in the manuscript.`, autoFixable: true });
+  }
   const pendingHits = (fullText.match(/pending final pooled extraction|will be reported following full[- ]text synthesis|to be reported following full[- ]text synthesis/gi) ?? []).length;
   if (pendingHits > 0) {
     findings.push({
@@ -153,42 +259,38 @@ export async function runManuscriptPeerReview(
       autoFixable: false,
     });
   }
-  if (!/\bkeywords\s*:/i.test(fullText)) {
-    findings.push({
-      category: "completeness",
-      severity: "warn",
-      message: "Missing Keywords line below Abstract (and Author/Affiliation block on Page 1).",
-      autoFixable: false,
-    });
-  }
 
-  // 6. Optional quick AI senior-editor scan for any remaining structural contradiction
-  if (PROXY && findings.filter((f) => f.severity === "error").length === 0) {
+  // 10. Senior Journal Editor AI review (internal consistency, methods rigor, clinical soundness)
+  if (PROXY) {
     try {
       const reply = (await ask({
-        system: "You are a concise medical journal peer reviewer. Check this manuscript excerpt for any misplaced citation or internal note. Reply ONLY with 'OK' or one concise sentence describing the single highest-priority issue.",
-        user: `Topic: ${topic}\n\nExcerpt:\n${fullText.slice(0, 4000)}`,
+        system:
+          "You are a senior peer reviewer for a top medical journal (Lancet/BMJ/JAMA). Review this manuscript excerpt for: (1) internal numerical consistency between Abstract and Results, (2) methodological or bias blind spots, and (3) any misplaced citations or unsupported conclusions. Reply with 'PASS' if strong, OR 1–2 concise bullet points of the highest-impact reviewer comments.",
+        user: `Topic: ${topic}\n\nManuscript excerpt:\n${fullText.slice(0, 6500)}`,
         prefs: loadPrefs(),
         signal: new AbortController().signal,
         onText: () => {},
       })).trim();
-      if (reply && !/^ok\b/i.test(reply)) {
-        findings.push({ category: "completeness", severity: "warn", message: `AI Reviewer: ${reply}`, autoFixable: false });
+      if (reply && !/^pass\b/i.test(reply)) {
+        const lines = reply.split(/\r?\n/).map((l) => l.replace(/^[-*•\d.)\s]+/, "").trim()).filter(Boolean).slice(0, 2);
+        for (const l of lines) {
+          findings.push({ category: "editor", severity: "warn", message: `Senior Reviewer: ${l}`, autoFixable: false });
+        }
       }
     } catch {
-      // Offline / proxy unavailable: deterministic peer review still complete.
+      // Offline / proxy unavailable: deterministic 9-point review still complete.
     }
   }
 
   const errors = findings.filter((f) => f.severity === "error").length;
   const warns = findings.filter((f) => f.severity === "warn").length;
-  const score = Math.max(0, Math.min(100, 100 - errors * 14 - warns * 5));
+  const score = Math.max(0, Math.min(100, 100 - errors * 12 - warns * 4));
   const verdict = errors === 0 && warns <= 1 ? "Ready for submission" : errors <= 2 ? "Minor revisions needed" : "Major revisions needed";
 
   return { score, verdict, findings, leakedNoteCount, spellingTarget: sp.target, spellingMismatchCount, badCitationKeys, refAudit };
 }
 
-/** One-click auto-fixer for all auto-fixable peer-review issues (leaked AI notes, UK/US spelling, bad citations). */
+/** One-click auto-fixer for all auto-fixable peer-review issues (leaked AI notes, UK/US spelling, p = 0.000, stray markdown, bad citations). */
 export async function autoFixPeerReviewHtml(
   html: string,
   lib: Paper[],
@@ -208,7 +310,11 @@ export async function autoFixPeerReviewHtml(
     return whole;
   });
 
-  // 2. Unify UK/US medical spelling outside HTML tags
+  // 2. Fix invalid statistical notation (p = 0.000 -> p < 0.001) and raw markdown bold (**text**)
+  out = out.replace(/(?![^<]*>)\bp\s*=\s*0\.000\b/gi, "p &lt; 0.001");
+  out = out.replace(/(?![^<]*>)\*\*([^*\n]{1,120})\*\*/g, "<strong>$1</strong>");
+
+  // 3. Unify UK/US medical spelling outside HTML tags
   let spellingFixed = 0;
   for (const [uk, us] of SPELLING_PAIRS) {
     const from = spellingTarget === "UK" ? us : uk;
@@ -220,12 +326,10 @@ export async function autoFixPeerReviewHtml(
     });
   }
 
-  // 3. Remove off-topic / unsupported citations cleanly (and strip any resulting [citation needed] tag)
+  // 4. Remove off-topic / unsupported citations and any remaining [citation...] placeholders
   const cleaned = await auditAndCleanCitations(out, lib, { topic });
-  let citationsRemoved = cleaned.removed.length;
-  if (citationsRemoved > 0) {
-    out = stripUnresolvedCitationTags(cleaned.html).html;
-  }
+  const citationsRemoved = cleaned.removed.length;
+  out = stripUnresolvedCitationTags(citationsRemoved > 0 ? cleaned.html : out).html;
 
   return { html: out, notesRemoved, spellingFixed, citationsRemoved };
 }
