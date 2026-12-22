@@ -257,13 +257,84 @@ export async function runManuscriptPeerReview(
     }
   }
 
-  // 4. Statistical & numerical reporting integrity
+  // 4. Statistical & numerical reporting integrity (Lancet / NEJM precision checks)
   if (/\bp\s*=\s*0\.000\b/i.test(fullText)) {
     findings.push({ category: "statistics", severity: "error", message: 'Invalid statistical notation "p = 0.000" detected — journals require "p < 0.001".', autoFixable: true });
+  }
+  if (/\bp\s*[<>]\s*0\.05\b/i.test(fullText) && !/\bp\s*=\s*0\.\d{2,4}\b/i.test(fullText)) {
+    findings.push({ category: "statistics", severity: "warn", message: 'Threshold-only p-values (e.g., "p < 0.05") detected — top journals require exact p-values (e.g., p = 0.014 or p < 0.001).', autoFixable: false });
   }
   const hasEffectRatio = /\b(?:OR|aOR|RR|aRR|HR|aHR)\s*=\s*\d+(?:\.\d+)?/i.test(fullText);
   if (hasEffectRatio && !/\b95%\s*CI\b/i.test(fullText)) {
     findings.push({ category: "statistics", severity: "warn", message: "Effect estimates (OR/RR/HR) reported without 95% confidence intervals (95% CI).", autoFixable: false });
+  }
+  // Check mathematical validity of reported estimate + 95% CI (point estimate must lie within [lo, hi])
+  for (const m of fullText.matchAll(/\b(?:OR|aOR|RR|aRR|HR|aHR|AUC|AUROC)\s*[:=]?\s*(\d+(?:\.\d+)?)\s*\(\s*95%\s*CI\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(?:to|[-–,])\s*(\d+(?:\.\d+)?)\s*\)/gi)) {
+    const est = Number(m[1]), lo = Number(m[2]), hi = Number(m[3]);
+    if (Number.isFinite(est) && Number.isFinite(lo) && Number.isFinite(hi) && (lo > hi || est < lo - 1e-6 || est > hi + 1e-6)) {
+      findings.push({ category: "statistics", severity: "error", message: `Mathematically impossible confidence interval: ${m[0]} (point estimate ${est} lies outside [${lo}, ${hi}]).`, autoFixable: false });
+    }
+  }
+
+  // 4b. Abstract vs. Results numerical consistency check
+  const resText = [...secs.entries()].filter(([k]) => /result/i.test(k)).map(([, v]) => v).join("\n");
+  if (absEntry && absEntry[1].trim() && resText.trim()) {
+    const absNums = [...new Set([...absEntry[1].matchAll(/\b(\d+(?:\.\d+)?%|\bn\s*=\s*\d[\d,]*)\b/gi)].map((m) => m[1].replace(/\s+/g, "").toLowerCase()))];
+    const normRes = resText.replace(/\s+/g, "").toLowerCase();
+    const missingInRes = absNums.filter((tok) => !normRes.includes(tok));
+    if (missingInRes.length > 0) {
+      findings.push({
+        category: "abstract",
+        severity: "error",
+        message: `Abstract–Results numerical mismatch: value(s) ${missingInRes.slice(0, 4).join(", ")} appear in the Abstract but are missing from the Results section.`,
+        autoFixable: false,
+      });
+    }
+  }
+
+  // 4c. Observational causal-overclaiming guard (non-RCT designs)
+  const isRct = /\b(consort|rct|randomi[sz]ed controlled trial)\b/i.test(designHint);
+  if (!isRct && !isProtocol) {
+    const discConcText = [...secs.entries()].filter(([k]) => /result|discussion|conclusion|abstract/i.test(k)).map(([, v]) => v).join("\n");
+    const causalHit = /\b(proves?\s+that|proved\s+that|confirms?\s+causality|causally\s+leads?\s+to|directly\s+causes?\s+(?:iufd|death|mortality|disease))\b/i.exec(discConcText);
+    if (causalHit) {
+      findings.push({
+        category: "statistics",
+        severity: "error",
+        message: `Causal overclaiming in non-RCT study: "${causalHit[0]}" — use associative language ("associated with", "linked to") for observational/review designs.`,
+        autoFixable: false,
+      });
+    }
+  }
+
+  // 4d. Figure & Table cross-reference integrity (flags cited Figure 1 / Table 1 that are missing from document)
+  const figRefs = [...new Set([...fullText.matchAll(/\bFigure\s+(\d+)\b/g)].map((m) => Number(m[1])))];
+  let embeddedFigs = 0;
+  let embeddedTables = 0;
+  const countNodes = (node: JSONContent) => {
+    if (node.type === "figure") embeddedFigs++;
+    if (node.type === "table") embeddedTables++;
+    node.content?.forEach(countNodes);
+  };
+  countNodes(doc);
+  const missingFigs = figRefs.filter((num) => num > embeddedFigs && !new RegExp(`^\\s*Figure\\s+${num}[.:]`, "im").test(fullText));
+  if (missingFigs.length > 0) {
+    findings.push({
+      category: "structure",
+      severity: "error",
+      message: `Referenced Figure ${missingFigs.join(", ")} mentioned in text, but no embedded figure/caption found — insert it from Analyse, Screening, or Chart Studio before submission.`,
+      autoFixable: false,
+    });
+  }
+  const tabRefs = [...new Set([...fullText.matchAll(/\bTable\s+(\d+)\b/g)].map((m) => Number(m[1])))];
+  const missingTabs = tabRefs.filter((num) => num > embeddedTables && !new RegExp(`^\\s*Table\\s+${num}[.:]`, "im").test(fullText));
+  if (missingTabs.length > 0) {
+    findings.push({
+      category: "structure",
+      severity: "warn",
+      message: `Referenced Table ${missingTabs.join(", ")} mentioned in text, but no corresponding table is embedded yet.`,
+      autoFixable: false,
+    });
   }
 
   // 5. Leaked AI-to-author draft notes & AI buzzwords
@@ -355,27 +426,36 @@ export async function runManuscriptPeerReview(
     });
   }
 
-  // 10. Senior Journal Editor AI review (tailored to the exact study design & reporting guideline)
+  // 10. Dual-Persona Senior Peer Review Panel (Biostatistician + Associate Editor, Lancet/NEJM rigor)
   if (PROXY) {
     try {
       const designLabel = design.designName || matchedDesigns[0]?.label || "scientific research study";
       const guideLabel = design.guideline || "international reporting guidelines";
       const reply = (await ask({
         system:
-          `You are a senior peer reviewer for a top international journal reviewing a ${designLabel} reported to ${guideLabel}. Check this manuscript excerpt for: (1) internal consistency between Abstract and Results, (2) design-specific methodological or bias blind spots, and (3) misplaced citations or unsupported conclusions. Reply with 'PASS' if strong, OR 1–2 concise bullet points of the highest-impact reviewer comments.`,
-        user: `Study design: ${designLabel} (${guideLabel})\nTopic: ${topic}\n\nManuscript excerpt:\n${fullText.slice(0, 6500)}`,
+          `You are a strict 2-person peer-review panel (Biostatistician + Senior Associate Editor) for The Lancet / BMJ / NEJM reviewing a ${designLabel} (${guideLabel}). ` +
+          `Audit the manuscript for: (1) methodological & statistical rigor (bias, confounding, model validation, sample power), (2) internal consistency between Abstract, Methods, Results & Conclusions, (3) overstated claims or misplaced citations. ` +
+          `Output ONLY 1–3 concise lines prefixed with "MAJOR:" or "MINOR:" (or "PASS" if submission-ready).`,
+        user: `Study design: ${designLabel} (${guideLabel})\nTopic: ${topic}\n\nManuscript:\n${fullText.slice(0, 11000)}`,
         prefs: loadPrefs(),
         signal: new AbortController().signal,
         onText: () => {},
       })).trim();
       if (reply && !/^pass\b/i.test(reply)) {
-        const lines = reply.split(/\r?\n/).map((l) => l.replace(/^[-*•\d.)\s]+/, "").trim()).filter(Boolean).slice(0, 2);
+        const lines = reply.split(/\r?\n/).map((l) => l.replace(/^[-*•\d.)\s]+/, "").trim()).filter(Boolean).slice(0, 3);
         for (const l of lines) {
-          findings.push({ category: "editor", severity: "warn", message: `Senior Reviewer: ${l}`, autoFixable: false });
+          const isMajor = /^major\s*:/i.test(l);
+          const clean = l.replace(/^(?:major|minor)\s*:\s*/i, "");
+          findings.push({
+            category: "editor",
+            severity: isMajor ? "error" : "warn",
+            message: `${isMajor ? "Major Revision (Panel)" : "Minor Revision (Panel)"}: ${clean}`,
+            autoFixable: false,
+          });
         }
       }
     } catch {
-      // Offline / proxy unavailable: deterministic 9-point review still complete.
+      // Offline / proxy unavailable: full deterministic peer review still complete.
     }
   }
 
