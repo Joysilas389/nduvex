@@ -18,6 +18,7 @@ import {
 } from "./writer";
 import { auditReferences, formatSingleRefHtml, linkifyDoisHtml, unifyInTextCitationsToKeys, type RefAuditReport } from "./refAudit";
 import { autoFixPeerReviewHtml, runManuscriptPeerReview, type PeerReviewReport } from "./peerReview";
+import { runAutonomousSynthesis } from "./autoSynthesis";
 
 // The paper writer: a word processor for the whole paper. Plan the study, get an outline (from
 // the reporting guideline or suggested by NDUVEX AI), then either write section by section, with
@@ -101,6 +102,7 @@ export function PaperWriter() {
   const polishAllAbort = useRef<AbortController | null>(null);
   const [peerReport, setPeerReport] = useState<PeerReviewReport | null>(null);
   const [peerBusy, setPeerBusy] = useState(false);
+  const [synthBusy, setSynthBusy] = useState("");
   const [find, setFind] = useState("");
   const [all, setAll] = useState(false);
   const [printing, setPrinting] = useState("");
@@ -379,6 +381,42 @@ export function PaperWriter() {
       setPeerBusy(false);
     }
   };
+  const runAutoSynthesis = async () => {
+    if (!ed || synthBusy) return;
+    const lib2 = loadLibrary();
+    setLib(lib2);
+    if (!lib2.length) {
+      note("Add papers in the Sources tab first so NDUVEX can screen, count, and synthesize them.");
+      return;
+    }
+    setSynthBusy("Counting & screening papers…");
+    try {
+      const syn = await runAutonomousSynthesis(lib2, d.plan.title || d.plan.question, {
+        onProgress: (m) => setSynthBusy(m),
+      });
+      // Save real extracted counts & study table into Plan results notes so AI drafting/polishing uses real facts.
+      setD((x) => ({ ...x, plan: { ...x.plan, results: syn.resultsNotesText } }));
+      const { fillSection, findSection } = await editorTools();
+      const targetSec = findSection(ed, "Study selection and characteristics") ? "Study selection and characteristics" : "Results";
+      fillSection(ed, targetSec, syn.resultsNarrativeHtml, "replace");
+      // Embed real Figure 1 (PRISMA 2020 SVG) right inside the target Results section
+      const secAfter = findSection(ed, targetSec);
+      const insertPos = secAfter ? secAfter.to : ed.state.doc.content.size;
+      ed.chain().focus().insertContentAt(insertPos, {
+        type: "figure",
+        attrs: {
+          src: syn.prismaSvgDataUrl,
+          caption: `Figure 1. PRISMA 2020 flow diagram of study identification, screening, and inclusion (n = ${syn.identified} identified, n = ${syn.screened} screened, n = ${syn.included.length} included).`,
+          widthMm: 155,
+        },
+      }).run();
+      await refreshRefs();
+      note(`Synthesized ${syn.identified} records → ${syn.included.length} included (Figure 1 PRISMA + Table 1 embedded)`);
+      logAgent("research", "Autonomous evidence synthesis", `Screened ${syn.screened} papers, included ${syn.included.length}, embedded PRISMA Figure 1 & Table 1`, "done", "research");
+    } finally {
+      setSynthBusy("");
+    }
+  };
 
   const steps = [{ k: "plan", n: "Plan" }, { k: "outline", n: "Outline" }, { k: "write", n: "Write" }] as const;
   const secs = sectionsOf(d.doc);
@@ -636,6 +674,9 @@ export function PaperWriter() {
               <div className="col-lg-9">
                 <div className="d-flex flex-wrap gap-2 align-items-center mb-2">
                   {PROXY && <button type="button" className="btn btn-primary btn-sm" onClick={() => setAll((x) => !x)} aria-expanded={all}><i className="bi bi-magic me-1" />AI writes the whole paper</button>}
+                  <button type="button" className="btn btn-success btn-sm" disabled={Boolean(synthBusy)} onClick={() => void runAutoSynthesis()} title="Automatically count, deduplicate, screen your Source Library, extract Table 1, and embed Figure 1 (PRISMA 2020) with zero fabrication">
+                    <i className={`bi ${synthBusy ? "bi-hourglass-split" : "bi-diagram-3-fill"} me-1`} />{synthBusy || "Auto-Synthesize (PRISMA + Table 1)"}
+                  </button>
                   <label className="visually-hidden" htmlFor="wr-style">Citation style</label>
                   <select id="wr-style" className="form-select form-select-sm w-auto" value={d.style} onChange={(e) => changeStyle(e.target.value as Style)}>
                     {STYLES.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
