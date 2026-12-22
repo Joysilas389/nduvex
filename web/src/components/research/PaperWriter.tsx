@@ -348,7 +348,7 @@ export function PaperWriter() {
   const target = (title: string) => t.sections.find((s) => s.title.toLowerCase() === title.toLowerCase())?.target || (/abstract/i.test(title) ? 250 : 300);
   const sectionSystem = (p: Part, mode: "draft" | "improve") =>
     mode === "improve"
-      ? `You are an expert human academic copyeditor. Polish the researcher's "${label(p)}" section into crisp, natural, human journal prose. Eliminate AI clichés and buzzwords (delve, pivotal, underscore, tapestry, testament, multifaceted, comprehensive, leverage, foster, paramount, notably, furthermore, moreover). Keep EVERY number, statistic, fact, and [@key] citation EXACTLY as given. CRITICAL: Do NOT add any new [citation needed] or [blank] markers, do NOT delete or alter existing [@key] citations, and do NOT invent facts or citations. Return ONLY the polished section text without its heading or markdown symbols (* or #).`
+      ? `You are an expert human academic copyeditor. Polish the researcher's "${label(p)}" section into crisp, natural, human journal prose. Eliminate AI clichés and buzzwords (delve, pivotal, underscore, tapestry, testament, multifaceted, comprehensive, leverage, foster, paramount, notably, furthermore, moreover). Keep EVERY number, statistic, fact, and [@key] citation EXACTLY as given, and seamlessly match/re-anchor every [@key] citation to the exact rewritten sentence/claim it supports in the new human tone. CRITICAL: Do NOT add any new [citation needed] or [blank] markers, do NOT drop or alter any [@key] token, and do NOT invent facts or citations. Return ONLY the polished section text without its heading or markdown symbols (* or #).`
       : `Write the "${label(p)}" section of this ${t.name.toLowerCase()}, reported to ${t.guideline}. Aim for about ${target(p.title)} words. Use only the facts in the plan, methods notes and results; where something is unknown, leave a [blank]. Cite only the [@key] papers given, and only for what their abstracts or the researcher's notes say; where a claim needs a source none of them gives, write [citation needed]. Return only the section's text, without its heading. Format: paragraphs separated by a blank line; a list item starts with "- "; a table is lines with | between cells, header row first. For this task these format rules replace the plain-text rule.`;
   const sectionPayload = (p: Part) => [context(), `Outline of the paper:\n${outlineText(d.outline)}`, `Section to ${(secs.get(ref(p)) ?? "").trim() ? "improve" : "write"}: ${label(p)}${p.points.trim() ? `\nWhat it should cover:\n${p.points.trim()}` : ""}`,
     (secs.get(ref(p)) ?? "").trim() ? `The section as it stands:\n${secs.get(ref(p))}` : "",
@@ -361,6 +361,7 @@ export function PaperWriter() {
     fillSection(ed, title, textToHtml(text, (part?.level ?? 1) + 2 > 4 ? 4 : (part?.level ?? 1) + 2), how, (part?.level ?? 1) + 1);
     scrollToSection(ed, title);
     setD((x) => ({ ...x, ai: [...x.ai, text.trim()].slice(-200) }));
+    if (keysIn(text).length > 0) void refreshRefs();
   };
   const go = async (title: string) => {
     setCur(title);
@@ -377,6 +378,7 @@ export function PaperWriter() {
     const ctrl = new AbortController();
     polishAllAbort.current = ctrl;
     const prefs = loadPrefs();
+    const libByKey = new Map(loadLibrary().map((x) => [x.key, x]));
     const { fillSection } = await editorTools();
     let done = 0;
     try {
@@ -388,14 +390,21 @@ export function PaperWriter() {
         if (!existing) continue;
         setPolishAllBusy(`Polishing ${i + 1}/${targets.length}: ${p.title}…`);
         const hadCiteNeeded = /\[citation[^\]]*\]/i.test(existing);
+        const secKeys = [...new Set(keysIn(existing))];
+        const citeGuide = secKeys
+          .map((k) => {
+            const paper = libByKey.get(k);
+            return paper ? `[@${k}] = ${paper.authors[0]?.family ?? paper.group ?? ""} (${paper.year}): ${paper.title}` : `[@${k}]`;
+          })
+          .join("\n");
         const system = [
           `You are an expert human academic copyeditor revising the "${label(p)}" section into crisp, natural human journal prose.`,
           "Eliminate all AI clichés, robotic transitions, and buzzwords (delve, pivotal, underscore, tapestry, testament, multifaceted, comprehensive, leverage, foster, paramount, notably, furthermore, moreover, it is important to note).",
-          "Keep EVERY number, statistic, fact, and [@key] citation EXACTLY as given.",
-          "CRITICAL: Do NOT insert any [citation needed] or [blank] tags, do NOT remove or rename any [@key] citations, and do NOT invent data or citations.",
+          "Keep EVERY number, statistic, fact, and [@key] citation EXACTLY as given, and naturally match every [@key] citation to the exact rewritten sentence/claim it supports in the new human tone.",
+          "CRITICAL: Do NOT insert any [citation needed] or [blank] tags, do NOT drop or rename any [@key] citations, and do NOT invent data or citations.",
           "Return ONLY the revised section body without its heading or markdown symbols (* or #).",
         ].join(" ");
-        const user = `Section: ${label(p)}\n\nCurrent text:\n${existing}`;
+        const user = `Section: ${label(p)}${citeGuide ? `\n\nCitations in this section (keep & align every one to its matching claim):\n${citeGuide}` : ""}\n\nCurrent text:\n${existing}`;
         let polished = (await ask({ system, user, prefs, signal: ctrl.signal, onText: () => {} })).trim();
         if (polished && !ctrl.signal.aborted) {
           if (!hadCiteNeeded) polished = stripUnresolvedCitationTags(polished).html;
