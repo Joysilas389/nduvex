@@ -17,6 +17,7 @@ import {
   type Part, type WriterDraft,
 } from "./writer";
 import { auditReferences, formatSingleRefHtml, linkifyDoisHtml, unifyInTextCitationsToKeys, type RefAuditReport } from "./refAudit";
+import { autoFixPeerReviewHtml, runManuscriptPeerReview, type PeerReviewReport } from "./peerReview";
 
 // The paper writer: a word processor for the whole paper. Plan the study, get an outline (from
 // the reporting guideline or suggested by NDUVEX AI), then either write section by section, with
@@ -98,6 +99,8 @@ export function PaperWriter() {
   const [auditingRefs, setAuditingRefs] = useState(false);
   const [polishAllBusy, setPolishAllBusy] = useState("");
   const polishAllAbort = useRef<AbortController | null>(null);
+  const [peerReport, setPeerReport] = useState<PeerReviewReport | null>(null);
+  const [peerBusy, setPeerBusy] = useState(false);
   const [find, setFind] = useState("");
   const [all, setAll] = useState(false);
   const [printing, setPrinting] = useState("");
@@ -336,6 +339,36 @@ export function PaperWriter() {
       note(report.ok ? `References verified (${report.citedCount} cited, ${report.styleName})` : `Reference audit found ${report.issues.length} issue${report.issues.length > 1 ? "s" : ""}`);
     } finally {
       setAuditingRefs(false);
+    }
+  };
+  const runPeerReview = async () => {
+    if (!ed || peerBusy) return;
+    setPeerBusy(true);
+    try {
+      const lib2 = loadLibrary();
+      setLib(lib2);
+      const report = await runManuscriptPeerReview(ed.getJSON(), ed.getHTML(), lib2, d.style, d.plan.title || d.plan.question);
+      setPeerReport(report);
+      note(`Peer review complete: ${report.score}/100 — ${report.verdict}`);
+    } finally {
+      setPeerBusy(false);
+    }
+  };
+  const fixPeerReview = async () => {
+    if (!ed || !peerReport || peerBusy) return;
+    setPeerBusy(true);
+    try {
+      const lib2 = loadLibrary();
+      const fixed = await autoFixPeerReviewHtml(ed.getHTML(), lib2, d.plan.title || d.plan.question, peerReport.spellingTarget);
+      ed.commands.setContent(fixed.html);
+      setD((x) => ({ ...x, doc: ed.getJSON() }));
+      await refreshRefs();
+      const updated = await runManuscriptPeerReview(ed.getJSON(), ed.getHTML(), lib2, d.style, d.plan.title || d.plan.question);
+      setPeerReport(updated);
+      note(`Auto-fixed: ${fixed.notesRemoved} draft note(s), ${fixed.spellingFixed} spelling fix(es), ${fixed.citationsRemoved} bad citation(s)`);
+      logAgent("research", "Peer-review auto-fix", `Score improved to ${updated.score}/100`, "done", "research");
+    } finally {
+      setPeerBusy(false);
     }
   };
 
@@ -601,6 +634,9 @@ export function PaperWriter() {
                   </select>
                   <button type="button" className="btn btn-outline-secondary btn-sm" onClick={() => void refreshRefs()}><i className="bi bi-list-ol me-1" />Update reference list</button>
                   <button type="button" className="btn btn-outline-secondary btn-sm" onClick={() => setGramOpen((x) => !x)}><i className="bi bi-spellcheck me-1" />Grammar</button>
+                  <button type="button" className="btn btn-outline-success btn-sm" disabled={peerBusy} onClick={() => void runPeerReview()} title="Run built-in journal peer review (catches off-topic citations, leaked AI notes, mixed UK/US spelling, and style issues)">
+                    <i className={`bi ${peerBusy ? "bi-hourglass-split" : "bi-award"} me-1`} />{peerBusy ? "Reviewing…" : "AI Peer Review"}
+                  </button>
                   <button type="button" className="btn btn-outline-secondary btn-sm" onClick={() => {
                     const list = [...secs.entries()].filter(([k, v]) => !isRefs(k) && v.trim()).map(([k, v]) => ({ title: titleOf(k), text: v }));
                     const rep = runOriginalityReport(list, loadLibrary(), d.ai);
@@ -1428,6 +1464,36 @@ export function PaperWriter() {
                     </motion.div>
                   )}
                 </AnimatePresence>
+                {peerReport && (
+                  <div className={`alert ${peerReport.score >= 90 ? "alert-success" : peerReport.score >= 70 ? "alert-warning" : "alert-danger"} py-2 px-3 mb-2 small`}>
+                    <div className="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                      <strong>
+                        <i className="bi bi-award-fill me-1" />
+                        NDUVEX Journal Peer Review: {peerReport.score}/100 — {peerReport.verdict}
+                      </strong>
+                      <div className="d-flex gap-1">
+                        {peerReport.findings.some((f) => f.autoFixable) && (
+                          <button type="button" className="btn btn-sm btn-primary py-0" disabled={peerBusy} onClick={() => void fixPeerReview()}>
+                            <i className="bi bi-magic me-1" />{peerBusy ? "Fixing…" : "Auto-Fix All Issues"}
+                          </button>
+                        )}
+                        <button type="button" className="btn-close btn-sm" aria-label="Dismiss peer review" onClick={() => setPeerReport(null)} />
+                      </div>
+                    </div>
+                    {peerReport.findings.length === 0 ? (
+                      <div className="mt-1">No leaked draft notes, spelling inconsistencies, off-topic citations, or reference mismatches detected.</div>
+                    ) : (
+                      <ul className="mb-0 mt-1 ps-3">
+                        {peerReport.findings.map((f, idx) => (
+                          <li key={idx}>
+                            <span className={`badge me-1 ${f.severity === "error" ? "text-bg-danger" : "text-bg-secondary"}`}>{f.category.replace("_", " ")}</span>
+                            {f.message}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
                 {refAudit && (
                   <div className={`alert ${refAudit.ok ? "alert-success" : "alert-warning"} py-2 px-3 mb-2 small`}>
                     <div className="d-flex flex-wrap align-items-center justify-content-between gap-2">

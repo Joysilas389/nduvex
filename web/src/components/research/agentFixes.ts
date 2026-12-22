@@ -132,8 +132,9 @@ export async function findVerifiedCitations(
   const fills: CitationFillResult[] = [];
   let skipped = 0;
 
-  const scorePaper = (p: Paper, sentTerms: string[], isMethodClaim: boolean) => {
+  const scorePaper = (p: Paper, sentTerms: string[], isMethodClaim: boolean, methodKeyword?: string) => {
     if (isNonResearchJunk(p) || p.kind === "protocol") return { p, relevant: false, score: 0 };
+    const titleLower = (p.title ?? "").toLowerCase();
     const titleWords = new Set(wordTokens(p.title ?? ""));
     const fullWords = new Set(wordTokens(`${p.title ?? ""} ${p.abstract ?? ""}`));
     const topicTitleHits = topicTerms.filter((t) => titleWords.has(t)).length;
@@ -141,8 +142,9 @@ export async function findVerifiedCitations(
     const sentHits = sentTerms.filter((t) => fullWords.has(t)).length;
     const sentTitleHits = sentTerms.filter((t) => titleWords.has(t)).length;
     if (isMethodClaim) {
-      const relevant = sentTitleHits >= 1 && sentHits >= Math.min(2, sentTerms.length);
-      return { p, relevant, score: sentTitleHits * 5 + sentHits * 3 + (p.abstract ? 1 : 0) };
+      const hasMethodInTitle = methodKeyword ? titleLower.includes(methodKeyword.toLowerCase()) : sentTitleHits >= 2;
+      const relevant = hasMethodInTitle && sentHits >= Math.min(2, sentTerms.length);
+      return { p, relevant, score: (hasMethodInTitle ? 10 : 0) + sentTitleHits * 4 + sentHits * 2 + (p.abstract ? 1 : 0) };
     }
     const minTopic = topicTerms.length >= 3 ? 2 : Math.min(1, topicTerms.length);
     const relevant =
@@ -195,12 +197,14 @@ export async function findVerifiedCitations(
       skipped++;
       continue;
     }
-    const isMethodClaim = METHOD_CLAIM_RE.test(item.sentence);
+    const methodMatch = METHOD_CLAIM_RE.exec(item.sentence);
+    const isMethodClaim = Boolean(methodMatch);
+    const methodKeyword = methodMatch?.[1];
 
     try {
       // 1. Try researcher's saved Source Library first.
       const libCandidates = currentLib
-        .map((p) => scorePaper(p, sentTerms, isMethodClaim))
+        .map((p) => scorePaper(p, sentTerms, isMethodClaim, methodKeyword))
         .filter((x) => x.relevant)
         .sort((a, b) => b.score - a.score)
         .slice(0, 4)
@@ -212,11 +216,11 @@ export async function findVerifiedCitations(
       if (!best) {
         opts.onProgress?.(i, picked.length, `Searching databases for citation ${i + 1}/${picked.length}…`);
         const queryTerms = isMethodClaim
-          ? sentTerms.slice(0, 6).join(" ")
+          ? `${methodKeyword ?? ""} ${sentTerms.slice(0, 4).join(" ")}`.trim()
           : [...new Set([...topicTerms.slice(0, 4), ...sentTerms.slice(0, 4)])].join(" ");
         const res = await search("all", queryTerms, { excludeProtocols: true }, opts.signal);
         const liveCandidates = res.papers
-          .map((p) => scorePaper(p, sentTerms, isMethodClaim))
+          .map((p) => scorePaper(p, sentTerms, isMethodClaim, methodKeyword))
           .filter((x) => x.relevant)
           .sort((a, b) => b.score - a.score)
           .slice(0, 4)
