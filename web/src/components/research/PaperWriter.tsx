@@ -11,7 +11,7 @@ import { STYLES, forAi, isNonResearchJunk, keysIn, loadFolders, loadLibrary, typ
 import { runOriginalityReport, runLiveOriginalityScan, aiStatement, type OriginalityReport, type LiveOriginalityHit } from "./originality";
 import { runDynamicGrammarCheck, applySingleReplacement, addIgnoredTerm, type GrammarLang, type GrammarReport } from "./grammar";
 import { MarkdownLite } from "./MarkdownLite";
-import { paraphraseWithAi, fixGrammarWithAi, findVerifiedCitations, fillKnownBlanksHtml, extractPendingBlanks, fillAllHighlightedWithAi, countHighlightedPlaceholders, auditAndCleanCitations, countCitedKeys, selfCorrectHtml, type CitationFillResult, type CitationAuditItem } from "./agentFixes";
+import { paraphraseWithAi, fixGrammarWithAi, findVerifiedCitations, fillKnownBlanksHtml, extractPendingBlanks, fillAllHighlightedWithAi, countHighlightedPlaceholders, auditAndCleanCitations, countCitedKeys, selfCorrectHtml, stripUnresolvedCitationTags, type CitationFillResult, type CitationAuditItem } from "./agentFixes";
 import {
   blankDraft, cleanWriter, loadWriter, nodeText, outlineDoc, parseOutline, partId, resolveDoc, saveWriter, refOf, sectionsOf, templateOutline, titleOf, textToHtml, toDocx, toMarkdown, wordCount,
   type Part, type WriterDraft,
@@ -877,7 +877,7 @@ export function PaperWriter() {
                               try {
                                 const { fills, skipped, updatedLib } = await findVerifiedCitations(list, loadLibrary(), {
                                   topic: d.plan.title || d.plan.question,
-                                  maxItems: 6,
+                                  maxItems: 30,
                                   onProgress: (_d, _t, label) => setCiteFillProgress(label),
                                 });
                                 setLib(updatedLib);
@@ -897,7 +897,8 @@ export function PaperWriter() {
                                     ed.commands.setContent(html);
                                     const updatedDoc = ed.getJSON();
                                     setD((x) => ({ ...x, doc: updatedDoc }));
-                                    const fresh = [...sectionsOf(updatedDoc).entries()].filter(([k, v]) => !isRefs(k) && v.trim()).map(([k, v]) => ({ title: titleOf(k), text: v }));
+                                    await refreshRefs();
+                                    const fresh = [...sectionsOf(ed.getJSON()).entries()].filter(([k, v]) => !isRefs(k) && v.trim()).map(([k, v]) => ({ title: titleOf(k), text: v }));
                                     setOrigReport(runOriginalityReport(fresh, updatedLib, d.ai));
                                   }
                                   note(`Added ${fills.length} verified on-topic citation${fills.length === 1 ? "" : "s"}${skipped ? ` (${skipped} left [citation needed] — no strong match)` : ""}`);
@@ -913,6 +914,26 @@ export function PaperWriter() {
                               }
                             }}>
                               {citeFillBusy ? <><span className="spinner-border spinner-border-sm me-1" aria-hidden="true" />Finding…</> : <><i className="bi bi-journal-check me-1" />Fill verified citations ({origReport.citationNeededCount})</>}
+                            </button>
+                          )}
+                          {origReport.citationNeededCount > 0 && ed && (
+                            <button
+                              type="button"
+                              className="btn btn-outline-secondary btn-sm py-0 px-2"
+                              title="Remove any remaining [citation needed] tags that have no verified source"
+                              onClick={() => {
+                                const res = stripUnresolvedCitationTags(ed.getHTML());
+                                if (res.removed > 0) {
+                                  ed.commands.setContent(res.html);
+                                  const updatedDoc = ed.getJSON();
+                                  setD((x) => ({ ...x, doc: updatedDoc }));
+                                  const fresh = [...sectionsOf(updatedDoc).entries()].filter(([k, v]) => !isRefs(k) && v.trim()).map(([k, v]) => ({ title: titleOf(k), text: v }));
+                                  setOrigReport(runOriginalityReport(fresh, loadLibrary(), d.ai));
+                                  note(`Cleared ${res.removed} unresolved [citation needed] tag${res.removed === 1 ? "" : "s"}`);
+                                }
+                              }}
+                            >
+                              <i className="bi bi-eraser me-1" />Clear remaining tags
                             </button>
                           )}
                           {ed && countCitedKeys(ed.getText()) > 0 && (
