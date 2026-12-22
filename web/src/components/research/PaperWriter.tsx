@@ -96,6 +96,8 @@ export function PaperWriter() {
   const [citing, setCiting] = useState(false);
   const [refAudit, setRefAudit] = useState<RefAuditReport | null>(null);
   const [auditingRefs, setAuditingRefs] = useState(false);
+  const [polishAllBusy, setPolishAllBusy] = useState("");
+  const polishAllAbort = useRef<AbortController | null>(null);
   const [find, setFind] = useState("");
   const [all, setAll] = useState(false);
   const [printing, setPrinting] = useState("");
@@ -357,7 +359,61 @@ export function PaperWriter() {
     scrollToSection(ed, title);
     setD((x) => ({ ...x, ai: [...x.ai, text.trim()].slice(-200) }));
   };
-  const go = async (title: string) => { setCur(title); if (ed) (await editorTools()).scrollToSection(ed, title); };
+  const go = async (title: string) => {
+    setCur(title);
+    if (title !== "__ALL__" && ed) (await editorTools()).scrollToSection(ed, title);
+  };
+  const polishAllHumanTone = async () => {
+    if (!ed || !PROXY || polishAllBusy) return;
+    const liveSecs = sectionsOf(ed.getJSON());
+    const targets = leaves.filter((p) => !isRefs(p.title) && (liveSecs.get(ref(p)) ?? "").trim().length > 0);
+    if (!targets.length) {
+      note("Write or draft at least one section first before polishing all sections.");
+      return;
+    }
+    const ctrl = new AbortController();
+    polishAllAbort.current = ctrl;
+    const prefs = loadPrefs();
+    const lib2 = loadLibrary();
+    const { fillSection } = await editorTools();
+    let done = 0;
+    try {
+      for (let i = 0; i < targets.length; i++) {
+        if (ctrl.signal.aborted) break;
+        const p = targets[i];
+        const rKey = ref(p);
+        const existing = (sectionsOf(ed.getJSON()).get(rKey) ?? "").trim();
+        if (!existing) continue;
+        setPolishAllBusy(`Polishing ${i + 1}/${targets.length}: ${p.title}…`);
+        const system = [
+          BASE_RULES,
+          `Revise the researcher's "${label(p)}" section into natural, crisp, human academic journal prose.`,
+          "Eliminate all AI clichés, robotic transitions, and buzzwords (e.g., delve, pivotal, underscore, tapestry, testament, multifaceted, comprehensive, leverage, foster, paramount, notably, furthermore, moreover, it is important to note).",
+          "Keep every number, statistic, fact, [blank], and [@key] citation EXACTLY as given. Never invent data or citations. Return ONLY the revised section body without its heading or markdown symbols (* or #).",
+        ].join(" ");
+        const user = `Section: ${label(p)}\n\nCurrent text:\n${existing}`;
+        const polished = (await ask({ system, user, prefs, signal: ctrl.signal, onText: () => {} })).trim();
+        if (polished && !ctrl.signal.aborted) {
+          const rawHtml = textToHtml(polished, (p.level ?? 1) + 2 > 4 ? 4 : (p.level ?? 1) + 2);
+          const { html } = await selfCorrectHtml(rawHtml, lib2, { topic: d.plan.title || d.plan.question });
+          fillSection(ed, rKey, html, "replace", (p.level ?? 1) + 1);
+          done++;
+        }
+      }
+      if (done > 0) {
+        await refreshRefs();
+        note(`Polished ${done} section${done > 1 ? "s" : ""} to natural human tone`);
+        logAgent("research", `Polished ${done} sections to human tone`, "Rewrote all drafted sections into natural academic prose with self-correction", "done", "research");
+      }
+    } catch (e: unknown) {
+      if (!ctrl.signal.aborted) {
+        note(e instanceof Error ? e.message : "Could not finish polishing all sections");
+      }
+    } finally {
+      polishAllAbort.current = null;
+      setPolishAllBusy("");
+    }
+  };
 
   return (
     <div>
@@ -458,17 +514,22 @@ export function PaperWriter() {
               <div className="col-lg-3">
                 <div className="d-lg-none mb-2">
                   <label className="visually-hidden" htmlFor="wr-sec">Section</label>
-                  <select id="wr-sec" className="form-select form-select-sm" value={curPart ? ref(curPart) : ""} onChange={(e) => go(e.target.value)}>
+                  <select id="wr-sec" className="form-select form-select-sm" value={cur === "__ALL__" ? "__ALL__" : (curPart ? ref(curPart) : "")} onChange={(e) => go(e.target.value)}>
+                    <option value="__ALL__">★ All sections (whole paper)</option>
                     {d.outline.map((p) => <option key={p.id} value={ref(p)}>{p.level === 2 ? "  · " : ""}{p.title}</option>)}
                   </select>
                 </div>
                 <nav className="wd-nav d-none d-lg-block card shadow-sm" aria-label="Sections">
                   <div className="card-header small fw-semibold d-flex align-items-center">Sections<button type="button" className="btn btn-link btn-sm ms-auto p-0" onClick={() => setD((x) => ({ ...x, step: "outline" }))}>Edit outline</button></div>
                   <div className="list-group list-group-flush">
+                    <button type="button" className={`list-group-item list-group-item-action d-flex align-items-center gap-2 small py-1 fw-semibold${cur === "__ALL__" ? " active" : ""}`} onClick={() => go("__ALL__")}>
+                      <i className="bi bi-stars" aria-hidden="true" />
+                      <span className="flex-grow-1 text-truncate">All sections (whole paper)</span>
+                    </button>
                     {d.outline.map((p) => {
                       const w = wordCount(secs.get(ref(p)) ?? "");
                       return (
-                        <button key={p.id} type="button" className={`list-group-item list-group-item-action d-flex align-items-center gap-2 small py-1${p.level === 2 ? " ps-4" : ""}${curPart === p ? " active" : ""}`} onClick={() => go(ref(p))}>
+                        <button key={p.id} type="button" className={`list-group-item list-group-item-action d-flex align-items-center gap-2 small py-1${p.level === 2 ? " ps-4" : ""}${cur !== "__ALL__" && curPart === p ? " active" : ""}`} onClick={() => go(ref(p))}>
                           <span className={`ms-dot ${w ? (w >= target(p.title) * 0.6 ? "done" : "going") : "empty"}`} aria-hidden="true" />
                           <span className="flex-grow-1 text-truncate">{p.title}</span><span className="opacity-75">{w || ""}</span>
                         </button>
@@ -476,20 +537,44 @@ export function PaperWriter() {
                     })}
                   </div>
                 </nav>
-                {curPart && PROXY && (
+                {(cur === "__ALL__" || curPart) && PROXY && (
                   <div className="card shadow-sm mt-3 wd-ai">
                     <div className="card-body p-2">
                       <div className="d-flex align-items-center justify-content-between gap-1 mb-1">
-                        <span className="small fw-semibold"><i className="bi bi-stars me-1 text-primary" />{curPart.title}</span>
+                        <span className="small fw-semibold"><i className="bi bi-stars me-1 text-primary" />{cur === "__ALL__" ? "All sections (whole paper)" : curPart!.title}</span>
                         <span className="badge text-bg-success-subtle text-success-emphasis fw-normal" style={{ fontSize: "0.66rem" }} title="Built-in rules ban AI buzzwords, filler, and fabricated citations or numbers.">Human tone</span>
                       </div>
-                      {curPart.points.trim() && <div className="small text-body-secondary mb-1 wd-points">{curPart.points}</div>}
-                      <AiAssist key={`${curPart.id}-${(secs.get(ref(curPart)) ?? "").trim() ? "i" : "d"}`} compact studio="Research" label={(secs.get(ref(curPart)) ?? "").trim() ? "Polish to human tone" : "Write this section"} task={`writer ${(secs.get(ref(curPart)) ?? "").trim() ? "improve" : "draft"} ${curPart.title}`}
-                        system={sectionSystem(curPart, (secs.get(ref(curPart)) ?? "").trim() ? "improve" : "draft")} build={() => sectionPayload(curPart)} check={citeCheck}
-                        uses={[
-                          { label: "Put in the section", icon: "bi-arrow-left-right", run: (r) => put(ref(curPart), r, "replace") },
-                          { label: "Add to the end", icon: "bi-plus-lg", run: (r) => put(ref(curPart), r, "append") },
-                        ]} />
+                      {cur === "__ALL__" ? (
+                        <div className="small text-body-secondary mb-2">
+                          Rewrite every drafted section in your paper into crisp, natural human researcher prose while keeping all numbers, facts, and citations intact.
+                        </div>
+                      ) : (
+                        <>
+                          {curPart!.points.trim() && <div className="small text-body-secondary mb-1 wd-points">{curPart!.points}</div>}
+                          <AiAssist key={`${curPart!.id}-${(secs.get(ref(curPart!)) ?? "").trim() ? "i" : "d"}`} compact studio="Research" label={(secs.get(ref(curPart!)) ?? "").trim() ? "Polish to human tone" : "Write this section"} task={`writer ${(secs.get(ref(curPart!)) ?? "").trim() ? "improve" : "draft"} ${curPart!.title}`}
+                            system={sectionSystem(curPart!, (secs.get(ref(curPart!)) ?? "").trim() ? "improve" : "draft")} build={() => sectionPayload(curPart!)} check={citeCheck}
+                            uses={[
+                              { label: "Put in the section", icon: "bi-arrow-left-right", run: (r) => put(ref(curPart!), r, "replace") },
+                              { label: "Add to the end", icon: "bi-plus-lg", run: (r) => put(ref(curPart!), r, "append") },
+                            ]} />
+                        </>
+                      )}
+                      <div className={`${cur === "__ALL__" ? "" : "mt-2 pt-2 border-top"} d-flex flex-wrap align-items-center gap-2`}>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary w-100"
+                          disabled={Boolean(polishAllBusy)}
+                          onClick={() => void polishAllHumanTone()}
+                        >
+                          <i className={`bi ${polishAllBusy ? "bi-hourglass-split" : "bi-stars"} me-1`} />
+                          {polishAllBusy || "Polish ALL sections to human tone"}
+                        </button>
+                        {polishAllBusy && (
+                          <button type="button" className="btn btn-sm btn-outline-danger w-100" onClick={() => polishAllAbort.current?.abort()}>
+                            Stop
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 )}
