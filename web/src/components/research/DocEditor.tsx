@@ -152,6 +152,8 @@ type Props = {
   onArrangeRefs?: () => void;
   onAuditRefs?: () => void;
   auditingRefs?: boolean;
+  citationStyle?: string;
+  onCitationStyleChange?: (style: string) => void;
 };
 
 const STYLE_OPTS = [
@@ -172,7 +174,7 @@ const SCI_SYMBOLS = [
 
 type RibbonTab = "home" | "insert" | "layout" | "refs";
 
-export default function DocEditor({ content, onChange, onReady, onCite, onArrangeRefs, onAuditRefs, auditingRefs }: Props) {
+export default function DocEditor({ content, onChange, onReady, onCite, onArrangeRefs, onAuditRefs, auditingRefs, citationStyle, onCitationStyleChange }: Props) {
   const [ribbon, setRibbon] = useState<RibbonTab>("home");
   const [findOpen, setFindOpen] = useState(false);
   const [symbolsOpen, setSymbolsOpen] = useState(false);
@@ -401,20 +403,34 @@ export default function DocEditor({ content, onChange, onReady, onCite, onArrang
 
         {ribbon === "refs" && (
           <>
+            {citationStyle && onCitationStyleChange && (
+              <select
+                className="form-select form-select-sm"
+                style={{ maxWidth: 230 }}
+                aria-label="Unified citation and reference style"
+                title="Applies the exact same style to both in-text citations and References"
+                value={citationStyle}
+                onChange={(e) => onCitationStyleChange(e.target.value)}
+              >
+                <option value="vancouver">Vancouver — [1] &amp; 1. Ref</option>
+                <option value="ama">AMA — [1] &amp; 1. Ref</option>
+                <option value="apa">APA — (Author, Year) &amp; A–Z</option>
+                <option value="harvard">Harvard — (Author, Year) &amp; A–Z</option>
+              </select>
+            )}
             <button type="button" className="btn btn-sm btn-primary" onMouseDown={(e) => e.preventDefault()} onClick={onCite}>
               <i className="bi bi-journal-plus me-1" />Insert Citation + Sync Reference
             </button>
             {onArrangeRefs && (
               <button type="button" className="btn btn-sm btn-outline-primary" onMouseDown={(e) => e.preventDefault()} onClick={onArrangeRefs}>
-                <i className="bi bi-sort-numeric-down me-1" />Arrange &amp; Number References
+                <i className="bi bi-sort-numeric-down me-1" />Arrange &amp; Unify Refs
               </button>
             )}
             {onAuditRefs && (
               <button type="button" className="btn btn-sm btn-outline-success" disabled={auditingRefs} onMouseDown={(e) => e.preventDefault()} onClick={onAuditRefs}>
-                <i className="bi bi-robot me-1" />{auditingRefs ? "Checking with AI…" : "AI Verify Citations & References"}
+                <i className="bi bi-robot me-1" />{auditingRefs ? "Checking with AI…" : "AI Verify Style & Refs"}
               </button>
             )}
-            <span className="small text-body-secondary ms-1">Inserting a citation automatically updates &amp; arranges your References section.</span>
           </>
         )}
       </div>
