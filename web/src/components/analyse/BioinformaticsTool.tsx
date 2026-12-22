@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { readTab, writeTab } from "../../lib/tabState";
 import { useProject } from "../../project/store";
 import { adjustPValues, computeHweAndGenetics, computeQpcrDdCt, fitDoseResponse4PL } from "./clinicalMath";
 
@@ -32,7 +33,8 @@ const parseNums = (s: string) => s.split(/[\s,;]+/).map(Number).filter(Number.is
 
 export function BioinformaticsTool() {
   const { publishAsset, sendAssetToPaper } = useProject();
-  const [tab, setTab] = useState<Tab>("hwe");
+  const [tab, setTabState] = useState<Tab>(() => readTab("nduvex-tab-bioinfo", ["hwe", "qpcr", "volcano", "ic50"] as const, "hwe"));
+  const setTab = (t: Tab) => { writeTab("nduvex-tab-bioinfo", t); setTabState(t); };
 
   // 1. HWE & Genetic Association
   const [cAA, setCAA] = useState(48);

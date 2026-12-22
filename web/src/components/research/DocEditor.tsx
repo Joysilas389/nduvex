@@ -149,17 +149,45 @@ type Props = {
   onChange: (doc: JSONContent) => void;
   onReady: (ed: Editor | null) => void;
   onCite: () => void;
+  onArrangeRefs?: () => void;
+  onAuditRefs?: () => void;
+  auditingRefs?: boolean;
 };
+
 const STYLE_OPTS = [
-  { v: "p", name: "Normal text" }, { v: "1", name: "Title" }, { v: "2", name: "Heading" }, { v: "3", name: "Sub-heading" }, { v: "4", name: "Minor heading" },
+  { v: "p", name: "Normal text" }, { v: "1", name: "Title" }, { v: "2", name: "Heading 1" }, { v: "3", name: "Heading 2" }, { v: "4", name: "Heading 3" },
 ];
 
-export default function DocEditor({ content, onChange, onReady, onCite }: Props) {
+const FONT_OPTS = [
+  { v: "'Times New Roman', Times, serif", name: "Times New Roman (Journal)" },
+  { v: "Georgia, 'Cambria', serif", name: "Georgia / Serif" },
+  { v: "'Garamond', 'Palatino Linotype', serif", name: "Garamond" },
+  { v: "Inter, system-ui, -apple-system, sans-serif", name: "Inter (Modern Sans)" },
+];
+
+const SCI_SYMBOLS = [
+  "±", "≤", "≥", "≠", "≈", "×", "÷", "α", "β", "γ", "δ", "μ", "σ", "χ²", "τ²", "η²", "Δ", "∞", "→",
+  "p < 0.001", "95% CI", "I² = ", "n = ",
+];
+
+type RibbonTab = "home" | "insert" | "layout" | "refs";
+
+export default function DocEditor({ content, onChange, onReady, onCite, onArrangeRefs, onAuditRefs, auditingRefs }: Props) {
+  const [ribbon, setRibbon] = useState<RibbonTab>("home");
   const [findOpen, setFindOpen] = useState(false);
+  const [symbolsOpen, setSymbolsOpen] = useState(false);
+  const [outlineOpen, setOutlineOpen] = useState(false);
+  const [focusMode, setFocusMode] = useState(false);
+  const [hideMarks, setHideMarks] = useState(false);
+  const [fontFamily, setFontFamily] = useState(FONT_OPTS[0].v);
+  const [fontSize, setFontSize] = useState(11.5);
+  const [lineHeight, setLineHeight] = useState(1.65);
+  const [zoom, setZoom] = useState(100);
   const [find, setFind] = useState("");
   const [repl, setRepl] = useState("");
   const [msg, setMsg] = useState("");
   const timer = useRef<number | undefined>(undefined);
+
   const ed = useEditor({
     extensions: [...EXTENSIONS, Marks, Placeholder.configure({ placeholder: ({ node }) => (node.type.name === "heading" ? "Heading" : "Write here, or ask NDUVEX AI to draft this section") })],
     content: content ?? "<h1>[Title]</h1><p></p>",
@@ -169,28 +197,54 @@ export default function DocEditor({ content, onChange, onReady, onCite }: Props)
   });
   useEffect(() => { onReady(ed); return () => onReady(null); }, [ed]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { clearTimeout(timer.current); if (ed && !ed.isDestroyed) onChange(ed.getJSON()); }, [ed]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const st = useEditorState({
     editor: ed,
-    selector: ({ editor: e }) => ({
-      style: e.isActive("heading") ? String(e.getAttributes("heading").level) : "p",
-      bold: e.isActive("bold"), italic: e.isActive("italic"), underline: e.isActive("underline"), strike: e.isActive("strike"),
-      sup: e.isActive("superscript"), sub: e.isActive("subscript"), hl: e.isActive("highlight"),
-      ul: e.isActive("bulletList"), ol: e.isActive("orderedList"), quote: e.isActive("blockquote"), table: e.isActive("table"), link: e.isActive("link"),
-      align: (["left", "center", "right", "justify"] as const).find((a) => e.isActive({ textAlign: a })) ?? "left",
-      undo: e.can().undo(), redo: e.can().redo(),
-      words: (e.state.doc.textContent.match(/\S+/g) ?? []).length,
-    }),
+    selector: ({ editor: e }) => {
+      const txt = e.state.doc.textContent;
+      const words = (txt.match(/\S+/g) ?? []).length;
+      const chars = txt.length;
+      const cites = (txt.match(/\[@[^\]]+\]/g) ?? []).length;
+      const headings: { text: string; level: number; pos: number }[] = [];
+      e.state.doc.forEach((node, offset) => {
+        if (node.type.name === "heading" && node.textContent.trim()) {
+          headings.push({ text: node.textContent.trim(), level: Number(node.attrs.level || 2), pos: offset });
+        }
+      });
+      return {
+        style: e.isActive("heading") ? String(e.getAttributes("heading").level) : "p",
+        bold: e.isActive("bold"), italic: e.isActive("italic"), underline: e.isActive("underline"), strike: e.isActive("strike"),
+        sup: e.isActive("superscript"), sub: e.isActive("subscript"), hl: e.isActive("highlight"),
+        ul: e.isActive("bulletList"), ol: e.isActive("orderedList"), quote: e.isActive("blockquote"), table: e.isActive("table"), link: e.isActive("link"),
+        align: (["left", "center", "right", "justify"] as const).find((a) => e.isActive({ textAlign: a })) ?? "left",
+        undo: e.can().undo(), redo: e.can().redo(),
+        words, chars, cites, headings,
+      };
+    },
   });
   if (!ed || !st) return null;
+
   const c = () => ed.chain().focus();
-  const B = ({ on, icon, label, run, dis }: { on?: boolean; icon: string; label: string; run: () => void; dis?: boolean }) => (
-    <button type="button" className={`btn btn-sm wd-tb${on ? " active" : ""}`} aria-pressed={on} aria-label={label} title={label} disabled={dis} onMouseDown={(e) => e.preventDefault()} onClick={run}><i className={`bi ${icon}`} /></button>
+  const B = ({ on, icon, label, run, dis, text }: { on?: boolean; icon: string; label: string; run: () => void; dis?: boolean; text?: string }) => (
+    <button type="button" className={`btn btn-sm wd-tb${on ? " active" : ""}`} aria-pressed={on} aria-label={label} title={label} disabled={dis} onMouseDown={(e) => e.preventDefault()} onClick={run}>
+      <i className={`bi ${icon}${text ? " me-1" : ""}`} />{text}
+    </button>
   );
   const setStyle = (v: string) => { if (v === "p") c().setParagraph().run(); else c().setHeading({ level: Number(v) as 1 | 2 | 3 | 4 }).run(); };
   const link = () => {
     if (st.link) { c().unsetLink().run(); return; }
     const url = prompt("Web address (https://…)")?.trim();
     if (url && /^https:\/\//.test(url)) c().setLink({ href: url }).run();
+  };
+  const countMatches = (q: string) => {
+    if (!q) return 0;
+    let total = 0;
+    ed.state.doc.descendants((node) => {
+      if (!node.isText || !node.text) return;
+      let i = node.text.indexOf(q);
+      while (i >= 0) { total++; i = node.text.indexOf(q, i + q.length); }
+    });
+    return total;
   };
   const replaceAll = () => {
     if (!find) return;
@@ -218,50 +272,164 @@ export default function DocEditor({ content, onChange, onReady, onCite }: Props)
     const at = hit ?? first;
     if (at === null) { setMsg("Not found"); return; }
     c().setTextSelection({ from: at, to: at + find.length }).scrollIntoView().run();
-    setMsg("");
+    const total = countMatches(find);
+    setMsg(`${total} match${total === 1 ? "" : "es"}`);
+  };
+  const jumpToPos = (pos: number) => {
+    const dom = ed.view.nodeDOM(pos) as HTMLElement | null;
+    dom?.scrollIntoView({ behavior: "smooth", block: "start" });
+    ed.chain().focus().setTextSelection(Math.min(pos + 1, ed.state.doc.content.size)).run();
+  };
+  const insertCallout = () => {
+    c().insertContent("<blockquote><p><strong>Key Clinical / Methodological Note:</strong> Enter summary here.</p></blockquote>").run();
   };
 
+  const estPages = Math.max(1, Math.ceil(st.words / 275));
+  const readMins = Math.max(1, Math.ceil(st.words / 220));
+
   return (
-    <div className="wd-shell">
-      <div className="wd-toolbar" role="toolbar" aria-label="Formatting">
-        <div className="btn-group">
-          <B icon="bi-arrow-counterclockwise" label="Undo" run={() => c().undo().run()} dis={!st.undo} />
-          <B icon="bi-arrow-clockwise" label="Redo" run={() => c().redo().run()} dis={!st.redo} />
+    <div className={`wd-shell${focusMode ? " position-fixed top-0 start-0 w-100 h-100 bg-body d-flex flex-column" : ""}`} style={focusMode ? { zIndex: 1060 } : undefined}>
+      {/* Ribbon Tabs (Word-style) */}
+      <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 px-2 pt-2 border-bottom bg-body-tertiary">
+        <div className="d-flex gap-1" role="tablist" aria-label="Editor ribbon tabs">
+          {([
+            ["home", "Home", "bi-fonts"],
+            ["insert", "Insert", "bi-plus-square"],
+            ["layout", "Layout & View", "bi-layout-text-window"],
+            ["refs", "References & AI", "bi-journal-check"],
+          ] as const).map(([k, lbl, ic]) => (
+            <button
+              key={k}
+              type="button"
+              role="tab"
+              aria-selected={ribbon === k}
+              className={`btn btn-sm rounded-bottom-0 border-bottom-0 ${ribbon === k ? "btn-light border fw-semibold text-primary" : "btn-link text-decoration-none text-body-secondary"}`}
+              onClick={() => setRibbon(k)}
+            >
+              <i className={`bi ${ic} me-1`} />{lbl}
+            </button>
+          ))}
         </div>
-        <select className="form-select form-select-sm wd-style" aria-label="Paragraph style" value={st.style} onChange={(e) => setStyle(e.target.value)}>
-          {STYLE_OPTS.map((o) => <option key={o.v} value={o.v}>{o.name}</option>)}
-        </select>
-        <div className="btn-group">
-          <B on={st.bold} icon="bi-type-bold" label="Bold" run={() => c().toggleBold().run()} />
-          <B on={st.italic} icon="bi-type-italic" label="Italic" run={() => c().toggleItalic().run()} />
-          <B on={st.underline} icon="bi-type-underline" label="Underline" run={() => c().toggleUnderline().run()} />
-          <B on={st.strike} icon="bi-type-strikethrough" label="Strikethrough" run={() => c().toggleStrike().run()} />
-          <B on={st.sup} icon="bi-superscript" label="Superscript" run={() => c().toggleSuperscript().run()} />
-          <B on={st.sub} icon="bi-subscript" label="Subscript" run={() => c().toggleSubscript().run()} />
-          <B on={st.hl} icon="bi-highlighter" label="Highlight" run={() => c().toggleHighlight().run()} />
-        </div>
-        <div className="btn-group">
-          <B on={st.ul} icon="bi-list-ul" label="Bulleted list" run={() => c().toggleBulletList().run()} />
-          <B on={st.ol} icon="bi-list-ol" label="Numbered list" run={() => c().toggleOrderedList().run()} />
-          <B on={st.quote} icon="bi-quote" label="Block quote" run={() => c().toggleBlockquote().run()} />
-        </div>
-        <div className="btn-group">
-          <B on={st.align === "left"} icon="bi-text-left" label="Align left" run={() => c().setTextAlign("left").run()} />
-          <B on={st.align === "center"} icon="bi-text-center" label="Centre" run={() => c().setTextAlign("center").run()} />
-          <B on={st.align === "right"} icon="bi-text-right" label="Align right" run={() => c().setTextAlign("right").run()} />
-          <B on={st.align === "justify"} icon="bi-justify" label="Justify" run={() => c().setTextAlign("justify").run()} />
-        </div>
-        <div className="btn-group">
-          <B icon="bi-table" label="Insert table" run={() => c().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()} />
-          <B on={st.link} icon="bi-link-45deg" label={st.link ? "Remove link" : "Add link"} run={link} />
-          <B icon="bi-hr" label="Horizontal line" run={() => c().setHorizontalRule().run()} />
-          <B icon="bi-eraser" label="Clear formatting" run={() => c().unsetAllMarks().clearNodes().run()} />
-        </div>
-        <div className="btn-group">
-          <B on={findOpen} icon="bi-search" label="Find and replace" run={() => setFindOpen((x) => !x)} />
-          <button type="button" className="btn btn-sm btn-outline-primary" onMouseDown={(e) => e.preventDefault()} onClick={onCite}><i className="bi bi-journal-plus me-1" />Cite</button>
+        <div className="d-flex align-items-center gap-1 pb-1">
+          <button type="button" className="btn btn-sm btn-primary" onMouseDown={(e) => e.preventDefault()} onClick={onCite} title="Insert in-text citation and sync References">
+            <i className="bi bi-journal-plus me-1" />Cite
+          </button>
+          {onArrangeRefs && (
+            <button type="button" className="btn btn-sm btn-outline-primary" onMouseDown={(e) => e.preventDefault()} onClick={onArrangeRefs} title="Sort, number, and sync References section">
+              <i className="bi bi-sort-numeric-down me-1" />Arrange Refs
+            </button>
+          )}
+          {onAuditRefs && (
+            <button type="button" className="btn btn-sm btn-outline-success" disabled={auditingRefs} onMouseDown={(e) => e.preventDefault()} onClick={onAuditRefs} title="Verify citations and References with AI">
+              <i className={`bi ${auditingRefs ? "bi-hourglass-split" : "bi-patch-check"} me-1`} />{auditingRefs ? "Auditing…" : "AI Ref Check"}
+            </button>
+          )}
+          <B on={outlineOpen} icon="bi-list-nested" label="Toggle Document Outline" run={() => setOutlineOpen((x) => !x)} />
+          <B on={focusMode} icon={focusMode ? "bi-fullscreen-exit" : "bi-arrows-fullscreen"} label={focusMode ? "Exit Focus Mode" : "Focus Mode"} run={() => setFocusMode((x) => !x)} />
         </div>
       </div>
+
+      {/* Contextual Ribbon Bar */}
+      <div className="wd-toolbar" role="toolbar" aria-label="Formatting">
+        {ribbon === "home" && (
+          <>
+            <div className="btn-group">
+              <B icon="bi-arrow-counterclockwise" label="Undo" run={() => c().undo().run()} dis={!st.undo} />
+              <B icon="bi-arrow-clockwise" label="Redo" run={() => c().redo().run()} dis={!st.redo} />
+            </div>
+            <select className="form-select form-select-sm wd-style" aria-label="Paragraph style" value={st.style} onChange={(e) => setStyle(e.target.value)}>
+              {STYLE_OPTS.map((o) => <option key={o.v} value={o.v}>{o.name}</option>)}
+            </select>
+            <div className="btn-group">
+              <B on={st.bold} icon="bi-type-bold" label="Bold" run={() => c().toggleBold().run()} />
+              <B on={st.italic} icon="bi-type-italic" label="Italic" run={() => c().toggleItalic().run()} />
+              <B on={st.underline} icon="bi-type-underline" label="Underline" run={() => c().toggleUnderline().run()} />
+              <B on={st.strike} icon="bi-type-strikethrough" label="Strikethrough" run={() => c().toggleStrike().run()} />
+              <B on={st.sup} icon="bi-superscript" label="Superscript" run={() => c().toggleSuperscript().run()} />
+              <B on={st.sub} icon="bi-subscript" label="Subscript" run={() => c().toggleSubscript().run()} />
+              <B on={st.hl} icon="bi-highlighter" label="Highlight" run={() => c().toggleHighlight().run()} />
+            </div>
+            <div className="btn-group">
+              <B on={st.ul} icon="bi-list-ul" label="Bulleted list" run={() => c().toggleBulletList().run()} />
+              <B on={st.ol} icon="bi-list-ol" label="Numbered list" run={() => c().toggleOrderedList().run()} />
+              <B on={st.quote} icon="bi-quote" label="Block quote" run={() => c().toggleBlockquote().run()} />
+            </div>
+            <div className="btn-group">
+              <B on={st.align === "left"} icon="bi-text-left" label="Align left" run={() => c().setTextAlign("left").run()} />
+              <B on={st.align === "center"} icon="bi-text-center" label="Centre" run={() => c().setTextAlign("center").run()} />
+              <B on={st.align === "right"} icon="bi-text-right" label="Align right" run={() => c().setTextAlign("right").run()} />
+              <B on={st.align === "justify"} icon="bi-justify" label="Justify" run={() => c().setTextAlign("justify").run()} />
+            </div>
+            <div className="btn-group">
+              <B icon="bi-eraser" label="Clear formatting" run={() => c().unsetAllMarks().clearNodes().run()} />
+              <B on={findOpen} icon="bi-search" label="Find and replace" run={() => setFindOpen((x) => !x)} />
+            </div>
+          </>
+        )}
+
+        {ribbon === "insert" && (
+          <>
+            <B icon="bi-table" label="Insert 3×3 Table" text="Table 3×3" run={() => c().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()} />
+            <B icon="bi-grid-3x3" label="Insert Table 1 (4×5)" text="Table 1 (4×5)" run={() => c().insertTable({ rows: 5, cols: 4, withHeaderRow: true }).run()} />
+            <B on={symbolsOpen} icon="bi-infinity" label="Scientific Symbols" text="Symbols (α, β, ±, χ²)" run={() => setSymbolsOpen((x) => !x)} />
+            <B icon="bi-card-text" label="Insert Key Note Callout" text="Callout Box" run={insertCallout} />
+            <B on={st.link} icon="bi-link-45deg" label={st.link ? "Remove link" : "Add link"} text={st.link ? "Unlink" : "Link"} run={link} />
+            <B icon="bi-hr" label="Section Divider" text="Divider" run={() => c().setHorizontalRule().run()} />
+          </>
+        )}
+
+        {ribbon === "layout" && (
+          <>
+            <select className="form-select form-select-sm" style={{ maxWidth: 195 }} aria-label="Font family" value={fontFamily} onChange={(e) => setFontFamily(e.target.value)}>
+              {FONT_OPTS.map((f) => <option key={f.v} value={f.v}>{f.name}</option>)}
+            </select>
+            <select className="form-select form-select-sm" style={{ maxWidth: 88 }} aria-label="Font size" value={fontSize} onChange={(e) => setFontSize(Number(e.target.value))}>
+              {[10, 10.5, 11, 11.5, 12, 13, 14].map((s) => <option key={s} value={s}>{s} pt</option>)}
+            </select>
+            <select className="form-select form-select-sm" style={{ maxWidth: 155 }} aria-label="Line spacing" value={lineHeight} onChange={(e) => setLineHeight(Number(e.target.value))}>
+              <option value={1.15}>1.15× Compact</option>
+              <option value={1.5}>1.5× Manuscript</option>
+              <option value={1.65}>1.65× Readable</option>
+              <option value={2.0}>2.0× Double-spaced</option>
+            </select>
+            <select className="form-select form-select-sm" style={{ maxWidth: 92 }} aria-label="Page zoom" value={zoom} onChange={(e) => setZoom(Number(e.target.value))}>
+              {[85, 100, 115, 130].map((z) => <option key={z} value={z}>{z}%</option>)}
+            </select>
+            <B on={!hideMarks} icon={hideMarks ? "bi-eye-slash" : "bi-highlighter"} label="Toggle AI highlight visibility" text={hideMarks ? "AI Marks Hidden" : "Show AI Marks"} run={() => setHideMarks((x) => !x)} />
+          </>
+        )}
+
+        {ribbon === "refs" && (
+          <>
+            <button type="button" className="btn btn-sm btn-primary" onMouseDown={(e) => e.preventDefault()} onClick={onCite}>
+              <i className="bi bi-journal-plus me-1" />Insert Citation + Sync Reference
+            </button>
+            {onArrangeRefs && (
+              <button type="button" className="btn btn-sm btn-outline-primary" onMouseDown={(e) => e.preventDefault()} onClick={onArrangeRefs}>
+                <i className="bi bi-sort-numeric-down me-1" />Arrange &amp; Number References
+              </button>
+            )}
+            {onAuditRefs && (
+              <button type="button" className="btn btn-sm btn-outline-success" disabled={auditingRefs} onMouseDown={(e) => e.preventDefault()} onClick={onAuditRefs}>
+                <i className="bi bi-robot me-1" />{auditingRefs ? "Checking with AI…" : "AI Verify Citations & References"}
+              </button>
+            )}
+            <span className="small text-body-secondary ms-1">Inserting a citation automatically updates &amp; arranges your References section.</span>
+          </>
+        )}
+      </div>
+
+      {symbolsOpen && (
+        <div className="wd-toolbar wd-subbar flex-wrap" role="toolbar" aria-label="Scientific symbols">
+          <span className="small text-body-secondary me-1">Insert symbol:</span>
+          {SCI_SYMBOLS.map((sym) => (
+            <button key={sym} type="button" className="btn btn-sm btn-light border py-0 px-2" onMouseDown={(e) => e.preventDefault()} onClick={() => c().insertContent(sym).run()}>
+              {sym}
+            </button>
+          ))}
+        </div>
+      )}
+
       {st.table && (
         <div className="wd-toolbar wd-subbar" role="toolbar" aria-label="Table">
           <span className="small text-body-secondary me-1">Table</span>
@@ -273,6 +441,7 @@ export default function DocEditor({ content, onChange, onReady, onCite }: Props)
           <button type="button" className="btn btn-sm btn-outline-danger" onClick={() => c().deleteTable().run()}>Delete table</button>
         </div>
       )}
+
       {findOpen && (
         <form className="wd-toolbar wd-subbar" onSubmit={(e) => { e.preventDefault(); findNext(); }}>
           <input className="form-control form-control-sm" style={{ maxWidth: 200 }} placeholder="Find" aria-label="Find" value={find} onChange={(e) => setFind(e.target.value)} autoFocus />
@@ -282,10 +451,55 @@ export default function DocEditor({ content, onChange, onReady, onCite }: Props)
           {msg && <span className="small text-body-secondary">{msg}</span>}
         </form>
       )}
-      <div className="wd-desk">
-        <div className="wd-page"><EditorContent editor={ed} /></div>
+
+      <div className={`wd-desk d-flex ${focusMode ? "flex-grow-1 overflow-auto" : ""}`}>
+        {outlineOpen && (
+          <aside className="border-end bg-body-tertiary p-2 flex-shrink-0 d-none d-md-block" style={{ width: 220, maxHeight: focusMode ? "100%" : 680, overflowY: "auto" }} aria-label="Document outline">
+            <div className="small fw-semibold text-body-secondary text-uppercase mb-2 px-1">Document Outline</div>
+            {st.headings.length === 0 ? (
+              <div className="small text-body-secondary px-1">No headings yet.</div>
+            ) : (
+              <div className="d-flex flex-column gap-1">
+                {st.headings.map((h, i) => (
+                  <button
+                    key={`${h.pos}-${i}`}
+                    type="button"
+                    className="btn btn-sm btn-link text-start text-decoration-none text-body py-1 px-1 text-truncate"
+                    style={{ paddingLeft: `${Math.max(0, h.level - 1) * 10 + 4}px`, fontSize: h.level <= 2 ? "0.82rem" : "0.76rem" }}
+                    onClick={() => jumpToPos(h.pos)}
+                    title={h.text}
+                  >
+                    {h.text}
+                  </button>
+                ))}
+              </div>
+            )}
+          </aside>
+        )}
+        <div className="flex-grow-1 d-flex justify-content-center overflow-auto">
+          <div
+            className="wd-page"
+            style={{
+              fontFamily,
+              fontSize: `${fontSize}pt`,
+              lineHeight,
+              transform: zoom !== 100 ? `scale(${zoom / 100})` : undefined,
+              transformOrigin: "top center",
+            }}
+          >
+            {hideMarks && <style>{".wd-doc mark { background: transparent !important; color: inherit !important; }"}</style>}
+            <EditorContent editor={ed} />
+          </div>
+        </div>
       </div>
-      <div className="wd-status small text-body-secondary">{st.words.toLocaleString("en-GB")} words · saved on this device</div>
+
+      <div className="wd-status small text-body-secondary d-flex flex-wrap align-items-center justify-content-between gap-2">
+        <span>
+          <strong>{st.words.toLocaleString("en-GB")}</strong> words · {st.chars.toLocaleString("en-GB")} chars · ~{estPages} {estPages === 1 ? "page" : "pages"} · {readMins} min read · <strong>{st.cites}</strong> in-text {st.cites === 1 ? "citation" : "citations"}
+        </span>
+        <span><i className="bi bi-cloud-check me-1 text-success" />Auto-saved on this device</span>
+      </div>
     </div>
   );
 }
+

@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { readTab, writeTab } from "../../lib/tabState";
 import { useProject } from "../../project/store";
 import { computeEValue, computeNonInferiority, generateRandomization, groupSequentialBoundaries } from "./clinicalMath";
 
@@ -8,7 +9,8 @@ const fmtP = (p: number) => (p < 0.001 ? "<0.001" : p.toFixed(4));
 
 export function ClinicalTrialTool() {
   const { publishAsset, sendAssetToPaper } = useProject();
-  const [tab, setTab] = useState<Tab>("rand");
+  const [tab, setTabState] = useState<Tab>(() => readTab("nduvex-tab-trials", ["rand", "noninf", "evalue", "interim"] as const, "rand"));
+  const setTab = (t: Tab) => { writeTab("nduvex-tab-trials", t); setTabState(t); };
 
   // 1. Randomization state
   const [nPerStratum, setNPerStratum] = useState(24);

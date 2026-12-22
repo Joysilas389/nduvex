@@ -51,15 +51,16 @@ const ToolFallback = () => (
   </div>
 );
 
-// The tool chosen last survives a remount, such as when a file opened from a tool finishes profiling.
-let lastTool: Tool | null = null;
+import { readTab, writeTab } from "../../lib/tabState";
+
+const TOOL_KEYS: readonly Tool[] = TOOLS.map((t) => t.key);
 
 /** The analytics studio: tools on the left, the working surface on the right. */
 export function AnalyseStudio({ p, file, onFile }: { p: DatasetProfile | null; file: File | null; onFile: (f: File) => void }) {
   const { publishAsset, sendAssetToPaper, logAgent } = useProject();
   const reduce = useReducedMotion();
-  const [tool, setToolState] = useState<Tool>(() => lastTool ?? (p ? "compare" : "epicalc"));
-  const setTool = (t: Tool) => { lastTool = t; setToolState(t); };
+  const [tool, setToolState] = useState<Tool>(() => readTab("nduvex-tab-analyse", TOOL_KEYS, p ? "compare" : "epicalc"));
+  const setTool = (t: Tool) => { writeTab("nduvex-tab-analyse", t); setToolState(t); };
   const out = useRef<HTMLDivElement>(null);
   // Settings applied from a plan; the count remounts the tool so it starts from them.
   const [plan, setPlan] = useState<(Plan & { n: number }) | null>(null);

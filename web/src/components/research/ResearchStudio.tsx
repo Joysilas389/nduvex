@@ -34,14 +34,16 @@ const ToolFallback = () => (
   </div>
 );
 
-let last: Tool = "writer";
+import { readTab, writeTab } from "../../lib/tabState";
+
+const TOOL_KEYS: readonly Tool[] = TOOLS.map((t) => t.key);
 
 /** The research studio: project folders, paper writer, questionnaire, sources, screening, meta-analysis, qualitative coding, rebuttal, posters, and governance. */
 export function ResearchStudio({ profile = null }: { profile?: DatasetProfile | null }) {
-  const [tool, setTool] = useState<Tool>(last);
+  const [tool, setTool] = useState<Tool>(() => readTab("nduvex-tab-research", TOOL_KEYS, "writer"));
   const reduce = useReducedMotion();
   const cur = TOOLS.find((x) => x.key === tool)!;
-  const pick = (k: Tool) => { last = k; setTool(k); };
+  const pick = (k: Tool) => { writeTab("nduvex-tab-research", k); setTool(k); };
   return (
     <div>
       <ProjectBar />
