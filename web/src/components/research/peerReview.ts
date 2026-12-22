@@ -450,7 +450,7 @@ export async function runManuscriptPeerReview(
           `Today's verified calendar date is ${today}; NEVER flag dates on or before ${today} as future-dated or anachronistic. ` +
           `Audit the manuscript for: (1) methodological & statistical rigor (bias, confounding, model validation, sample power), (2) internal consistency between Abstract, Methods, Results & Conclusions, (3) overstated claims or misplaced citations. ` +
           `Output ONLY 1–3 concise lines prefixed with "MAJOR:" or "MINOR:" (or "PASS" if submission-ready).`,
-        user: `Study design: ${designLabel} (${guideLabel})\nCurrent date: ${today}\nTopic: ${topic}\n\nManuscript:\n${fullText.slice(0, 11000)}`,
+        user: `Study design: ${designLabel} (${guideLabel})\nCurrent date: ${today}\nTopic: ${topic}\n\nManuscript (body including Tables 1 & 2):\n${bodyOnlyText.slice(0, 18000)}`,
         prefs: loadPrefs(),
         signal: new AbortController().signal,
         onText: () => {},
