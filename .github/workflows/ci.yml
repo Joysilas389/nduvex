@@ -49,4 +49,5 @@ jobs:
           npm run wasm
           npm run samples
           npm run runtimes
+          npm test
           npm run build
