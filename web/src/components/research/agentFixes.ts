@@ -119,7 +119,7 @@ export async function findVerifiedCitations(
   const targets: { section: string; sentence: string }[] = [];
   for (const sec of sections) {
     for (const s of sentences(sec.text)) {
-      if (/\[citation needed\]/i.test(s)) {
+      if (/\[citation[^\]]*\]/i.test(s)) {
         targets.push({ section: sec.title, sentence: s });
       }
     }
@@ -243,7 +243,7 @@ export async function findVerifiedCitations(
       fills.push({
         section: item.section,
         originalPhrase: item.sentence,
-        replacement: item.sentence.replace(/\[citation needed\]/i, `[@${saved.key}]`),
+        replacement: item.sentence.replace(/\[citation[^\]]*\]/i, `[@${saved.key}]`),
         key: saved.key,
         paper: saved,
       });
@@ -257,10 +257,14 @@ export async function findVerifiedCitations(
   return { fills, skipped, updatedLib: currentLib };
 }
 
-/** Cleanly remove any remaining unresolved `[citation needed]` placeholders when no source exists. */
+/** Cleanly remove ALL remaining unresolved `[citation...]` placeholders (including <mark> and enclosing parens). */
 export function stripUnresolvedCitationTags(html: string): { html: string; removed: number } {
   let removed = 0;
-  const next = html.replace(/\s*(?:<mark[^>]*>)?\[citation needed\](?:<\/mark>)?/gi, () => {
+  let next = html.replace(/\s*\(\s*(?:<mark[^>]*>)?\s*\[citation[^\]]*\]\s*(?:<\/mark>)?\s*\)/gi, () => {
+    removed++;
+    return "";
+  });
+  next = next.replace(/\s*(?:<mark[^>]*>)?\s*\[citation[^\]]*\]\s*(?:<\/mark>)?/gi, () => {
     removed++;
     return "";
   });

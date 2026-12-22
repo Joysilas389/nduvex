@@ -87,12 +87,12 @@ export const EXTENSIONS = [
   FigureNode,
 ];
 
-/** The document as HTML, for printing (preserves yellow highlights on both <mark> and bracketed blanks). */
+/** The document as HTML, for printing (preserves yellow highlights and ensures all DOIs are clickable hyperlinks). */
 export const toHtml = (doc: JSONContent) =>
-  generateHTML(doc, EXTENSIONS).replace(
-    /(?![^<]*>)(\[(?![@\d\]])[^\]]{1,120}\])/g,
-    '<mark class="wd-blank">$1</mark>',
-  );
+  generateHTML(doc, EXTENSIONS)
+    .replace(/(?![^<]*>)(\[(?![@\d\]])[^\]]{1,120}\])/g, '<mark class="wd-blank">$1</mark>')
+    .replace(/(?<!href=")(?<!">)(https?:\/\/(?:dx\.)?doi\.org\/[^\s<]+?)(?=[.,;)\]]*(?:\s|<|$))/gi, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>')
+    .replace(/\bdoi:\s*(10\.\d{4,9}\/[^\s<]+?)(?=[.,;)\]]*(?:\s|<|$))/gi, '<a href="https://doi.org/$1" target="_blank" rel="noopener noreferrer">https://doi.org/$1</a>');
 
 // ---------- Sections: the text between a heading and the next heading of the same level or higher ----------
 

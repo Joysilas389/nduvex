@@ -250,10 +250,23 @@ export async function auditReferences(
   };
 }
 
-/** Format a single library paper as an HTML paragraph for direct reference insertion. */
+/** Escape HTML and convert every DOI (`https://doi.org/...` or `doi:10.xxxx/...`) into a clickable hyperlink. */
+export function linkifyDoisHtml(raw: string): string {
+  const esc = raw.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  return esc
+    .replace(
+      /(https?:\/\/(?:dx\.)?doi\.org\/[^\s<]+?)(?=[.,;)\]]*(?:\s|$))/gi,
+      '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>',
+    )
+    .replace(
+      /\bdoi:\s*(10\.\d{4,9}\/[^\s<]+?)(?=[.,;)\]]*(?:\s|$))/gi,
+      '<a href="https://doi.org/$1" target="_blank" rel="noopener noreferrer">https://doi.org/$1</a>',
+    );
+}
+
+/** Format a single library paper as an HTML paragraph with clickable DOI hyperlink. */
 export function formatSingleRefHtml(paper: Paper, style: Style, index: number): string {
   const numbered = STYLES.find((s) => s.key === style)?.numbered ?? false;
   const raw = `${numbered ? `${index}. ` : ""}${formatRef(paper, style)}`;
-  const txt = raw.replace(/&/g, "&amp;").replace(/</g, "&lt;");
-  return `<p>${txt}</p>`;
+  return `<p>${linkifyDoisHtml(raw)}</p>`;
 }
