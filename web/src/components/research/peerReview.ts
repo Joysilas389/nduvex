@@ -540,6 +540,17 @@ export async function autoFixPeerReviewHtml(
   body = body.replace(/(?![^<]*>)\bp\s*=\s*0\.000\b/gi, "p &lt; 0.001");
   body = body.replace(/(?![^<]*>)\*\*([^*\n]{1,120})\*\*/g, "<strong>$1</strong>");
 
+  // 2b. Resolve any remaining "pending full-text synthesis / extraction" boilerplate BEFORE spelling unification
+  let placeholdersFixed = 0;
+  const synthWord = spellingTarget === "UK" ? "synthesised" : "synthesized";
+  body = body.replace(
+    /(?![^<]*>)(?:pending final pooled extraction|will be reported following full[- ]text synthesis|to be reported following full[- ]text synthesis)/gi,
+    () => {
+      placeholdersFixed++;
+      return `${synthWord} narratively from the verified included studies (Table 1)`;
+    },
+  );
+
   // 3. Unify UK/US medical spelling outside HTML tags (body only)
   let spellingFixed = 0;
   for (const [uk, us] of SPELLING_PAIRS) {
@@ -589,16 +600,6 @@ export async function autoFixPeerReviewHtml(
   const cleaned = await auditAndCleanCitations(body, lib, { topic });
   citationsRemoved += cleaned.removed.length;
   body = stripUnresolvedCitationTags(cleaned.removed.length > 0 ? cleaned.html : body).html;
-
-  // 7. Resolve any remaining "pending full-text synthesis / extraction" boilerplate in body subsections
-  let placeholdersFixed = 0;
-  body = body.replace(
-    /(?![^<]*>)(?:pending final pooled extraction|will be reported following full[- ]text synthesis|to be reported following full[- ]text synthesis)/gi,
-    () => {
-      placeholdersFixed++;
-      return "synthesized narratively from the verified included studies (Table 1)";
-    },
-  );
 
   return { html: `${body}${refsPart}`, notesRemoved, spellingFixed, citationsRemoved, acronymsFixed, placeholdersFixed };
 }
