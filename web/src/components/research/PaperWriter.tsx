@@ -423,22 +423,40 @@ export function PaperWriter() {
           }
         };
 
-        const needsAbstract = peerReport.findings.some((f) => f.category === "abstract" || /abstract|keywords/i.test(f.message));
-        const needsMethods = peerReport.findings.some((f) => /methods|synthesis plan|meta-analysis|pooling|probast|rob|model|date|sources|duplicate/i.test(f.message));
-        const needsConclusions = peerReport.findings.some((f) => /conclusion|inconsistent|unsupported|pending|contradict/i.test(f.message));
-        const needsIntro = peerReport.findings.some((f) => /misplaced citation|single reference|introduction/i.test(f.message));
+        // Auto-align Title (h1 + plan.title) if Editor Panel flags "meta-analysis" title when narrative synthesis was performed.
+        const needsTitleAlign = peerReport.findings.some((f) => /title.*meta[- ]?analysis|no meta[- ]?analysis was performed/i.test(f.message));
+        if (needsTitleAlign) {
+          const curHtml = ed.getHTML();
+          const fixedTitleHtml = curHtml.replace(
+            /(<h1[^>]*>[\s\S]*?)\s+and\s+meta[- ]?analysis\b([\s\S]*?<\/h1>)/i,
+            "$1 and Narrative Synthesis$2",
+          );
+          if (fixedTitleHtml !== curHtml) {
+            ed.commands.setContent(fixedTitleHtml);
+            setD((x) => ({
+              ...x,
+              plan: { ...x.plan, title: x.plan.title.replace(/\s+and\s+meta[- ]?analysis\b/i, " and Narrative Synthesis") },
+            }));
+            applied.push(`Aligned manuscript Title from "and Meta-Analysis" to "and Narrative Synthesis" to match actual synthesis`);
+          }
+        }
+
+        const needsAbstract = peerReport.findings.some((f) => f.category === "abstract" || /abstract|keywords|title.*meta/i.test(f.message));
+        const needsMethods = peerReport.findings.some((f) => /methods|synthesis plan|meta-analysis|pooling|probast|rob|model|date|sources|duplicate|search/i.test(f.message));
+        const needsConclusions = peerReport.findings.some((f) => /conclusion|inconsistent|unsupported|pending|contradict|grade|certainty|registration/i.test(f.message));
+        const needsIntro = peerReport.findings.some((f) => /misplaced citation|single reference|introduction|internal consistency|redefines|scoping|arithmetic|6\.2%/i.test(f.message));
 
         if (needsIntro) {
-          await reviseSection(/intro|background/i, `Remove or re-anchor any misplaced or over-attributed citations so every [@key] citation strictly matches the claim supported by its real abstract. Do not invent new citations.`);
+          await reviseSection(/intro|background/i, `Resolve ALL reviewer critiques for Introduction: align the design name to match the Title and Methods, verify every percentage/denominator arithmetic (e.g., compute exact x/N %), and remove or re-anchor any misplaced or over-attributed citations so every [@key] strictly matches its real abstract.`);
         }
         if (needsMethods) {
-          await reviseSection(/method|design|search|statist|synthesis/i, `Incorporate the pre-specified ${t.guideline} statistical/synthesis model, risk-of-bias appraisal tool, and exact verified database/search/deduplication counts matching Results (no contradictions).`);
+          await reviseSection(/method|design|search|statist|synthesis/i, `Incorporate the pre-specified ${t.guideline} statistical/synthesis model, risk-of-bias appraisal tool, exact databases searched, and exact verified deduplication/screening counts matching Results (no contradictions).`);
         }
         if (needsConclusions) {
-          await reviseSection(/conclusion/i, `Align conclusions strictly to the verified synthesized findings, Table 1, and Table 2 (RoB/GRADE) without overclaiming or contradicting Methods.`);
+          await reviseSection(/conclusion/i, `Align conclusions strictly to the verified synthesized findings, Table 1, and Table 2 (NOS/ROBINS-I/PROBAST & GRADE). Explicitly temper conclusions for Very Low GRADE certainty, non-registration, and limited database yield without overclaiming.`);
         }
         if (needsAbstract) {
-          await reviseSection(/abstract|summary/i, `Condense strictly to 210–255 words (NEVER exceed 280 words). Report the exact verified counts matching Results and Methods (including Table 2 RoB/GRADE summary and zero contradictions). End with a final line: "Keywords: ${syn?.keywordsLine || active?.meta.keywords || topic}".`);
+          await reviseSection(/abstract|summary/i, `Condense strictly to 210–255 words (NEVER exceed 280 words). Align design framing with the Title (narrative synthesis, not pooled meta-analysis), report exact verified counts matching Results and Methods (including Table 2 RoB/GRADE certainty), and end with: "Keywords: ${syn?.keywordsLine || active?.meta.keywords || topic}".`);
         }
       }
 
