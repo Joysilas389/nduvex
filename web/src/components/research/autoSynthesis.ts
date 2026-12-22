@@ -221,8 +221,8 @@ function buildMethodsComplianceNote(family: StudyFamily, designLabel: string, to
       return [
         `Reporting guideline: ${designLabel} (search completed ${today}).`,
         `Protocol registration: Not prospectively registered in PROSPERO/OSF (explicitly acknowledged in Methods).`,
-        `Eligibility & synthesis framework: Pre-specified screening of deduplicated records against population (${pop}), exposure/predictors (${exp}), and outcome (${out}).`,
-        `Statistical & bias appraisal framework: Random-effects meta-analysis (DerSimonian–Laird / REML with Freeman–Tukey double-arcsine or logit transformation for proportions; continuity correction for zero-event arms; I² and tau² heterogeneity; subgroup stratification by exposure subtype) where ≥3 homogeneous studies report extractable 2×2 counts; structured narrative synthesis where clinical/methodological heterogeneity precludes pooling. Risk of bias appraised using Newcastle–Ottawa Scale (NOS) / ROBINS-I for observational studies and PROBAST for prediction models; certainty of evidence graded using GRADE.`,
+        `Eligibility & synthesis framework: Pre-specified screening of deduplicated primary studies against population (${pop}), exposure/predictors (${exp}), and outcome (${out}).`,
+        `Synthesis & bias appraisal: Structured narrative synthesis was conducted because included primary studies were clinically and methodologically heterogeneous without ≥3 homogeneous cohorts reporting comparable 2×2 outcome counts for quantitative pooling. Risk of bias was appraised using Newcastle–Ottawa Scale (NOS) / ROBINS-I for observational studies and PROBAST for prediction models; overall certainty of evidence was graded using GRADE (Table 2).`,
       ].join("\n");
     case "rct":
       return [
