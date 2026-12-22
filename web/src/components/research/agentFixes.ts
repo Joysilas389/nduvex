@@ -104,6 +104,8 @@ function uniqueTokens(text: string, max = 10): string[] {
  * Never inserts off-topic papers or conference digests: every candidate must pass word-boundary
  * relevance scoring AND mandatory AI claim-support confirmation (fails closed if unsure).
  */
+const METHOD_CLAIM_RE = /\b(PRISMA|PROBAST|QUADAS|ROBINS|Newcastle[- ]Ottawa|GRADE|TRIPOD|CONSORT|STROBE|DerSimonian|Egger|Deeks|Cochrane|Cochran|random[- ]effects|funnel plot|meta[- ]regression|hsroc|sroc|bivariate)\b/i;
+
 export async function findVerifiedCitations(
   sections: { title: string; text: string }[],
   existingLib: Paper[],
@@ -122,7 +124,7 @@ export async function findVerifiedCitations(
       }
     }
   }
-  const picked = targets.slice(0, opts.maxItems ?? 6);
+  const picked = targets.slice(0, opts.maxItems ?? 30);
   if (!picked.length) return { fills: [], skipped: 0, updatedLib: existingLib };
 
   const topicTerms = uniqueTokens(opts.topic ?? "", 8);
@@ -130,19 +132,57 @@ export async function findVerifiedCitations(
   const fills: CitationFillResult[] = [];
   let skipped = 0;
 
-  const scorePaper = (p: Paper, sentTerms: string[]) => {
+  const scorePaper = (p: Paper, sentTerms: string[], isMethodClaim: boolean) => {
     if (isNonResearchJunk(p) || p.kind === "protocol") return { p, relevant: false, score: 0 };
     const titleWords = new Set(wordTokens(p.title ?? ""));
     const fullWords = new Set(wordTokens(`${p.title ?? ""} ${p.abstract ?? ""}`));
     const topicTitleHits = topicTerms.filter((t) => titleWords.has(t)).length;
     const topicFullHits = topicTerms.filter((t) => fullWords.has(t)).length;
     const sentHits = sentTerms.filter((t) => fullWords.has(t)).length;
+    const sentTitleHits = sentTerms.filter((t) => titleWords.has(t)).length;
+    if (isMethodClaim) {
+      const relevant = sentTitleHits >= 1 && sentHits >= Math.min(2, sentTerms.length);
+      return { p, relevant, score: sentTitleHits * 5 + sentHits * 3 + (p.abstract ? 1 : 0) };
+    }
     const minTopic = topicTerms.length >= 3 ? 2 : Math.min(1, topicTerms.length);
     const relevant =
       topicTerms.length === 0
-        ? sentHits >= Math.min(3, sentTerms.length)
+        ? sentHits >= Math.min(2, sentTerms.length)
         : (topicTitleHits >= 1 && topicFullHits >= minTopic) && sentHits >= Math.min(2, sentTerms.length);
     return { p, relevant, score: topicTitleHits * 4 + topicFullHits * 2 + sentHits * 2 + (p.abstract ? 1 : 0) };
+  };
+
+  const verifyWithAi = async (candidates: Paper[], sentence: string, isMethodClaim: boolean): Promise<Paper | null> => {
+    if (!candidates.length) return null;
+    if (PROXY) {
+      try {
+        const listText = candidates
+          .map((c, idx) => `[${idx}] "${c.title}" (${c.year}, ${c.journal || "unknown venue"}) — ${(c.abstract ?? "").slice(0, 360)}`)
+          .join("\n");
+        const verdict = await ask({
+          system:
+            "You are a strict peer-review citation verifier. Decide whether ANY candidate paper genuinely supports the specific claim.\n" +
+            (isMethodClaim
+              ? "This claim cites a research methodology, reporting guideline, or statistical tool; accept the landmark methodological/guideline paper even if it is domain-general.\n"
+              : "Reject any paper from an unrelated clinical/scientific domain even if it shares generic words (e.g. 'systematic review', 'meta-analysis', 'prediction', 'risk').\n") +
+            "Reply with ONLY a single integer index (0, 1, 2, or 3) for the best supporting paper, OR reply with the single word NONE.",
+          user: `Manuscript topic: ${opts.topic || "unspecified"}\nClaim needing citation: ${sentence}\n\nCandidate papers:\n${listText}`,
+          prefs: loadPrefs(),
+          signal: opts.signal ?? new AbortController().signal,
+          onText: () => {},
+        });
+        const trimmed = verdict.trim().toUpperCase();
+        if (!trimmed.includes("NONE")) {
+          const idxMatch = trimmed.match(/\b([0-3])\b/);
+          return idxMatch && candidates[Number(idxMatch[1])] ? candidates[Number(idxMatch[1])] : null;
+        }
+        return null;
+      } catch {
+        return null;
+      }
+    }
+    const top = scorePaper(candidates[0], uniqueTokens(sentence, 8), isMethodClaim);
+    return top.score >= 12 && (candidates[0].abstract ?? "").length > 60 ? candidates[0] : null;
   };
 
   for (let i = 0; i < picked.length; i++) {
@@ -155,64 +195,33 @@ export async function findVerifiedCitations(
       skipped++;
       continue;
     }
+    const isMethodClaim = METHOD_CLAIM_RE.test(item.sentence);
 
     try {
-      // 1. Check the researcher's already-saved Source Library first.
+      // 1. Try researcher's saved Source Library first.
       const libCandidates = currentLib
-        .map((p) => scorePaper(p, sentTerms))
+        .map((p) => scorePaper(p, sentTerms, isMethodClaim))
         .filter((x) => x.relevant)
         .sort((a, b) => b.score - a.score)
-        .slice(0, 3);
+        .slice(0, 4)
+        .map((x) => x.p);
 
-      let candidates = libCandidates.map((x) => x.p);
+      let best = await verifyWithAi(libCandidates, item.sentence, isMethodClaim);
 
-      // 2. If no strong library match, search peer-reviewed databases anchored to the manuscript topic.
-      if (!candidates.length) {
-        const queryTerms = [...new Set([...topicTerms.slice(0, 4), ...sentTerms.slice(0, 4)])].join(" ");
+      // 2. If no library paper verified, search live peer-reviewed databases!
+      if (!best) {
+        opts.onProgress?.(i, picked.length, `Searching databases for citation ${i + 1}/${picked.length}…`);
+        const queryTerms = isMethodClaim
+          ? sentTerms.slice(0, 6).join(" ")
+          : [...new Set([...topicTerms.slice(0, 4), ...sentTerms.slice(0, 4)])].join(" ");
         const res = await search("all", queryTerms, { excludeProtocols: true }, opts.signal);
-        candidates = res.papers
-          .map((p) => scorePaper(p, sentTerms))
+        const liveCandidates = res.papers
+          .map((p) => scorePaper(p, sentTerms, isMethodClaim))
           .filter((x) => x.relevant)
           .sort((a, b) => b.score - a.score)
           .slice(0, 4)
           .map((x) => x.p);
-      }
-
-      if (!candidates.length) {
-        skipped++;
-        continue;
-      }
-
-      // 3. Require explicit AI claim-support verification (fail closed when AI is unavailable or uncertain).
-      let best: Paper | null = null;
-      if (PROXY && candidates.length > 0) {
-        try {
-          const listText = candidates
-            .map((c, idx) => `[${idx}] "${c.title}" (${c.year}, ${c.journal || "unknown venue"}) — ${(c.abstract ?? "").slice(0, 360)}`)
-            .join("\n");
-          const verdict = await ask({
-            system:
-              "You are a strict peer-review citation verifier. Decide whether ANY candidate paper genuinely belongs to the manuscript's domain AND directly supports the specific claim.\n" +
-              "Reject any paper from an unrelated clinical/scientific domain even if it shares generic words (e.g. 'systematic review', 'meta-analysis', 'prediction', 'risk').\n" +
-              "Reply with ONLY a single integer index (0, 1, 2, or 3) for the best supporting paper, OR reply with the single word NONE.",
-            user: `Manuscript topic: ${opts.topic || "unspecified"}\nClaim needing citation: ${item.sentence}\n\nCandidate papers:\n${listText}`,
-            prefs: loadPrefs(),
-            signal: opts.signal ?? new AbortController().signal,
-            onText: () => {},
-          });
-          const trimmed = verdict.trim().toUpperCase();
-          if (!trimmed.includes("NONE")) {
-            const idxMatch = trimmed.match(/\b([0-3])\b/);
-            best = idxMatch && candidates[Number(idxMatch[1])] ? candidates[Number(idxMatch[1])] : null;
-          }
-        } catch {
-          // Fail closed: never insert an unverified paper if AI verification fails.
-          best = null;
-        }
-      } else {
-        // Without AI proxy, only accept a very strong multi-term topic + sentence match with an abstract.
-        const top = scorePaper(candidates[0], sentTerms);
-        best = top.score >= 14 && (candidates[0].abstract ?? "").length > 60 ? candidates[0] : null;
+        best = await verifyWithAi(liveCandidates, item.sentence, isMethodClaim);
       }
 
       if (!best) {
@@ -246,6 +255,16 @@ export async function findVerifiedCitations(
   saveLibrary(currentLib);
   opts.onProgress?.(picked.length, picked.length, "Done");
   return { fills, skipped, updatedLib: currentLib };
+}
+
+/** Cleanly remove any remaining unresolved `[citation needed]` placeholders when no source exists. */
+export function stripUnresolvedCitationTags(html: string): { html: string; removed: number } {
+  let removed = 0;
+  const next = html.replace(/\s*(?:<mark[^>]*>)?\[citation needed\](?:<\/mark>)?/gi, () => {
+    removed++;
+    return "";
+  });
+  return { html: next, removed };
 }
 
 export type PendingBlank = {
