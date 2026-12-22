@@ -11,7 +11,7 @@ import { STYLES, forAi, keysIn, loadFolders, loadLibrary, type Paper, type Style
 import { runOriginalityReport, runLiveOriginalityScan, aiStatement, type OriginalityReport, type LiveOriginalityHit } from "./originality";
 import { runDynamicGrammarCheck, applySingleReplacement, addIgnoredTerm, type GrammarLang, type GrammarReport } from "./grammar";
 import { MarkdownLite } from "./MarkdownLite";
-import { paraphraseWithAi, fixGrammarWithAi, findVerifiedCitations, fillKnownBlanksHtml, extractPendingBlanks, fillAllHighlightedWithAi, countHighlightedPlaceholders, type CitationFillResult } from "./agentFixes";
+import { paraphraseWithAi, fixGrammarWithAi, findVerifiedCitations, fillKnownBlanksHtml, extractPendingBlanks, fillAllHighlightedWithAi, countHighlightedPlaceholders, auditAndCleanCitations, countCitedKeys, type CitationFillResult, type CitationAuditItem } from "./agentFixes";
 import {
   blankDraft, cleanWriter, loadWriter, nodeText, outlineDoc, parseOutline, partId, resolveDoc, saveWriter, refOf, sectionsOf, templateOutline, titleOf, textToHtml, toDocx, toMarkdown, wordCount,
   type Part, type WriterDraft,
@@ -116,6 +116,9 @@ export function PaperWriter() {
   const [citeFillBusy, setCiteFillBusy] = useState(false);
   const [citeFillProgress, setCiteFillProgress] = useState("");
   const [citeFills, setCiteFills] = useState<CitationFillResult[] | null>(null);
+  const [citeAuditBusy, setCiteAuditBusy] = useState(false);
+  const [citeAuditProgress, setCiteAuditProgress] = useState("");
+  const [citeAuditRemoved, setCiteAuditRemoved] = useState<CitationAuditItem[] | null>(null);
   const [blanksOpen, setBlanksOpen] = useState(false);
   const [blankDrafts, setBlankDrafts] = useState<Record<string, string>>({});
   const [lib, setLib] = useState<Paper[]>(loadLibrary);
@@ -783,6 +786,38 @@ export function PaperWriter() {
                               {citeFillBusy ? <><span className="spinner-border spinner-border-sm me-1" aria-hidden="true" />Finding…</> : <><i className="bi bi-journal-check me-1" />Fill verified citations ({origReport.citationNeededCount})</>}
                             </button>
                           )}
+                          {ed && countCitedKeys(ed.getText()) > 0 && (
+                            <button type="button" className="btn btn-outline-danger btn-sm py-0 px-2" disabled={citeAuditBusy} onClick={async () => {
+                              setCiteAuditBusy(true);
+                              setCiteAuditProgress("Auditing citations against Source Library…");
+                              setCiteAuditRemoved(null);
+                              try {
+                                const res = await auditAndCleanCitations(ed.getHTML(), loadLibrary(), {
+                                  topic: d.plan.title || d.plan.question || active?.meta.title || "",
+                                  onProgress: (label) => setCiteAuditProgress(label),
+                                });
+                                setCiteAuditRemoved(res.removed);
+                                if (res.removed.length > 0) {
+                                  ed.commands.setContent(res.html);
+                                  const updatedDoc = ed.getJSON();
+                                  setD((x) => ({ ...x, doc: updatedDoc }));
+                                  const fresh = [...sectionsOf(updatedDoc).entries()].filter(([k, v]) => !isRefs(k) && v.trim()).map(([k, v]) => ({ title: titleOf(k), text: v }));
+                                  setOrigReport(runOriginalityReport(fresh, loadLibrary(), d.ai));
+                                  note(`Cleaned ${res.removed.length} off-topic/broken citation${res.removed.length === 1 ? "" : "s"} (${res.keptCount} kept) — flagged in yellow as [citation needed]`);
+                                  logAgent("research", "Cleaned citations", `Removed ${res.removed.length} off-topic/broken citations, kept ${res.keptCount}`, "done", "research");
+                                } else {
+                                  note(`All ${res.keptCount} cited sources look on-topic and valid`);
+                                }
+                              } catch (e) {
+                                note(e instanceof Error ? e.message : "Citation audit failed");
+                              } finally {
+                                setCiteAuditBusy(false);
+                                setCiteAuditProgress("");
+                              }
+                            }}>
+                              {citeAuditBusy ? <><span className="spinner-border spinner-border-sm me-1" aria-hidden="true" />Auditing…</> : <><i className="bi bi-shield-x me-1" />Clean citations</>}
+                            </button>
+                          )}
                           {origReport.blankCount > 0 && ed && (
                             <button type="button" className="btn btn-warning btn-sm py-0 px-2" onClick={() => {
                               const today = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
@@ -879,6 +914,32 @@ export function PaperWriter() {
                         </div>
                         {fixAllBusy === "blanks" && fixAllProgress && (
                           <div className="text-primary mb-2"><span className="spinner-border spinner-border-sm me-1" aria-hidden="true" />{fixAllProgress}</div>
+                        )}
+                        {citeAuditBusy && citeAuditProgress && (
+                          <div className="text-danger mb-2"><span className="spinner-border spinner-border-sm me-1" aria-hidden="true" />{citeAuditProgress}</div>
+                        )}
+                        {citeAuditRemoved && (
+                          <div className={`alert ${citeAuditRemoved.length ? "alert-danger-subtle border-danger-subtle" : "alert-success-subtle border-success-subtle"} border py-2 px-2 mb-2`}>
+                            <div className="d-flex align-items-center justify-content-between mb-1">
+                              <strong>
+                                {citeAuditRemoved.length
+                                  ? `Removed ${citeAuditRemoved.length} off-topic / broken citation${citeAuditRemoved.length === 1 ? "" : "s"} (marked yellow as [citation needed]):`
+                                  : "All cited sources passed topic & library verification."}
+                              </strong>
+                              <button type="button" className="btn-close btn-sm" aria-label="Close citation audit" onClick={() => setCiteAuditRemoved(null)} />
+                            </div>
+                            {citeAuditRemoved.length > 0 && (
+                              <ul className="mb-0 ps-3" style={{ fontSize: ".76rem" }}>
+                                {citeAuditRemoved.map((it) => (
+                                  <li key={it.key}>
+                                    <code>@{it.key}</code> — <span className="badge text-bg-light border text-uppercase me-1" style={{ fontSize: ".62rem" }}>{it.reason}</span>
+                                    <span>{it.title}</span>
+                                    {it.detail && <span className="text-body-secondary"> ({it.detail})</span>}
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
                         )}
                         {blanksOpen && ed && (() => {
                           const pending = extractPendingBlanks(ed.getText(), 15);

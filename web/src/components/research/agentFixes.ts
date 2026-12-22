@@ -465,5 +465,134 @@ export async function fillAllHighlightedWithAi(
   return { html: out, updatedBlocks, remaining };
 }
 
+export type CitationAuditItem = {
+  key: string;
+  title: string;
+  reason: "missing" | "conference" | "off-topic";
+  detail: string;
+};
 
+/** Count unique [@key] citations appearing in plain text or HTML body. */
+export function countCitedKeys(text: string): number {
+  const keys = new Set<string>();
+  const re = /\[@([a-zA-Z0-9_.:-]+)\]/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text))) keys.add(m[1]);
+  return keys.size;
+}
 
+const isPosterOrConferenceJunk = (p: Paper): boolean => {
+  const t = (p.title ?? "").trim();
+  const v = (p.journal ?? "").trim();
+  if (/\b(poster session|oral presentation|meeting abstracts?|conference abstracts?|abstracts? of the)\b/i.test(t)) return true;
+  if (!p.authors?.length && /\bsuppl(?:ement)?\b/i.test(v)) return true;
+  return false;
+};
+
+const isMethodologicalPaper = (p: Paper): boolean =>
+  /\b(prisma|grade|probast|newcastle[-–\s]?ottawa|rob\s*2|robins|cochrane|strobe|consort|tripod|cosmin|quada|meta-analysis methods|random[- ]effects|freeman[-–]tukey|egger)\b/i.test(
+    `${p.title ?? ""} ${p.abstract ?? ""}`,
+  );
+
+/**
+ * Audit every [@key] citation in `html` against the Source Library and the paper's topic.
+ * Removes broken keys, conference/poster listings, and AI-confirmed off-topic citations,
+ * replacing them with editable yellow `<mark>[citation needed]</mark>` markers.
+ */
+export async function auditAndCleanCitations(
+  html: string,
+  lib: Paper[],
+  opts: {
+    topic: string;
+    onProgress?: (label: string) => void;
+  },
+): Promise<{ html: string; removed: CitationAuditItem[]; keptCount: number }> {
+  const citedKeys = new Set<string>();
+  const keyRe = /\[@([a-zA-Z0-9_.:-]+)\]/g;
+  let km: RegExpExecArray | null;
+  while ((km = keyRe.exec(html))) citedKeys.add(km[1]);
+
+  if (!citedKeys.size) return { html, removed: [], keptCount: 0 };
+
+  const byKey = new Map(lib.map((p) => [p.key, p]));
+  const removedMap = new Map<string, CitationAuditItem>();
+  const toVerify: Paper[] = [];
+
+  for (const key of citedKeys) {
+    const p = byKey.get(key);
+    if (!p) {
+      removedMap.set(key, { key, title: "(not in Source Library)", reason: "missing", detail: "Citation key not found in your saved Source Library." });
+      continue;
+    }
+    if (isPosterOrConferenceJunk(p)) {
+      removedMap.set(key, { key, title: p.title || key, reason: "conference", detail: "Conference poster/supplement digest rather than a peer-reviewed primary or review paper." });
+      continue;
+    }
+    toVerify.push(p);
+  }
+
+  // Single fast AI batch check to catch genuinely off-topic papers (e.g., ACL basketball, Tai Chi, jaw surgery).
+  if (PROXY && toVerify.length > 0 && opts.topic.trim()) {
+    opts.onProgress?.(`Checking ${toVerify.length} citations for topic relevance…`);
+    const rows = toVerify.map((p) => {
+      const abs = (p.abstract ?? "").replace(/\s+/g, " ").slice(0, 200);
+      return `key="${p.key}" | ${p.year} | ${p.title}${abs ? ` | ${abs}` : ""}`;
+    }).join("\n");
+
+    try {
+      const raw = await ask({
+        system: "You are a strict peer-review citation auditor. Return ONLY a JSON array of objects: [{\"key\":\"...\",\"reason\":\"short reason\"}].",
+        user: `Manuscript topic: ${opts.topic.trim()}\n\nIdentify ONLY citations whose subject matter is CLEARLY UNRELATED (off-topic) to this manuscript's clinical/scientific domain.\n- KEEP all directly relevant papers, adjacent obstetric/maternal-fetal/diabetes/prediction papers, and genuine reporting-guideline or statistical-methods papers (e.g., PRISMA, GRADE, PROBAST, Newcastle-Ottawa, RoB 2, Cochrane).\n- FLAG clearly unrelated topics (e.g., orthopaedics/ACL, cancer rehabilitation, depression apps, dental/jaw surgery, oral leukoplakia, trauma mortality) even if they happen to mention "meta-analysis" or "prediction".\n- If all are relevant, return [].\n\nCited papers:\n${rows}`,
+        prefs: loadPrefs(),
+        signal: new AbortController().signal,
+        onText: () => {},
+      });
+      const jsonMatch = raw.match(/\[[\s\S]*\]/);
+      if (jsonMatch) {
+        const parsed = JSON.parse(jsonMatch[0]) as Array<{ key?: string; reason?: string }>;
+        for (const item of parsed) {
+          const k = (item.key ?? "").trim();
+          const p = byKey.get(k);
+          if (!k || !p || removedMap.has(k) || !citedKeys.has(k)) continue;
+          if (isMethodologicalPaper(p)) continue; // Safety guard against dropping core methodology papers
+          removedMap.set(k, {
+            key: k,
+            title: p.title || k,
+            reason: "off-topic",
+            detail: (item.reason ?? "Subject matter unrelated to manuscript topic.").trim(),
+          });
+        }
+      }
+    } catch {
+      // Fail safe: if AI check fails, keep unverified library citations intact.
+    }
+  }
+
+  const removed = [...removedMap.values()];
+  if (!removed.length) return { html, removed: [], keptCount: citedKeys.size };
+
+  const badKeys = new Set(removed.map((r) => r.key));
+  let out = html;
+
+  // Replace bracketed multi-citation lists containing any bad key first: e.g. [@bad; @good] -> [@good]
+  out = out.replace(/(\[@[^\]]+\](?:\s*[;,]\s*\[@[^\]]+\])*)/g, (group) => {
+    const keys = [...group.matchAll(/\[@([a-zA-Z0-9_.:-]+)\]/g)].map((m) => m[1]);
+    if (!keys.some((k) => badKeys.has(k))) return group;
+    const good = keys.filter((k) => !badKeys.has(k));
+    if (good.length) return good.map((k) => `[@${k}]`).join("; ");
+    return "<mark>[citation needed]</mark>";
+  });
+
+  // Catch any standalone [@bad] missed by the grouping regex
+  for (const key of badKeys) {
+    const esc = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    out = out.replace(new RegExp(`\\[@${esc}\\]`, "g"), "<mark>[citation needed]</mark>");
+  }
+
+  // Clean up awkward empty parentheses like "(<mark>[citation needed]</mark>)" left around single removed cites
+  out = out.replace(/\(\s*<mark>\[citation needed\]<\/mark>\s*\)/g, "<mark>[citation needed]</mark>");
+
+  // Remove stale bad references directly from any References heading in the HTML? Leave References to Build/Export so nothing unexpected disappears.
+  const keptCount = citedKeys.size - removed.length;
+  return { html: out, removed, keptCount };
+}
