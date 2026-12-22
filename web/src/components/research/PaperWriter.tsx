@@ -346,7 +346,10 @@ export function PaperWriter() {
   const label = (p: Part) => { if (p.level === 1) return p.title; const i = d.outline.indexOf(p); const parent = d.outline.slice(0, i).reverse().find((x) => x.level === 1); return parent ? `${p.title} (in ${parent.title})` : p.title; };
   const curPart = d.outline.find((p) => ref(p) === cur) ?? leaves[0];
   const target = (title: string) => t.sections.find((s) => s.title.toLowerCase() === title.toLowerCase())?.target || (/abstract/i.test(title) ? 250 : 300);
-  const sectionSystem = (p: Part, mode: "draft" | "improve") => `${mode === "improve" ? `Revise the researcher's "${label(p)}" section for clarity, order and journal style. Keep every number, fact and [@key] citation exactly as given, keep their [blanks], and keep their voice.` : `Write the "${label(p)}" section of this ${t.name.toLowerCase()}, reported to ${t.guideline}.`} Aim for about ${target(p.title)} words. Use only the facts in the plan, methods notes and results; where something is unknown, leave a [blank]. Cite only the [@key] papers given, and only for what their abstracts or the researcher's notes say; where a claim needs a source none of them gives, write [citation needed]. Return only the section's text, without its heading. Format: paragraphs separated by a blank line; a list item starts with "- "; a table is lines with | between cells, header row first. For this task these format rules replace the plain-text rule.`;
+  const sectionSystem = (p: Part, mode: "draft" | "improve") =>
+    mode === "improve"
+      ? `You are an expert human academic copyeditor. Polish the researcher's "${label(p)}" section into crisp, natural, human journal prose. Eliminate AI clichés and buzzwords (delve, pivotal, underscore, tapestry, testament, multifaceted, comprehensive, leverage, foster, paramount, notably, furthermore, moreover). Keep EVERY number, statistic, fact, and [@key] citation EXACTLY as given. CRITICAL: Do NOT add any new [citation needed] or [blank] markers, do NOT delete or alter existing [@key] citations, and do NOT invent facts or citations. Return ONLY the polished section text without its heading or markdown symbols (* or #).`
+      : `Write the "${label(p)}" section of this ${t.name.toLowerCase()}, reported to ${t.guideline}. Aim for about ${target(p.title)} words. Use only the facts in the plan, methods notes and results; where something is unknown, leave a [blank]. Cite only the [@key] papers given, and only for what their abstracts or the researcher's notes say; where a claim needs a source none of them gives, write [citation needed]. Return only the section's text, without its heading. Format: paragraphs separated by a blank line; a list item starts with "- "; a table is lines with | between cells, header row first. For this task these format rules replace the plain-text rule.`;
   const sectionPayload = (p: Part) => [context(), `Outline of the paper:\n${outlineText(d.outline)}`, `Section to ${(secs.get(ref(p)) ?? "").trim() ? "improve" : "write"}: ${label(p)}${p.points.trim() ? `\nWhat it should cover:\n${p.points.trim()}` : ""}`,
     (secs.get(ref(p)) ?? "").trim() ? `The section as it stands:\n${secs.get(ref(p))}` : "",
     /discussion|conclusion|abstract/i.test(p.title) ? `The paper so far, for consistency:\n${[...secs].filter(([k, v]) => k !== ref(p) && v.trim() && !isRefs(k)).map(([k, v]) => `${titleOf(k)}:\n${v}`).join("\n\n").slice(0, 7000)}` : "",
@@ -374,7 +377,6 @@ export function PaperWriter() {
     const ctrl = new AbortController();
     polishAllAbort.current = ctrl;
     const prefs = loadPrefs();
-    const lib2 = loadLibrary();
     const { fillSection } = await editorTools();
     let done = 0;
     try {
@@ -385,18 +387,20 @@ export function PaperWriter() {
         const existing = (sectionsOf(ed.getJSON()).get(rKey) ?? "").trim();
         if (!existing) continue;
         setPolishAllBusy(`Polishing ${i + 1}/${targets.length}: ${p.title}…`);
+        const hadCiteNeeded = /\[citation[^\]]*\]/i.test(existing);
         const system = [
-          BASE_RULES,
-          `Revise the researcher's "${label(p)}" section into natural, crisp, human academic journal prose.`,
-          "Eliminate all AI clichés, robotic transitions, and buzzwords (e.g., delve, pivotal, underscore, tapestry, testament, multifaceted, comprehensive, leverage, foster, paramount, notably, furthermore, moreover, it is important to note).",
-          "Keep every number, statistic, fact, [blank], and [@key] citation EXACTLY as given. Never invent data or citations. Return ONLY the revised section body without its heading or markdown symbols (* or #).",
+          `You are an expert human academic copyeditor revising the "${label(p)}" section into crisp, natural human journal prose.`,
+          "Eliminate all AI clichés, robotic transitions, and buzzwords (delve, pivotal, underscore, tapestry, testament, multifaceted, comprehensive, leverage, foster, paramount, notably, furthermore, moreover, it is important to note).",
+          "Keep EVERY number, statistic, fact, and [@key] citation EXACTLY as given.",
+          "CRITICAL: Do NOT insert any [citation needed] or [blank] tags, do NOT remove or rename any [@key] citations, and do NOT invent data or citations.",
+          "Return ONLY the revised section body without its heading or markdown symbols (* or #).",
         ].join(" ");
         const user = `Section: ${label(p)}\n\nCurrent text:\n${existing}`;
-        const polished = (await ask({ system, user, prefs, signal: ctrl.signal, onText: () => {} })).trim();
+        let polished = (await ask({ system, user, prefs, signal: ctrl.signal, onText: () => {} })).trim();
         if (polished && !ctrl.signal.aborted) {
+          if (!hadCiteNeeded) polished = stripUnresolvedCitationTags(polished).html;
           const rawHtml = textToHtml(polished, (p.level ?? 1) + 2 > 4 ? 4 : (p.level ?? 1) + 2);
-          const { html } = await selfCorrectHtml(rawHtml, lib2, { topic: d.plan.title || d.plan.question });
-          fillSection(ed, rKey, html, "replace", (p.level ?? 1) + 1);
+          fillSection(ed, rKey, rawHtml, "replace", (p.level ?? 1) + 1);
           done++;
         }
       }
