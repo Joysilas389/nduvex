@@ -384,13 +384,13 @@ export async function runManuscriptPeerReview(
   }
 
   // 7. Undefined acronyms check
-  const undefAcronyms = findUndefinedAcronyms(fullText);
+  const undefAcronyms = findUndefinedAcronyms(bodyOnlyText);
   if (undefAcronyms.length > 0) {
     findings.push({
       category: "acronyms",
       severity: "warn",
       message: `Acronyms used multiple times without parenthetical definition on first use: ${undefAcronyms.join(", ")}.`,
-      autoFixable: false,
+      autoFixable: true,
     });
   }
 
@@ -426,21 +426,23 @@ export async function runManuscriptPeerReview(
       category: "completeness",
       severity: "warn",
       message: `Manuscript contains ${pendingHits} "pending full-text synthesis / extraction" placeholder${pendingHits > 1 ? "s" : ""} — reads as a Protocol until real extracted numbers and plots are inserted.`,
-      autoFixable: false,
+      autoFixable: true,
     });
   }
 
   // 10. Dual-Persona Senior Peer Review Panel (Biostatistician + Associate Editor, Lancet/NEJM rigor)
   if (PROXY) {
     try {
+      const today = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
       const designLabel = design.designName || matchedDesigns[0]?.label || "scientific research study";
       const guideLabel = design.guideline || "international reporting guidelines";
       const reply = (await ask({
         system:
           `You are a strict 2-person peer-review panel (Biostatistician + Senior Associate Editor) for The Lancet / BMJ / NEJM reviewing a ${designLabel} (${guideLabel}). ` +
+          `Today's verified calendar date is ${today}; NEVER flag dates on or before ${today} as future-dated or anachronistic. ` +
           `Audit the manuscript for: (1) methodological & statistical rigor (bias, confounding, model validation, sample power), (2) internal consistency between Abstract, Methods, Results & Conclusions, (3) overstated claims or misplaced citations. ` +
           `Output ONLY 1–3 concise lines prefixed with "MAJOR:" or "MINOR:" (or "PASS" if submission-ready).`,
-        user: `Study design: ${designLabel} (${guideLabel})\nTopic: ${topic}\n\nManuscript:\n${fullText.slice(0, 11000)}`,
+        user: `Study design: ${designLabel} (${guideLabel})\nCurrent date: ${today}\nTopic: ${topic}\n\nManuscript:\n${fullText.slice(0, 11000)}`,
         prefs: loadPrefs(),
         signal: new AbortController().signal,
         onText: () => {},
@@ -454,7 +456,7 @@ export async function runManuscriptPeerReview(
             category: "editor",
             severity: isMajor ? "error" : "warn",
             message: `${isMajor ? "Major Revision (Panel)" : "Minor Revision (Panel)"}: ${clean}`,
-            autoFixable: false,
+            autoFixable: true,
           });
         }
       }
@@ -471,18 +473,53 @@ export async function runManuscriptPeerReview(
   return { score, verdict, findings, leakedNoteCount, spellingTarget: sp.target, spellingMismatchCount, badCitationKeys, refAudit };
 }
 
-/** One-click auto-fixer for all auto-fixable peer-review issues (leaked AI notes, UK/US spelling, p = 0.000, stray markdown, bad citations). */
+const KNOWN_ACRONYMS: Record<string, string> = {
+  PRISMA: "Preferred Reporting Items for Systematic Reviews and Meta-Analyses",
+  GRADE: "Grading of Recommendations Assessment, Development and Evaluation",
+  IUFD: "intrauterine fetal death",
+  GDM: "gestational diabetes mellitus",
+  PROSPERO: "International Prospective Register of Systematic Reviews",
+  PROBAST: "Prediction model Risk Of Bias ASsessment Tool",
+  ROBINS: "Risk Of Bias In Non-randomised Studies",
+  QUADAS: "Quality Assessment of Diagnostic Accuracy Studies",
+  CONSORT: "Consolidated Standards of Reporting Trials",
+  STROBE: "Strengthening the Reporting of Observational Studies in Epidemiology",
+  STARD: "Standards for Reporting of Diagnostic Accuracy Studies",
+  TRIPOD: "Transparent Reporting of a multivariable prediction model for Individual Prognosis Or Diagnosis",
+  COREQ: "Consolidated Criteria for Reporting Qualitative Research",
+  SRQR: "Standards for Reporting Qualitative Research",
+  CARE: "CAse REport",
+  SPIRIT: "Standard Protocol Items: Recommendations for Interventional Trials",
+  ARRIVE: "Animal Research: Reporting of In Vivo Experiments",
+  MIQE: "Minimum Information for Publication of Quantitative Real-Time PCR Experiments",
+  NOS: "Newcastle–Ottawa Scale",
+  RCT: "randomized controlled trial",
+  ITT: "intention-to-treat",
+  DCA: "decision curve analysis",
+  IPTW: "inverse probability of treatment weighting",
+  MICE: "multiple imputation by chained equations",
+  RMST: "restricted mean survival time",
+  FDR: "false discovery rate",
+  GWAS: "genome-wide association study",
+  HWE: "Hardy–Weinberg equilibrium",
+};
+
+/** One-click auto-fixer for all auto-fixable peer-review issues (leaked AI notes, UK/US spelling in body only, p = 0.000, stray markdown, undefined acronyms, Keywords line, and off-topic citations). */
 export async function autoFixPeerReviewHtml(
   html: string,
   lib: Paper[],
   topic: string,
   spellingTarget: "UK" | "US",
-): Promise<{ html: string; notesRemoved: number; spellingFixed: number; citationsRemoved: number }> {
-  let out = html;
+  opts: { badCitationKeys?: string[]; keywordsLine?: string } = {},
+): Promise<{ html: string; notesRemoved: number; spellingFixed: number; citationsRemoved: number; acronymsFixed: number }> {
+  // Split manuscript body from References so published journal titles in References are never altered.
+  const refSplitIdx = html.search(/<h[1-4][^>]*>\s*(?:\d+\.?\s+)?(?:references|bibliography|reference list)\s*<\/h[1-4]>/i);
+  let body = refSplitIdx >= 0 ? html.slice(0, refSplitIdx) : html;
+  const refsPart = refSplitIdx >= 0 ? html.slice(refSplitIdx) : "";
   let notesRemoved = 0;
 
   // 1. Remove leaked AI-to-author note paragraphs
-  out = out.replace(/<p[^>]*>([\s\S]*?)<\/p>/gi, (whole, inner: string) => {
+  body = body.replace(/<p[^>]*>([\s\S]*?)<\/p>/gi, (whole, inner: string) => {
     const plain = inner.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
     if (LEAKED_NOTE_RE.some((re) => re.test(plain))) {
       notesRemoved++;
@@ -492,25 +529,58 @@ export async function autoFixPeerReviewHtml(
   });
 
   // 2. Fix invalid statistical notation (p = 0.000 -> p < 0.001) and raw markdown bold (**text**)
-  out = out.replace(/(?![^<]*>)\bp\s*=\s*0\.000\b/gi, "p &lt; 0.001");
-  out = out.replace(/(?![^<]*>)\*\*([^*\n]{1,120})\*\*/g, "<strong>$1</strong>");
+  body = body.replace(/(?![^<]*>)\bp\s*=\s*0\.000\b/gi, "p &lt; 0.001");
+  body = body.replace(/(?![^<]*>)\*\*([^*\n]{1,120})\*\*/g, "<strong>$1</strong>");
 
-  // 3. Unify UK/US medical spelling outside HTML tags
+  // 3. Unify UK/US medical spelling outside HTML tags (body only)
   let spellingFixed = 0;
   for (const [uk, us] of SPELLING_PAIRS) {
     const from = spellingTarget === "UK" ? us : uk;
     const to = spellingTarget === "UK" ? uk : us;
     const re = new RegExp(`(?![^<]*>)\\b${from}\\b`, "gi");
-    out = out.replace(re, (m) => {
+    body = body.replace(re, (m) => {
       spellingFixed++;
       return matchCase(m, to);
     });
   }
 
-  // 4. Remove off-topic / unsupported citations and any remaining [citation...] placeholders
-  const cleaned = await auditAndCleanCitations(out, lib, { topic });
-  const citationsRemoved = cleaned.removed.length;
-  out = stripUnresolvedCitationTags(citationsRemoved > 0 ? cleaned.html : out).html;
+  // 4. Expand first occurrence of undefined known acronyms in body text
+  let acronymsFixed = 0;
+  const plainBody = body.replace(/<[^>]+>/g, " ");
+  for (const ac of findUndefinedAcronyms(plainBody)) {
+    const expansion = KNOWN_ACRONYMS[ac];
+    if (!expansion) continue;
+    let replaced = false;
+    body = body.replace(new RegExp(`(?![^<]*>)\\b${ac}\\b`), (m) => {
+      replaced = true;
+      return `${expansion} (${m})`;
+    });
+    if (replaced) acronymsFixed++;
+  }
 
-  return { html: out, notesRemoved, spellingFixed, citationsRemoved };
+  // 5. Insert Keywords line at end of Abstract if missing
+  if (opts.keywordsLine?.trim() && !/\bkeywords?\s*:/i.test(plainBody)) {
+    const absEnd = body.search(/<h[1-3][^>]*>\s*(?:\d+\.?\s+)?(?:introduction|background|methods|1\.\s)/i);
+    if (absEnd > 0) {
+      const kwHtml = `<p><strong>Keywords:</strong> ${opts.keywordsLine.trim()}</p>`;
+      body = `${body.slice(0, absEnd)}${kwHtml}${body.slice(absEnd)}`;
+    }
+  }
+
+  // 6. Explicitly strip every badCitationKey already flagged by the peer reviewer, then run citation audit + strip unresolved tags
+  let citationsRemoved = 0;
+  for (const key of opts.badCitationKeys ?? []) {
+    const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const re = new RegExp(`\\s*(?:\\[\\s*@${escaped}\\s*\\]|\\(\\s*@${escaped}\\s*\\)|@${escaped})`, "g");
+    const next = body.replace(re, "");
+    if (next !== body) {
+      citationsRemoved++;
+      body = next;
+    }
+  }
+  const cleaned = await auditAndCleanCitations(body, lib, { topic });
+  citationsRemoved += cleaned.removed.length;
+  body = stripUnresolvedCitationTags(cleaned.removed.length > 0 ? cleaned.html : body).html;
+
+  return { html: `${body}${refsPart}`, notesRemoved, spellingFixed, citationsRemoved, acronymsFixed };
 }

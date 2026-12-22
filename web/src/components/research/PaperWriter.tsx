@@ -365,18 +365,87 @@ export function PaperWriter() {
     setPeerBusy(true);
     try {
       const lib2 = loadLibrary();
-      const fixed = await autoFixPeerReviewHtml(ed.getHTML(), lib2, d.plan.title || d.plan.question, peerReport.spellingTarget);
+      const topic = d.plan.title || d.plan.question || active?.meta.title || "";
+      const hasPending = peerReport.findings.some((f) => /pending|protocol|no findings|figure 1|flow-diagram|per-database/i.test(f.message));
+      let hasFigure = false;
+      ed.state.doc.descendants((n) => { if (n.type.name === "figure") hasFigure = true; });
+
+      // 1. Autonomously compute real counts, screen library / pull workspace assets, and embed Figure 1 + Table 1 if missing or pending.
+      let syn = null;
+      if ((hasPending || !hasFigure) && (lib2.length > 0 || assets.length > 0)) {
+        syn = await runAutoSynthesis({ silent: true });
+      }
+
+      // 2. If AI proxy is active and Abstract / Methods / Conclusions / Editor Panel issues were flagged, fix those sections with real verified data (zero fabrication).
+      const panelFeedback = peerReport.findings
+        .filter((f) => f.category === "editor" || f.category === "abstract" || f.category === "completeness")
+        .map((f) => `- ${f.message}`)
+        .join("\n");
+      if (PROXY && panelFeedback) {
+        const { fillSection, findSection } = await editorTools();
+        const prefs = loadPrefs();
+        const verifiedFacts = [
+          syn ? `Verified ${syn.designLabel} Results:\n${syn.resultsNotesText}` : d.plan.results.trim(),
+          syn ? `Verified ${syn.designLabel} Methods Framework:\n${syn.methodsComplianceNote}` : d.plan.methods.trim(),
+          syn?.keywordsLine ? `Keywords: ${syn.keywordsLine}` : "",
+        ].filter(Boolean).join("\n\n");
+
+        const liveSecs = sectionsOf(ed.getJSON());
+        const reviseSection = async (secPattern: RegExp, extraRule: string) => {
+          const matchPart = leaves.find((p) => secPattern.test(p.title));
+          if (!matchPart) return;
+          const rKey = ref(matchPart);
+          const curTxt = (liveSecs.get(rKey) ?? "").trim();
+          if (!curTxt && !findSection(ed, rKey)) return;
+          const revised = (await ask({
+            system: [
+              `You are an autonomous academic co-author revising ONLY the "${matchPart.title}" section to resolve ALL peer-reviewer critiques using strictly verified facts.`,
+              extraRule,
+              `CRITICAL: Zero fabrication. Use ONLY numbers/counts from the verified workspace facts below. Remove ALL "pending full-text synthesis", "to be reported", or "will be reported" placeholders. Define every acronym on first use. Consistent ${peerReport.spellingTarget} English spelling. Return ONLY the clean revised prose without heading or markdown (* or #).`,
+            ].join(" "),
+            user: `Topic: ${topic}\n\nReviewer issues to resolve:\n${panelFeedback}\n\nVerified workspace facts (real data only):\n${verifiedFacts}\n\nCurrent ${matchPart.title}:\n${curTxt}`,
+            prefs,
+            signal: new AbortController().signal,
+            onText: () => {},
+          })).trim();
+          if (revised) {
+            fillSection(ed, rKey, textToHtml(revised, (matchPart.level ?? 1) + 2 > 4 ? 4 : (matchPart.level ?? 1) + 2), "replace", (matchPart.level ?? 1) + 1);
+          }
+        };
+
+        const needsAbstract = peerReport.findings.some((f) => f.category === "abstract" || /abstract|keywords/i.test(f.message));
+        const needsMethods = peerReport.findings.some((f) => /methods|synthesis plan|meta-analysis|pooling|probast|rob|model|date/i.test(f.message));
+        const needsConclusions = peerReport.findings.some((f) => /conclusion|inconsistent|unsupported|pending/i.test(f.message));
+
+        if (needsMethods) {
+          await reviseSection(/method|design|search|statist|synthesis/i, `Incorporate the pre-specified ${t.guideline} statistical/synthesis model, risk-of-bias appraisal tool, and exact verified database/search counts.`);
+        }
+        if (needsConclusions) {
+          await reviseSection(/conclusion/i, `Align conclusions strictly to the verified synthesized findings without overclaiming or referencing pending work.`);
+        }
+        if (needsAbstract) {
+          await reviseSection(/abstract|summary/i, `Condense strictly to 210–255 words (NEVER exceed 280 words). Report the exact verified counts from Results (no pending placeholders). End with a final line: "Keywords: ${syn?.keywordsLine || active?.meta.keywords || topic}".`);
+        }
+      }
+
+      // 3. Deterministic cleanup: strip ALL flagged badCitationKeys, expand undefined acronyms, ensure Keywords, fix p=0.000, remove leaked notes, unify body spelling.
+      const fixed = await autoFixPeerReviewHtml(ed.getHTML(), lib2, topic, peerReport.spellingTarget, {
+        badCitationKeys: peerReport.badCitationKeys,
+        keywordsLine: syn?.keywordsLine || active?.meta.keywords || topic.split(/\s+/).filter((w) => w.length > 4).slice(0, 5).join("; "),
+      });
       ed.commands.setContent(fixed.html);
       setD((x) => ({ ...x, doc: ed.getJSON() }));
       await refreshRefs();
-      const updated = await runManuscriptPeerReview(ed.getJSON(), ed.getHTML(), lib2, d.style, d.plan.title || d.plan.question, {
+
+      // 4. Re-score after full autonomous remediation.
+      const updated = await runManuscriptPeerReview(ed.getJSON(), ed.getHTML(), lib2, d.style, topic, {
         designKey: d.plan.tpl,
         designName: t.name,
         guideline: t.guideline,
       });
       setPeerReport(updated);
-      note(`Auto-fixed: ${fixed.notesRemoved} draft note(s), ${fixed.spellingFixed} spelling fix(es), ${fixed.citationsRemoved} bad citation(s)`);
-      logAgent("research", "Peer-review auto-fix", `Score improved to ${updated.score}/100`, "done", "research");
+      note(`Auto-fixed all issues: ${fixed.notesRemoved} notes, ${fixed.spellingFixed} spelling, ${fixed.acronymsFixed} acronyms, ${fixed.citationsRemoved} bad citations${syn ? " + Figure 1/Table 1 synthesized" : ""}`);
+      logAgent("research", "Complete peer-review auto-fix", `Score updated to ${updated.score}/100 (${updated.verdict})`, "done", "research");
     } finally {
       setPeerBusy(false);
     }
