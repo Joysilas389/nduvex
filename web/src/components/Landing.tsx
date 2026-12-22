@@ -1,7 +1,7 @@
 import { motion, useReducedMotion } from "motion/react";
 import { useRef, useState } from "react";
 import type { StudioId } from "../project/types";
-import { EASE_SCI, InstrumentCard } from "./MotionPrimitives";
+import { EASE_SCI, InstrumentCard, SPRING_SNAPPY, ScientificMesh } from "./MotionPrimitives";
 
 const SAMPLES = [
   { file: "clinical.csv", title: "Clinical visits", desc: "1,173 rows · repeated patients, units, censoring", icon: "bi-heart-pulse" },
@@ -77,13 +77,7 @@ export function Landing({ onFile, onNavigate }: { onFile: (f: File) => void; onN
 
   return (
     <div className="nd-landing position-relative">
-      {/* Subtle atmospheric ambient orbs — visible on phone, tablet & desktop */}
-      {!reduce && (
-        <div className="nd-aura" aria-hidden="true">
-          <span className="nd-aura-1" />
-          <span className="nd-aura-2" />
-        </div>
-      )}
+      <ScientificMesh />
 
       {/* Hero + Dropzone */}
       <div className="row g-3 g-lg-4 align-items-stretch py-md-2 position-relative">
@@ -95,7 +89,7 @@ export function Landing({ onFile, onNavigate }: { onFile: (f: File) => void; onN
             transition={{ duration: 0.45, ease: EASE_SCI }}
           >
             <span className="nd-agent-pulse" />
-            <span>Private · runs in your browser</span>
+            <span>Agentic Research Intelligence · Local WASM</span>
           </motion.span>
 
           <motion.h1
@@ -125,7 +119,9 @@ export function Landing({ onFile, onNavigate }: { onFile: (f: File) => void; onN
             <motion.button
               type="button"
               className="btn btn-primary btn-lg px-4 nd-btn-shimmer"
+              whileHover={reduce ? undefined : { y: -2 }}
               whileTap={reduce ? undefined : { scale: 0.97 }}
+              transition={SPRING_SNAPPY}
               onClick={() => input.current?.click()}
             >
               <i className="bi bi-cloud-arrow-up me-2" />Upload dataset
@@ -135,7 +131,9 @@ export function Landing({ onFile, onNavigate }: { onFile: (f: File) => void; onN
                 <motion.button
                   type="button"
                   className="btn btn-outline-primary btn-lg px-4"
+                  whileHover={reduce ? undefined : { y: -2 }}
                   whileTap={reduce ? undefined : { scale: 0.97 }}
+                  transition={SPRING_SNAPPY}
                   onClick={() => onNavigate("research")}
                 >
                   <i className="bi bi-journal-plus me-2" />Start with a topic
@@ -143,7 +141,9 @@ export function Landing({ onFile, onNavigate }: { onFile: (f: File) => void; onN
                 <motion.button
                   type="button"
                   className="btn btn-outline-secondary btn-lg px-3"
+                  whileHover={reduce ? undefined : { y: -2 }}
                   whileTap={reduce ? undefined : { scale: 0.97 }}
+                  transition={SPRING_SNAPPY}
                   onClick={() => onNavigate("code")}
                 >
                   <i className="bi bi-terminal me-2" />Open notebook
@@ -164,7 +164,7 @@ export function Landing({ onFile, onNavigate }: { onFile: (f: File) => void; onN
               <div className="nd-eq">
                 <i /><i /><i /><i /><i /><i /><i />
               </div>
-              <span className="small text-body-secondary">Local WASM engine · 4 specialist agents synced</span>
+              <span className="small text-body-secondary">4 specialist agents synced · zero server uploads</span>
             </motion.div>
           )}
         </div>
@@ -177,8 +177,10 @@ export function Landing({ onFile, onNavigate }: { onFile: (f: File) => void; onN
         >
           <div className="card nd-card nd-drop-card h-100 overflow-hidden">
             <div className="card-body p-3">
-              <div
+              <motion.div
                 className={`dropzone nd-drop-animated text-center p-3 p-sm-4${over ? " over" : ""}`}
+                animate={reduce ? undefined : { scale: over ? 1.015 : 1 }}
+                transition={SPRING_SNAPPY}
                 role="button"
                 tabIndex={0}
                 aria-label="Choose a data file to profile"
@@ -191,33 +193,44 @@ export function Landing({ onFile, onNavigate }: { onFile: (f: File) => void; onN
                 <motion.div
                   className="drop-icon mb-2"
                   animate={reduce ? undefined : { y: [0, -5, 0] }}
-                  transition={{ duration: 2.8, repeat: Infinity, ease: "easeInOut" }}
+                  transition={{ duration: over ? 0.9 : 2.8, repeat: Infinity, ease: "easeInOut" }}
                 >
                   <i className="bi bi-cloud-arrow-up" />
                 </motion.div>
                 <h2 className="h6 fw-semibold mb-1">Drop a dataset here</h2>
-                <p className="text-body-secondary small mb-2">Files stay on this device. Nothing is uploaded.</p>
+                <p className="text-body-secondary small mb-2">Stays private on your device.</p>
                 <div className="d-flex flex-wrap justify-content-center gap-1">
                   {["Excel", "CSV", "TSV", "Parquet"].map((f) => (
                     <span key={f} className="badge bg-body-secondary text-body-secondary border fw-normal">{f}</span>
                   ))}
                 </div>
                 <input ref={input} type="file" hidden accept=".csv,.tsv,.txt,.parquet,.xlsx,.xlsm,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={(e) => { const f = e.target.files?.[0]; if (f) onFile(f); e.target.value = ""; }} />
-              </div>
+              </motion.div>
             </div>
             <div className="card-header border-top bg-body-tertiary small fw-semibold text-body-secondary py-2">
               Or try a synthetic sample dataset
             </div>
             <div className="list-group list-group-flush">
-              {SAMPLES.map((s) => (
-                <button key={s.file} className="list-group-item list-group-item-action d-flex align-items-center gap-3 py-2 px-3" onClick={() => loadSample(s.file)} disabled={loading !== null}>
+              {SAMPLES.map((s, i) => (
+                <motion.button
+                  key={s.file}
+                  type="button"
+                  initial={reduce ? undefined : { opacity: 0, x: -8 }}
+                  animate={reduce ? undefined : { opacity: 1, x: 0 }}
+                  transition={{ delay: 0.16 + i * 0.045, duration: 0.3, ease: EASE_SCI }}
+                  whileHover={reduce ? undefined : { x: 3 }}
+                  whileTap={reduce ? undefined : { scale: 0.99 }}
+                  className="list-group-item list-group-item-action d-flex align-items-center gap-3 py-2 px-3"
+                  onClick={() => loadSample(s.file)}
+                  disabled={loading !== null}
+                >
                   <i className={`bi ${s.icon} fs-5 text-primary flex-shrink-0`} />
                   <span className="flex-grow-1 min-w-0">
                     <span className="d-block fw-semibold small">{s.title}</span>
                     <small className="text-body-secondary d-block text-truncate">{s.desc}</small>
                   </span>
                   {loading === s.file ? <span className="spinner-border spinner-border-sm text-primary" /> : <i className="bi bi-chevron-right text-body-tertiary" />}
-                </button>
+                </motion.button>
               ))}
             </div>
           </div>

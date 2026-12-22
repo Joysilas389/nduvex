@@ -1,4 +1,5 @@
-import { motion } from "motion/react";
+import { motion, useReducedMotion } from "motion/react";
+import { SPRING_SNAPPY } from "./MotionPrimitives";
 
 export type Studio = "clean" | "analyse" | "code" | "research";
 
@@ -11,13 +12,22 @@ const STUDIOS: { key: Studio; label: string; note: string; icon: string }[] = [
 
 /** Switch between NDUVEX studios; the active pill slides between them. */
 export function StudioSwitch({ value, onChange }: { value: Studio; onChange: (s: Studio) => void }) {
+  const reduce = useReducedMotion();
   return (
     <div className="studio-switch mb-0" role="tablist" aria-label="Studio">
       {STUDIOS.map((s) => {
         const on = s.key === value;
         return (
-          <button key={s.key} type="button" role="tab" aria-selected={on} className={`studio-btn${on ? " on" : ""}`} onClick={() => onChange(s.key)}>
-            {on && <motion.span layoutId="studio-pill" className="studio-pill" transition={{ type: "spring", stiffness: 420, damping: 34 }} />}
+          <motion.button
+            key={s.key}
+            type="button"
+            role="tab"
+            aria-selected={on}
+            whileTap={reduce ? undefined : { scale: 0.98 }}
+            className={`studio-btn${on ? " on" : ""}`}
+            onClick={() => onChange(s.key)}
+          >
+            {on && <motion.span layoutId="studio-pill" className="studio-pill" transition={SPRING_SNAPPY} />}
             <span className="studio-label">
               <i className={`bi ${s.icon}`} />
               <span>
@@ -25,7 +35,7 @@ export function StudioSwitch({ value, onChange }: { value: Studio; onChange: (s:
                 <small className="d-none d-sm-block">{s.note}</small>
               </span>
             </span>
-          </button>
+          </motion.button>
         );
       })}
     </div>

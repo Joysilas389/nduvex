@@ -1,8 +1,8 @@
 import type { CSSProperties } from "react";
 import { qrMatrix, qrSvgPath } from "./qr";
 import { inkFor } from "../../viz/theme";
-import type { Figure, Poster } from "./PosterSheet";
-import type { Palette } from "./posterThemes";
+import { PosterChart, type Figure, type Poster } from "./PosterSheet";
+import { FONTS, type Palette } from "./posterThemes";
 
 export type StudioTemplateId =
   | "swiss"
@@ -49,18 +49,18 @@ export const STUDIO_TEMPLATES: StudioTemplateMeta[] = [
 type PrintPal = { paper: string; surface: string; line: string; ink: string; muted: string; spine: string; hl: string; accent: string };
 
 export const PRINT_PALS: Record<StudioTemplateId, PrintPal> = {
-  swiss: { paper: "#F8F8F6", surface: "#FFFFFF", line: "#D4D6D2", ink: "#1A1D21", muted: "#565C63", spine: "#16324F", hl: "#E8B84B", accent: "#B23A2E" },
-  broadsheet: { paper: "#F6F2EA", surface: "#FCFBF7", line: "#CFC6B6", ink: "#221E1A", muted: "#5E564C", spine: "#243440", hl: "#E0B454", accent: "#8F2D2C" },
-  hero: { paper: "#FFFFFF", surface: "#F7F8FA", line: "#D8DCE2", ink: "#17191C", muted: "#525860", spine: "#14213D", hl: "#F0B98D", accent: "#B23A2E" },
-  split: { paper: "#FBFBF9", surface: "#FFFFFF", line: "#D5DACD", ink: "#1F2721", muted: "#515D53", spine: "#1F3A52", hl: "#E8CA68", accent: "#A84A2F" },
-  medical: { paper: "#FFFFFF", surface: "#F2F7FC", line: "#CFE0F0", ink: "#15253A", muted: "#52657B", spine: "#0B3B73", hl: "#6EC1F0", accent: "#1976B8" },
-  biotech: { paper: "#FCF9FD", surface: "#F6E9FA", line: "#DFC3E8", ink: "#2A1633", muted: "#674A73", spine: "#7B3F9E", hl: "#F2B8E0", accent: "#C0267D" },
-  wave: { paper: "#FFFFFF", surface: "#F3F7FC", line: "#D1DEED", ink: "#16293D", muted: "#536980", spine: "#185A9D", hl: "#64B5F6", accent: "#2B7A4B" },
-  crimson: { paper: "#EFEFEF", surface: "#FFFFFF", line: "#D6D6D6", ink: "#1C1E21", muted: "#555A60", spine: "#A92626", hl: "#F4D3D3", accent: "#B82929" },
-  showcase: { paper: "#F4F7F9", surface: "#FFFFFF", line: "#C5D7DF", ink: "#142731", muted: "#4E6875", spine: "#0F5E78", hl: "#8BD0E0", accent: "#0E7490" },
-  sage: { paper: "#F4F5F0", surface: "#E8EDE2", line: "#C7CFC0", ink: "#202A22", muted: "#546155", spine: "#314B36", hl: "#9CB688", accent: "#5A7D4C" },
-  aqua: { paper: "#F4FCFD", surface: "#D8F2F6", line: "#A6DFE8", ink: "#0E333B", muted: "#3A6872", spine: "#008996", hl: "#8EE3EF", accent: "#007380" },
-  billboard: { paper: "#FFFFFF", surface: "#F4F6F9", line: "#D5DBE3", ink: "#14181F", muted: "#555E6B", spine: "#1B3A5C", hl: "#F5C451", accent: "#C84B31" },
+  swiss: { paper: "#F9F8F5", surface: "#FFFFFF", line: "#D6D5CE", ink: "#111827", muted: "#525866", spine: "#13293D", hl: "#EAB308", accent: "#B42318" },
+  broadsheet: { paper: "#F7F3EB", surface: "#FCFBF8", line: "#D1C8B8", ink: "#1F1B16", muted: "#5B5349", spine: "#1F303D", hl: "#D9A441", accent: "#8C2D2C" },
+  hero: { paper: "#FFFFFF", surface: "#F7F8FA", line: "#D8DCE3", ink: "#111827", muted: "#4B5563", spine: "#0F1E36", hl: "#F59E0B", accent: "#B42318" },
+  split: { paper: "#FAFAF8", surface: "#FFFFFF", line: "#D4DAD2", ink: "#18221D", muted: "#4F5D55", spine: "#1A3548", hl: "#E5BE52", accent: "#9A3F26" },
+  medical: { paper: "#FFFFFF", surface: "#F3F7FB", line: "#CBDCEB", ink: "#0F2236", muted: "#4B6075", spine: "#0C2340", hl: "#38BDF8", accent: "#0F766E" },
+  biotech: { paper: "#FAF9FB", surface: "#F3EFF6", line: "#DCD3E4", ink: "#22172B", muted: "#5C4E69", spine: "#3B2449", hl: "#E8A0BF", accent: "#9D2B5B" },
+  wave: { paper: "#FFFFFF", surface: "#F2F6FA", line: "#CEDCEB", ink: "#13273B", muted: "#4E647A", spine: "#144B82", hl: "#60A5FA", accent: "#1F6F54" },
+  crimson: { paper: "#F5F3EF", surface: "#FFFFFF", line: "#D8D3CA", ink: "#1A1C1F", muted: "#555A60", spine: "#8E1F25", hl: "#F2C6C8", accent: "#A32229" },
+  showcase: { paper: "#F4F7F9", surface: "#FFFFFF", line: "#C7D8E0", ink: "#102530", muted: "#4A6470", spine: "#0E4F66", hl: "#7DD3FC", accent: "#0E7490" },
+  sage: { paper: "#F5F6F1", surface: "#EBF0E5", line: "#C8D0C1", ink: "#1C261E", muted: "#505E52", spine: "#28422E", hl: "#A3BE8C", accent: "#4C7040" },
+  aqua: { paper: "#F6FAFB", surface: "#EDF5F7", line: "#C2DCE2", ink: "#0D2C34", muted: "#3D626B", spine: "#0F4C5C", hl: "#7DD3DA", accent: "#0E6B7A" },
+  billboard: { paper: "#FFFFFF", surface: "#F4F6F9", line: "#D5DBE3", ink: "#111827", muted: "#4B5563", spine: "#132F4C", hl: "#F4C44E", accent: "#B93822" },
 };
 
 const listOf = (s: string) => s.split("\n").map((x) => x.trim()).filter(Boolean);
@@ -125,17 +125,17 @@ function QrBlock({ text }: { text: string }) {
 function FigBlock({ f, idx, accent }: { f: Figure; idx: number; accent: string }) {
   return (
     <article className="nd-pt-fig">
-      <div className="nd-pt-fig-kicker" style={{ color: accent }}>FIGURE {idx + 1}</div>
-      <h3>{f.title || `Key result ${idx + 1}`}</h3>
-      {f.src ? (
-        <div className="nd-pt-fig-img"><img src={f.src} alt={f.title || `Figure ${idx + 1}`} /></div>
-      ) : (
-        <div className="nd-pt-fig-data">
-          {listOf(f.data).slice(0, 6).map((line, i) => (
-            <div key={i} className="nd-pt-fig-row">{line}</div>
-          ))}
-        </div>
-      )}
+      <div className="nd-pt-fig-head">
+        <span className="nd-pt-fig-kicker" style={{ color: accent }}>FIGURE {idx + 1}</span>
+        <h3>{f.title || `Key result ${idx + 1}`}</h3>
+      </div>
+      <div className="nd-pt-fig-stage">
+        {f.src ? (
+          <div className="nd-pt-fig-img"><img src={f.src} alt={f.title || `Figure ${idx + 1}`} /></div>
+        ) : (
+          <PosterChart x={f} />
+        )}
+      </div>
       {f.note.trim() && <p className="nd-pt-fig-note">{f.note}</p>}
     </article>
   );
@@ -185,12 +185,13 @@ export function StudioPosterSheet({
         line: paletteOverride.line,
         ink: paletteOverride.ink,
         muted: paletteOverride.muted,
-        spine: paletteOverride.dark ? paletteOverride.paper : paletteOverride.ink,
+        spine: paletteOverride.dark ? paletteOverride.card : paletteOverride.ink,
         hl: paletteOverride.hl,
         accent: paletteOverride.accent,
       }
     : basePal;
 
+  const fontSpec = FONTS[d.font] ?? FONTS[0];
   const figs = activeFigs(d);
   const steps = listOf(d.methods).slice(0, 5);
   const acts = listOf(d.actions).slice(0, 4);
@@ -205,9 +206,28 @@ export function StudioPosterSheet({
     "--pt-hl": pal.hl,
     "--pt-accent": pal.accent,
     "--pt-spine-ink": inkFor(pal.spine),
+    "--pt-fh": fontSpec.head,
+    "--pt-fb": fontSpec.body,
+    "--pt-r": d.square ? "0px" : "8px",
+    // Chart theme tokens so PosterChart (Waffle / Columns / Donut / Bars) matches every template cleanly.
+    "--chA": pal.spine,
+    "--chB": pal.accent,
+    "--chN": pal.line,
+    "--line": pal.line,
+    "--muted": pal.muted,
+    "--text": pal.ink,
+    "--num": pal.spine,
+    "--soft": pal.surface,
+    "--fh": fontSpec.head,
+    "--r": d.square ? "0px" : "8px",
   } as CSSProperties;
 
-  const fullTitle = `${d.title}${d.titleHi ? ` ${d.titleHi}` : ""}`.trim() || "Untitled Research Poster";
+  const fullTitle = (
+    <>
+      {d.title || "Untitled Research Poster"}
+      {d.titleHi && <> <span className="nd-pt-title-hi">{d.titleHi}</span></>}
+    </>
+  );
   const heroStat = stats[0] ?? { value: d.endValue || "—", label: d.endLabel || "Primary result" };
   const heroValSize = heroStat.value.length <= 2 ? 114 : heroStat.value.length <= 5 ? 92 : 70;
 

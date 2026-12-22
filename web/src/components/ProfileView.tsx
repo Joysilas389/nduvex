@@ -1,5 +1,6 @@
-import { motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
+import { EASE_SCI, SPRING_SNAPPY } from "./MotionPrimitives";
 import type { DatasetProfile } from "../types";
 import { bytes, int, pct } from "../format";
 import { Overview } from "./Overview";
@@ -124,30 +125,36 @@ export function ProfileView({ p, ms, file, onReset, versions = [], onApply, onUn
       </div>
 
       <ul className="nav nav-tabs tabs-scroll mb-4" role="tablist">
-        {tabs.map((t) => (
-          <li className="nav-item" key={t.key} role="presentation">
-            <button role="tab" className={`nav-link${tab === t.key ? " active fw-semibold" : ""}`} aria-selected={tab === t.key} onClick={() => setTab(t.key)}>
-              <i className={`bi ${t.icon} me-1`} />{t.label}
-              {t.count !== undefined && <span className="badge rounded-pill bg-secondary-subtle text-secondary-emphasis ms-2">{t.count}</span>}
-            </button>
-          </li>
-        ))}
+        {tabs.map((t) => {
+          const active = tab === t.key;
+          return (
+            <li className="nav-item" key={t.key} role="presentation">
+              <button type="button" role="tab" className={`nav-link position-relative${active ? " active fw-semibold" : ""}`} aria-selected={active} onClick={() => setTab(t.key)}>
+                <i className={`bi ${t.icon} me-1`} />{t.label}
+                {t.count !== undefined && <span className="badge rounded-pill bg-secondary-subtle text-secondary-emphasis ms-2">{t.count}</span>}
+                {active && <motion.span layoutId="profile-tab-underline" className="nd-tab-underline" transition={SPRING_SNAPPY} aria-hidden="true" />}
+              </button>
+            </li>
+          );
+        })}
       </ul>
 
-      <motion.div key={tab} role="tabpanel" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.2 }}>
-        {tab === "overview" && <Overview p={p} openFinding={openFinding} openColumn={openColumn} />}
-        {tab === "data" && <SheetView p={p} file={file} />}
-        {tab === "gallery" && <GalleryView p={p} openColumn={openColumn} />}
-        {tab === "structure" && <StructureView p={p} openFinding={openFinding} />}
-        {tab === "columns" && <ColumnsView p={p} selected={col} onSelect={setCol} openFinding={openFinding} />}
-        {tab === "findings" && <FindingsView p={p} focus={focus} />}
-        {tab === "types" && <TypesView key={p.source.fingerprint} p={p} file={file} onApply={onApply ? (f, log) => { onApply(f, log); setTab("overview"); } : undefined} />}
-        {tab === "report" && <ReportView p={p} log={versions.length > 1 ? cleaningLog(versions) : ""} openFinding={openFinding} />}
-        {tab === "clean" && onApply && <CleanView key={p.source.fingerprint} p={p} file={file} onApply={(f, log) => { onApply(f, log); setTab("overview"); }} />}
-        {tab === "missing" && <MissingnessView p={p} />}
-        {tab === "correlations" && <CorrelationView p={p} />}
-        {tab === "preview" && <PreviewView p={p} />}
-      </motion.div>
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div key={tab} role="tabpanel" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.2, ease: EASE_SCI }}>
+          {tab === "overview" && <Overview p={p} openFinding={openFinding} openColumn={openColumn} />}
+          {tab === "data" && <SheetView p={p} file={file} />}
+          {tab === "gallery" && <GalleryView p={p} openColumn={openColumn} />}
+          {tab === "structure" && <StructureView p={p} openFinding={openFinding} />}
+          {tab === "columns" && <ColumnsView p={p} selected={col} onSelect={setCol} openFinding={openFinding} />}
+          {tab === "findings" && <FindingsView p={p} focus={focus} />}
+          {tab === "types" && <TypesView key={p.source.fingerprint} p={p} file={file} onApply={onApply ? (f, log) => { onApply(f, log); setTab("overview"); } : undefined} />}
+          {tab === "report" && <ReportView p={p} log={versions.length > 1 ? cleaningLog(versions) : ""} openFinding={openFinding} />}
+          {tab === "clean" && onApply && <CleanView key={p.source.fingerprint} p={p} file={file} onApply={(f, log) => { onApply(f, log); setTab("overview"); }} />}
+          {tab === "missing" && <MissingnessView p={p} />}
+          {tab === "correlations" && <CorrelationView p={p} />}
+          {tab === "preview" && <PreviewView p={p} />}
+        </motion.div>
+      </AnimatePresence>
     </div>
   );
 }

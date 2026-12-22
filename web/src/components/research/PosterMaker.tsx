@@ -153,6 +153,8 @@ export function PosterMaker() {
   const [heroMode, setHeroMode] = useState<HeroMode>("visual");
   const [tplCat, setTplCat] = useState<TemplateCategory>("All");
   const [useCustomPal, setUseCustomPal] = useState(false);
+  const [zoomMode, setZoomMode] = useState<"fit" | "75" | "100">("fit");
+  const effScale = zoomMode === "fit" ? scale : zoomMode === "75" ? 0.75 : 1;
   const figureAssets = assets.filter((a) => a.kind === "figure" && a.imageDataUrl);
   const qrTooLong = new TextEncoder().encode(d.qr.trim()).length > 106;
   const darkInkWarn = !!PALETTES[d.palette]?.dark;
@@ -189,20 +191,19 @@ export function PosterMaker() {
     }, 400);
     return () => clearTimeout(t);
   }, [d]);
-  // Warn when the content no longer fits on the sheet.
+  // Warn when the content no longer fits on the A0 sheet (covers both Classic .pv and Studio .nd-pt templates).
   useEffect(() => {
     const id = requestAnimationFrame(() => {
-      const el = sheet.current?.querySelector<HTMLElement>(".pv");
+      const el = sheet.current?.querySelector<HTMLElement>(".pv, .nd-pt");
       if (!el) return;
-      const ft = el.querySelector<HTMLElement>(".ft"), side = el.querySelector<HTMLElement>(".side");
-      // The block just above the footer: the body's last section, or the section before the footer.
+      const ft = el.querySelector<HTMLElement>(".ft, .nd-pt-foot"), side = el.querySelector<HTMLElement>(".side");
       const prev = ft?.previousElementSibling as HTMLElement | null;
       const last = (prev?.classList.contains("body") ? prev.lastElementChild : prev) as HTMLElement | null;
       const cut = (e: HTMLElement) => [...e.children].some((c) => c.getBoundingClientRect().bottom > e.getBoundingClientRect().bottom + 1);
-      setOverflow(el.scrollHeight > el.clientHeight + 1 || !!(side && cut(side)) || !!(last && ft && last.getBoundingClientRect().bottom > ft.getBoundingClientRect().top + 1));
+      setOverflow(el.scrollHeight > el.clientHeight + 2 || !!(side && cut(side)) || !!(last && ft && last.getBoundingClientRect().bottom > ft.getBoundingClientRect().top + 1));
     });
     return () => cancelAnimationFrame(id);
-  }, [d, scale]);
+  }, [d, scale, studioTpl, heroMode, useCustomPal]);
 
   const setFig = (k: number, key: keyof Figure, v: string) => setD((x) => ({ ...x, figures: x.figures.map((f, j) => (j === k ? { ...f, [key]: v } : f)) }));
   const setStat = (k: number, key: keyof Stat, v: string) => setD((x) => ({ ...x, stats: x.stats.map((s, j) => (j === k ? { ...s, [key]: v } : s)) }));
@@ -423,7 +424,17 @@ export function PosterMaker() {
             <button type="button" className={`btn btn-sm py-0 px-2 ${showBleed ? "btn-danger" : "btn-outline-secondary"}`} aria-pressed={showBleed} onClick={() => setShowBleed((v) => !v)}>Bleed 3mm</button>
             <button type="button" className={`btn btn-sm py-0 px-2 ${showSafe ? "btn-info" : "btn-outline-secondary"}`} aria-pressed={showSafe} onClick={() => setShowSafe((v) => !v)}>Safe zone</button>
             <button type="button" className={`btn btn-sm py-0 px-2 ${showGrid ? "btn-primary" : "btn-outline-secondary"}`} aria-pressed={showGrid} onClick={() => setShowGrid((v) => !v)}>12-col grid</button>
-            <div className="ms-auto d-flex flex-wrap gap-1">
+            <div className="ms-auto d-flex flex-wrap gap-1 align-items-center">
+              <div className="btn-group btn-group-sm" role="group" aria-label="Preview zoom">
+                {(["fit", "75", "100"] as const).map((z) => (
+                  <button key={z} type="button" className={`btn py-0 px-2 ${zoomMode === z ? "btn-dark" : "btn-outline-secondary"}`} style={{ fontSize: ".72rem" }} onClick={() => setZoomMode(z)}>
+                    {z === "fit" ? "Fit" : `${z}%`}
+                  </button>
+                ))}
+              </div>
+              <span className="badge text-bg-light border font-monospace d-none sm-inline" style={{ fontSize: ".7rem" }}>
+                A0 · {Math.round(effScale * 100)}%
+              </span>
               <span className={`badge ${overflow ? "text-bg-warning" : "text-bg-success-subtle text-success-emphasis"}`}>
                 <i className={`bi ${overflow ? "bi-exclamation-triangle" : "bi-check-circle"} me-1`} />{overflow ? "Overflow" : "Fits A0"}
               </span>
@@ -503,16 +514,18 @@ export function PosterMaker() {
               <i className="bi bi-exclamation-triangle me-1" />Some content runs past the edge of the poster. Shorten the longest text or drop a chart.
             </motion.div>
           )}
-          <div ref={wrap} className="poster-frame shadow" style={{ height: H * scale }}>
-            <div ref={sheet} className="poster-sheet" style={{ transform: `scale(${scale})` }}>
-              <AnimatePresence initial={false} mode="wait">
-                <motion.div key={`${studioTpl}-${heroMode}-${useCustomPal ? d.palette : "def"}-${d.font}-${d.square}-${d.layout}-${d.motif}`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.16 }}>
-                  {studioTpl === "classic" ? <Sheet d={d} /> : <StudioPosterSheet d={d} template={studioTpl} heroMode={heroMode} paletteOverride={useCustomPal ? PALETTES[d.palette] : null} />}
-                </motion.div>
-              </AnimatePresence>
-              {showBleed && <div className="nd-guide-bleed" aria-hidden="true" />}
-              {showSafe && <div className="nd-guide-safe" aria-hidden="true" />}
-              {showGrid && <div className="nd-guide-grid" aria-hidden="true">{Array.from({ length: 12 }).map((_, i) => <span key={i} />)}</div>}
+          <div ref={wrap} className={`poster-mat${zoomMode !== "fit" ? " is-zoomed" : ""}`}>
+            <div className="poster-frame shadow" style={{ width: zoomMode === "fit" ? "100%" : W * effScale, height: H * effScale }}>
+              <div ref={sheet} className="poster-sheet" style={{ transform: `scale(${effScale})` }}>
+                <AnimatePresence initial={false} mode="wait">
+                  <motion.div key={`${studioTpl}-${heroMode}-${useCustomPal ? d.palette : "def"}-${d.font}-${d.square}-${d.layout}-${d.motif}`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.16 }}>
+                    {studioTpl === "classic" ? <Sheet d={d} /> : <StudioPosterSheet d={d} template={studioTpl} heroMode={heroMode} paletteOverride={useCustomPal ? PALETTES[d.palette] : null} />}
+                  </motion.div>
+                </AnimatePresence>
+                {showBleed && <div className="nd-guide-bleed" aria-hidden="true" />}
+                {showSafe && <div className="nd-guide-safe" aria-hidden="true" />}
+                {showGrid && <div className="nd-guide-grid" aria-hidden="true">{Array.from({ length: 12 }).map((_, i) => <span key={i} />)}</div>}
+              </div>
             </div>
           </div>
           {createPortal(

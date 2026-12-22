@@ -324,7 +324,7 @@ export function CodeStudio({ p, file, onFile, onApply }: { p: DatasetProfile | n
 
         <AnimatePresence initial={false}>
           {cells.map((c, i) => (
-            <motion.div key={c.id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, height: 0 }} transition={{ duration: 0.16 }}>
+            <motion.div key={c.id} layout="position" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, height: 0 }} transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}>
               <CellView
                 c={c}
                 n={i + 1}
