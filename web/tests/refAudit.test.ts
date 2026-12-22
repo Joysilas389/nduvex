@@ -209,3 +209,22 @@ test("runAutonomousSynthesis adapts across non-PRISMA study designs (CONSORT wit
   assert.match(mlSyn.methodsComplianceNote, /PROBAST/);
 });
 
+test("autoFixPeerReviewHtml expands PRISMA/GRADE, inserts Keywords, strips badCitationKeys, and protects References titles", async () => {
+  const { autoFixPeerReviewHtml } = await import("../src/components/research/peerReview.ts");
+  const html =
+    `<h2>Abstract</h2><p>We followed PRISMA and GRADE. PRISMA and GRADE guided the review [@mandal2021].</p>` +
+    `<h2>Introduction</h2><p>Fetal death and foetal outcomes.</p>` +
+    `<h2>References</h2><p>Smith (2024). Fetal outcomes in diabetes.</p>`;
+  const res = await autoFixPeerReviewHtml(html, sampleLib, "IUFD prediction in diabetes", "UK", {
+    badCitationKeys: ["mandal2021"],
+    keywordsLine: "IUFD; gestational diabetes; prediction",
+  });
+  assert.match(res.html, /Preferred Reporting Items for Systematic Reviews and Meta-Analyses \(PRISMA\)/);
+  assert.match(res.html, /Grading of Recommendations Assessment, Development and Evaluation \(GRADE\)/);
+  assert.match(res.html, /<strong>Keywords:<\/strong> IUFD; gestational diabetes; prediction/);
+  assert.ok(!res.html.includes("@mandal2021"));
+  // References title "Fetal outcomes" must stay untouched even when body is standardized to UK
+  assert.match(res.html, /<h2>References<\/h2><p>Smith \(2024\)\. Fetal outcomes in diabetes\.<\/p>/);
+});
+
+
