@@ -137,3 +137,22 @@ test("10-point peerReview catches leaked notes, p=0.000, mixed UK/US spelling, a
   assert.match(fixed.html, /p &lt; 0\.001/);
   assert.doesNotMatch(fixed.html, /Two points should be settled/i);
 });
+
+test("Lancet-rigor peerReview catches impossible 95% CI, Abstract-Results mismatch, causal overclaiming, and missing Figure 1", async () => {
+  const { runManuscriptPeerReview } = await import("../src/components/research/peerReview.ts");
+  const doc = {
+    type: "doc",
+    content: [
+      { type: "heading", attrs: { level: 1 }, content: [{ type: "text", text: "Cohort study of diabetes and IUFD" }] },
+      { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Abstract" }] },
+      { type: "paragraph", content: [{ type: "text", text: "Prevalence was 12.5% (n = 400). This proves that diabetes causes IUFD." }] },
+      { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Results" }] },
+      { type: "paragraph", content: [{ type: "text", text: "Prevalence was 9.1% (Figure 1). Adjusted OR = 3.5 (95% CI 1.1 to 2.2), p < 0.05." }] },
+    ],
+  };
+  const rep = await runManuscriptPeerReview(doc, "<p></p>", sampleLib, "apa", "Cohort study of diabetes and IUFD", { designKey: "cohort", guideline: "STROBE" });
+  assert.ok(rep.findings.some((f) => /impossible confidence interval/i.test(f.message)));
+  assert.ok(rep.findings.some((f) => /Abstract–Results numerical mismatch/i.test(f.message)));
+  assert.ok(rep.findings.some((f) => /Causal overclaiming/i.test(f.message)));
+  assert.ok(rep.findings.some((f) => /Referenced Figure 1/i.test(f.message)));
+});
