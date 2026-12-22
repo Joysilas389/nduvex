@@ -250,12 +250,12 @@ export async function auditReferences(
   };
 }
 
-/** Escape HTML and convert every DOI (`https://doi.org/...` or `doi:10.xxxx/...`) into a clickable hyperlink. */
+/** Escape HTML and convert every URL (`https://...` / `http://...`) and bare `doi:10.xxxx/...` into a clickable hyperlink. */
 export function linkifyDoisHtml(raw: string): string {
   const esc = raw.replace(/&/g, "&amp;").replace(/</g, "&lt;");
   return esc
     .replace(
-      /(https?:\/\/(?:dx\.)?doi\.org\/[^\s<]+?)(?=[.,;)\]]*(?:\s|$))/gi,
+      /(https?:\/\/[^\s<]+?)(?=[.,;)\]]*(?:\s|$))/gi,
       '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>',
     )
     .replace(
