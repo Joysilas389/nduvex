@@ -113,3 +113,27 @@ test("auditReferences detects in-text vs References style mismatch and unifyInTe
   const res = resolveDoc(u.doc, sampleLib, "vancouver");
   assert.equal(res.count, 2);
 });
+
+test("10-point peerReview catches leaked notes, p=0.000, mixed UK/US spelling, and auto-fixes them", async () => {
+  const { runManuscriptPeerReview, autoFixPeerReviewHtml } = await import("../src/components/research/peerReview.ts");
+  const draftDoc = {
+    type: "doc",
+    content: [
+      { type: "heading", attrs: { level: 1 }, content: [{ type: "text", text: "IUFD prediction in diabetes" }] },
+      { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Abstract" }] },
+      { type: "paragraph", content: [{ type: "text", text: "Foetal death and fetal risk were analysed and analyzed with p = 0.000." }] },
+      { type: "paragraph", content: [{ type: "text", text: "Two points should be settled before this section is finalized." }] },
+    ],
+  };
+  const draftHtml = "<h1>IUFD prediction in diabetes</h1><h2>Abstract</h2><p>Foetal death and fetal risk were analysed and analyzed with p = 0.000.</p><p>Two points should be settled before this section is finalized.</p>";
+  const rep = await runManuscriptPeerReview(draftDoc, draftHtml, sampleLib, "apa", "IUFD prediction in diabetes");
+  assert.ok(rep.leakedNoteCount === 1);
+  assert.ok(rep.findings.some((f) => f.category === "statistics"));
+  assert.ok(rep.findings.some((f) => f.category === "spelling"));
+
+  const fixed = await autoFixPeerReviewHtml(draftHtml, sampleLib, "IUFD prediction in diabetes", "UK");
+  assert.equal(fixed.notesRemoved, 1);
+  assert.ok(fixed.spellingFixed >= 2);
+  assert.match(fixed.html, /p &lt; 0\.001/);
+  assert.doesNotMatch(fixed.html, /Two points should be settled/i);
+});
