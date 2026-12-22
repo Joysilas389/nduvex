@@ -381,38 +381,63 @@ export function PaperWriter() {
       setPeerBusy(false);
     }
   };
-  const runAutoSynthesis = async () => {
-    if (!ed || synthBusy) return;
+  const runAutoSynthesis = async (opts: { silent?: boolean } = {}) => {
+    if (!ed || synthBusy) return null;
     const lib2 = loadLibrary();
     setLib(lib2);
-    if (!lib2.length) {
-      note("Add papers in the Sources tab first so NDUVEX can screen, count, and synthesize them.");
-      return;
+    if (!lib2.length && !assets.length) {
+      if (!opts.silent) note("Add papers in Sources or run an analysis in Analyse first so NDUVEX can synthesize real results.");
+      return null;
     }
-    setSynthBusy("Counting & screening papers…");
+    setSynthBusy("Synthesizing study evidence & diagrams…");
     try {
       const syn = await runAutonomousSynthesis(lib2, d.plan.title || d.plan.question, {
+        designKey: t.key,
+        designName: t.name,
+        guideline: t.guideline,
+        assets,
+        meta: active?.meta,
         onProgress: (m) => setSynthBusy(m),
       });
-      // Save real extracted counts & study table into Plan results notes so AI drafting/polishing uses real facts.
-      setD((x) => ({ ...x, plan: { ...x.plan, results: syn.resultsNotesText } }));
+      // Save real extracted counts, workspace tables & Methods compliance framework into Plan so AI drafting uses real facts across all study types.
+      setD((x) => ({
+        ...x,
+        plan: {
+          ...x.plan,
+          results: syn.resultsNotesText,
+          methods: x.plan.methods.includes(syn.designLabel)
+            ? x.plan.methods
+            : [x.plan.methods.trim(), syn.methodsComplianceNote].filter(Boolean).join("\n\n"),
+        },
+      }));
       const { fillSection, findSection } = await editorTools();
       const targetSec = findSection(ed, "Study selection and characteristics") ? "Study selection and characteristics" : "Results";
       fillSection(ed, targetSec, syn.resultsNarrativeHtml, "replace");
-      // Embed real Figure 1 (PRISMA 2020 SVG) right inside the target Results section
+      // Embed Figure 1 (PRISMA 2020 / CONSORT / STROBE / STARD / TRIPOD+AI / COREQ / CARE / SPIRIT / ARRIVE or workspace chart) + extra workspace figures.
       const secAfter = findSection(ed, targetSec);
-      const insertPos = secAfter ? secAfter.to : ed.state.doc.content.size;
+      let insertPos = secAfter ? secAfter.to : ed.state.doc.content.size;
       ed.chain().focus().insertContentAt(insertPos, {
         type: "figure",
         attrs: {
           src: syn.prismaSvgDataUrl,
-          caption: `Figure 1. PRISMA 2020 flow diagram of study identification, screening, and inclusion (n = ${syn.identified} identified, n = ${syn.screened} screened, n = ${syn.included.length} included).`,
+          caption: syn.figureCaption,
           widthMm: 155,
         },
       }).run();
+      for (const ef of syn.extraFigures.slice(0, 3)) {
+        const curSec = findSection(ed, targetSec);
+        insertPos = curSec ? curSec.to : ed.state.doc.content.size;
+        ed.chain().focus().insertContentAt(insertPos, {
+          type: "figure",
+          attrs: { src: ef.src, caption: ef.caption, widthMm: ef.widthMm ?? 150 },
+        }).run();
+      }
       await refreshRefs();
-      note(`Synthesized ${syn.identified} records → ${syn.included.length} included (Figure 1 PRISMA + Table 1 embedded)`);
-      logAgent("research", "Autonomous evidence synthesis", `Screened ${syn.screened} papers, included ${syn.included.length}, embedded PRISMA Figure 1 & Table 1`, "done", "research");
+      if (!opts.silent) {
+        note(`Synthesized ${syn.designLabel}: Figure 1 + Table 1 embedded (${syn.included.length} verified studies, ${assets.length} workspace assets)`);
+      }
+      logAgent("research", `Autonomous ${syn.designLabel} synthesis`, `Embedded Figure 1 & Table 1 (${syn.included.length} studies, ${assets.length} workspace assets)`, "done", "research");
+      return syn;
     } finally {
       setSynthBusy("");
     }
@@ -428,7 +453,17 @@ export function PaperWriter() {
   const sectionSystem = (p: Part, mode: "draft" | "improve") =>
     mode === "improve"
       ? `You are an expert human academic copyeditor. Polish the researcher's "${label(p)}" section into crisp, natural, human journal prose. Eliminate AI clichés and buzzwords (delve, pivotal, underscore, tapestry, testament, multifaceted, comprehensive, leverage, foster, paramount, notably, furthermore, moreover). Keep EVERY number, statistic, fact, and [@key] citation EXACTLY as given, and seamlessly match/re-anchor every [@key] citation to the exact rewritten sentence/claim it supports in the new human tone. CRITICAL: Do NOT add any new [citation needed] or [blank] markers, do NOT drop or alter any [@key] token, and do NOT invent facts or citations. Return ONLY the polished section text without its heading or markdown symbols (* or #).`
-      : `Write the "${label(p)}" section of this ${t.name.toLowerCase()}, reported to ${t.guideline}. Aim for about ${target(p.title)} words. Use only the facts in the plan, methods notes and results; where something is unknown, leave a [blank]. Cite only the [@key] papers given, and only for what their abstracts or the researcher's notes say; where a claim needs a source none of them gives, write [citation needed]. Return only the section's text, without its heading. Format: paragraphs separated by a blank line; a list item starts with "- "; a table is lines with | between cells, header row first. For this task these format rules replace the plain-text rule.`;
+      : [
+          `Write the "${label(p)}" section of this ${t.name.toLowerCase()}, strictly following ${t.guideline}.`,
+          /abstract|summary/i.test(p.title)
+            ? `STRICT ABSTRACT LIMIT: Keep the Abstract between 200 and 270 words (never exceed 300 words). End with a final line starting with "Keywords: " followed by 5–6 MeSH/academic keywords.`
+            : `Aim for about ${target(p.title)} words.`,
+          `Use ONLY verified facts, counts, tables, and figures from the plan, workspace results, and Source Library — never fabricate numbers or citations.`,
+          `Define every technical acronym in parentheses on first use (e.g., Preferred Reporting Items for Systematic Reviews and Meta-Analyses (PRISMA)).`,
+          `Use consistent English spelling throughout (do not mix US and UK spelling). Never include internal AI-to-author notes (e.g., "note to researcher", "two points should be settled").`,
+          `Cite ONLY the [@key] papers provided, and only for what their abstracts or workspace notes actually state.`,
+          `Return only the section's text, without its heading. Format: paragraphs separated by a blank line; a list item starts with "- "; a table is lines with | between cells, header row first. For this task these format rules replace the plain-text rule.`,
+        ].join(" ");
   const sectionPayload = (p: Part) => [context(), `Outline of the paper:\n${outlineText(d.outline)}`, `Section to ${(secs.get(ref(p)) ?? "").trim() ? "improve" : "write"}: ${label(p)}${p.points.trim() ? `\nWhat it should cover:\n${p.points.trim()}` : ""}`,
     (secs.get(ref(p)) ?? "").trim() ? `The section as it stands:\n${secs.get(ref(p))}` : "",
     /discussion|conclusion|abstract/i.test(p.title) ? `The paper so far, for consistency:\n${[...secs].filter(([k, v]) => k !== ref(p) && v.trim() && !isRefs(k)).map(([k, v]) => `${titleOf(k)}:\n${v}`).join("\n\n").slice(0, 7000)}` : "",
@@ -674,8 +709,8 @@ export function PaperWriter() {
               <div className="col-lg-9">
                 <div className="d-flex flex-wrap gap-2 align-items-center mb-2">
                   {PROXY && <button type="button" className="btn btn-primary btn-sm" onClick={() => setAll((x) => !x)} aria-expanded={all}><i className="bi bi-magic me-1" />AI writes the whole paper</button>}
-                  <button type="button" className="btn btn-success btn-sm" disabled={Boolean(synthBusy)} onClick={() => void runAutoSynthesis()} title="Automatically count, deduplicate, screen your Source Library, extract Table 1, and embed Figure 1 (PRISMA 2020) with zero fabrication">
-                    <i className={`bi ${synthBusy ? "bi-hourglass-split" : "bi-diagram-3-fill"} me-1`} />{synthBusy || "Auto-Synthesize (PRISMA + Table 1)"}
+                  <button type="button" className="btn btn-success btn-sm" disabled={Boolean(synthBusy)} onClick={() => void runAutoSynthesis()} title="Automatically synthesize real counts, workspace figures/tables, screened Table 1, and design-matched Figure 1 (PRISMA, CONSORT, STROBE, STARD, TRIPOD+AI, COREQ, CARE, SPIRIT, ARRIVE) with zero fabrication">
+                    <i className={`bi ${synthBusy ? "bi-hourglass-split" : "bi-diagram-3-fill"} me-1`} />{synthBusy || "Auto-Synthesize (Figure 1 + Table 1)"}
                   </button>
                   <label className="visually-hidden" htmlFor="wr-style">Citation style</label>
                   <select id="wr-style" className="form-select form-select-sm w-auto" value={d.style} onChange={(e) => changeStyle(e.target.value as Style)}>
@@ -1470,19 +1505,32 @@ export function PaperWriter() {
                   {all && PROXY && <WriteAll key="all" parts={leaves} refOf={ref} label={label} secs={secs} context={context} outline={outlineText(d.outline)} papers={papersText} hasPapers={papers.length > 0} system={(p) => sectionSystem(p, "draft")}
                     earlier={(title) => /discussion|conclusion|abstract/i.test(title)} lit={(title) => LIT.test(title)} sentKeys={sentKeys}
                     current={() => sectionsOf(ed?.getJSON() ?? null)} onSection={(title, text) => put(title, text, "replace")}
+                    onBeforeStart={async () => {
+                      if (!ed) return null;
+                      let hasFigure = false;
+                      ed.state.doc.descendants((n) => { if (n.type.name === "figure") hasFigure = true; });
+                      if (hasFigure && d.plan.results.trim()) return null;
+                      const syn = await runAutoSynthesis({ silent: true });
+                      if (!syn) return null;
+                      return [
+                        `Verified ${syn.designLabel} Methods & Reporting Framework:\n${syn.methodsComplianceNote}`,
+                        `Verified ${syn.designLabel} Results & Evidence Summary (use these exact real counts/facts):\n${syn.resultsNotesText}`,
+                        syn.keywordsLine ? `Suggested Keywords: ${syn.keywordsLine}` : "",
+                      ].filter(Boolean).join("\n\n");
+                    }}
                     onDone={async () => {
                       if (!ed) return;
                       try {
-                        const checked = await selfCorrectHtml(ed.getHTML(), loadLibrary(), {
-                          topic: d.plan.title || d.plan.question || active?.meta.title || "",
-                        });
-                        if (checked.removedCitations.length || checked.textFixes) {
-                          ed.commands.setContent(checked.html);
-                          setD((x) => ({ ...x, doc: ed.getJSON() }));
-                          if (checked.removedCitations.length) setCiteAuditRemoved(checked.removedCitations);
-                        }
-                        note(checked.summary);
-                        logAgent("research", "Agentic self-correction", checked.summary, "done", "research");
+                        const lib2 = loadLibrary();
+                        const topic = d.plan.title || d.plan.question || active?.meta.title || "";
+                        const checked = await selfCorrectHtml(ed.getHTML(), lib2, { topic });
+                        const cleaned = await autoFixPeerReviewHtml(checked.html, lib2, topic, gramLang === "en-GB" ? "UK" : "US");
+                        ed.commands.setContent(cleaned.html);
+                        setD((x) => ({ ...x, doc: ed.getJSON() }));
+                        if (checked.removedCitations.length) setCiteAuditRemoved(checked.removedCitations);
+                        await refreshRefs();
+                        note(`${checked.summary} · Peer-review pre-cleanup applied`);
+                        logAgent("research", "Autonomous post-draft QA", `${checked.summary}; removed ${cleaned.notesRemoved} draft notes, ${cleaned.spellingFixed} spelling fixes`, "done", "research");
                       } catch { /* non-fatal */ }
                     }}
                     onClose={() => setAll(false)} />}
@@ -1645,10 +1693,10 @@ function OutlineEditor({ outline, onChange, onStepByStep, onAllAtOnce, hasDoc, o
 type WAProps = {
   parts: Part[]; refOf: (p: Part) => string; label: (p: Part) => string; secs: Map<string, string>; context: () => string; outline: string; papers: () => string; hasPapers: boolean; sentKeys: Set<string>;
   system: (p: Part) => string; earlier: (title: string) => boolean; lit: (title: string) => boolean;
-  current: () => Map<string, string>; onSection: (title: string, text: string) => Promise<void>; onDone?: () => Promise<void>; onClose: () => void;
+  current: () => Map<string, string>; onSection: (title: string, text: string) => Promise<void>; onBeforeStart?: () => Promise<string | null>; onDone?: () => Promise<void>; onClose: () => void;
 };
 /** Drafting every section in turn. The researcher sees what is sent first; each section lands in the document as it is written. */
-function WriteAll({ parts, refOf, label, secs, context, outline, papers, hasPapers, sentKeys, system, earlier, lit, current, onSection, onDone, onClose }: WAProps) {
+function WriteAll({ parts, refOf, label, secs, context, outline, papers, hasPapers, sentKeys, system, earlier, lit, current, onSection, onBeforeStart, onDone, onClose }: WAProps) {
   const [prefs, setPrefs] = useState<Prefs>(loadPrefs);
   const [shared, setShared] = useState(() => `${context()}\n\nOutline of the paper:\n${outline}`);
   const [refs, setRefs] = useState(papers);
@@ -1667,12 +1715,20 @@ function WriteAll({ parts, refOf, label, secs, context, outline, papers, hasPape
     const ac = (stop.current = new AbortController());
     setRunning(true); setErr("");
     setState(Object.fromEntries(parts.map((p) => [p.id, todo.includes(p) ? "wait" : "skip"])));
+    let sharedContext = shared;
+    if (onBeforeStart) {
+      setLive("Running autonomous study synthesis (counting, screening, Figure 1 & Table 1)…");
+      try {
+        const extra = await onBeforeStart();
+        if (extra) sharedContext = `${shared}\n\n${extra}`;
+      } catch { /* non-fatal */ }
+    }
     let completed = 0;
     for (const p of todo) {
       if (ac.signal.aborted) break;
       setState((s) => ({ ...s, [p.id]: "run" })); setLive("");
       const now = current();
-      const user = [shared, `Section to write: ${label(p)}${p.points.trim() ? `\nWhat it should cover:\n${p.points.trim()}` : ""}`,
+      const user = [sharedContext, `Section to write: ${label(p)}${p.points.trim() ? `\nWhat it should cover:\n${p.points.trim()}` : ""}`,
         earlier(p.title) ? `The paper so far, for consistency:\n${[...now].filter(([k, v]) => k !== refOf(p) && v.trim() && !isRefs(k)).map(([k, v]) => `${k.replace(/#\d+$/, "")}:\n${v}`).join("\n\n").slice(0, 8000)}` : "",
         lit(p.title) ? refs : ""].filter(Boolean).join("\n\n");
       try {

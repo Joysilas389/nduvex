@@ -164,7 +164,8 @@ test("runAutonomousSynthesis computes exact real PRISMA counts, SVG Figure 1, an
     { ...sampleLib[0], id: "3", key: "smith2024_dup" }, // exact DOI duplicate
     { id: "4", key: "poster2025", title: "Poster Session 2: Unrelated Cardiology", authors: [], year: "2025", journal: "Abstracts", added: "2026-01-01" },
   ];
-  const syn = await runAutonomousSynthesis(libWithJunk, "IUFD prediction in gestational and chronic diabetes");
+  const syn = await runAutonomousSynthesis(libWithJunk, "Systematic review of IUFD prediction in gestational and chronic diabetes", { designKey: "prisma", guideline: "PRISMA 2020" });
+  assert.equal(syn.family, "systematic");
   assert.equal(syn.identified, 4);
   assert.equal(syn.duplicatesRemoved, 1);
   assert.equal(syn.screened, 3);
@@ -174,3 +175,37 @@ test("runAutonomousSynthesis computes exact real PRISMA counts, SVG Figure 1, an
   assert.match(syn.table1Html, /<table>/);
   assert.match(syn.resultsNarrativeHtml, /Figure 1/);
 });
+
+test("runAutonomousSynthesis adapts across non-PRISMA study designs (CONSORT with workspace assets + TRIPOD+AI)", async () => {
+  const { runAutonomousSynthesis } = await import("../src/components/research/autoSynthesis.ts");
+  const rctSyn = await runAutonomousSynthesis(sampleLib, "Metformin vs Insulin RCT in GDM", {
+    designKey: "consort",
+    guideline: "CONSORT 2010",
+    assets: [
+      {
+        id: "t1", projectId: "p1", kind: "table", title: "Baseline Characteristics", caption: "Table 1. Baseline characteristics by arm",
+        sourceStudio: "analyse", table: { header: ["Arm", "N", "Mean Age"], rows: [["Metformin", "120", "31.2"], ["Insulin", "118", "31.5"]] }, createdAt: "2026-12-21",
+      },
+      {
+        id: "f1", projectId: "p1", kind: "figure", title: "Kaplan-Meier Curve", caption: "Primary endpoint survival",
+        sourceStudio: "analyse", imageDataUrl: "data:image/png;base64,iVBORw0KGgo=", createdAt: "2026-12-21",
+      },
+    ],
+  });
+  assert.equal(rctSyn.family, "rct");
+  assert.equal(rctSyn.designLabel, "CONSORT 2010");
+  assert.match(rctSyn.prismaSvgDataUrl, /^data:image\/png/);
+  assert.match(rctSyn.table1Html, /Metformin/);
+  assert.match(rctSyn.methodsComplianceNote, /Intention-to-treat/i);
+  assert.ok(rctSyn.keywordsLine.length > 0);
+
+  const mlSyn = await runAutonomousSynthesis(sampleLib, "Machine learning prediction model for IUFD", {
+    designKey: "tripod",
+    guideline: "TRIPOD+AI",
+  });
+  assert.equal(mlSyn.family, "prediction");
+  assert.match(mlSyn.prismaSvgDataUrl, /^data:image\/svg\+xml/);
+  assert.match(mlSyn.figureCaption, /TRIPOD\+AI/);
+  assert.match(mlSyn.methodsComplianceNote, /PROBAST/);
+});
+
