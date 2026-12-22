@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { applySingleReplacement } from "../src/components/research/grammar.ts";
-import { CITE_KEYS, isNonResearchJunk, keysIn, resolveCitations, type Paper } from "../src/components/research/library.ts";
+import { CITE_KEYS, isNonResearchJunk, keysIn, parsePubmedAbstracts, resolveCitations, type Paper } from "../src/components/research/library.ts";
 import { resolveDoc } from "../src/components/research/writer.ts";
 import { countCitedKeys, fillKnownBlanksHtml } from "../src/components/research/agentFixes.ts";
 
@@ -109,4 +109,21 @@ test("fillKnownBlanksHtml wraps values in <mark>, expands captures, and never du
   assert.ok(res.html.includes("<mark>7</mark> electronic databases"));
   assert.equal((res.html.match(/ClinicalTrials\.gov/g) ?? []).length, 1);
   assert.ok(res.html.includes("<mark>reference lists of included studies</mark>"));
+});
+
+test("parsePubmedAbstracts extracts structured XML abstracts by PMID", () => {
+  const xml = `
+    <PubmedArticleSet>
+      <PubmedArticle>
+        <MedlineCitation>
+          <PMID Version="1">41234567</PMID>
+          <Article><Abstract>
+            <AbstractText Label="BACKGROUND">IUFD in GDM &amp; chronic diabetes.</AbstractText>
+            <AbstractText Label="RESULTS">Odds ratio 2.4 (<i>p</i> &lt; 0.01).</AbstractText>
+          </Abstract></Article>
+        </MedlineCitation>
+      </PubmedArticle>
+    </PubmedArticleSet>`;
+  const map = parsePubmedAbstracts(xml);
+  assert.equal(map.get("41234567"), "BACKGROUND: IUFD in GDM & chronic diabetes. RESULTS: Odds ratio 2.4 ( p < 0.01).");
 });
