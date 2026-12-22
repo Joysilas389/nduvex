@@ -500,12 +500,14 @@ export function PaperWriter() {
       if (fixed.spellingFixed) applied.push(`Standardized ${fixed.spellingFixed} UK/US spelling instance${fixed.spellingFixed === 1 ? "" : "s"}`);
       if (fixed.notesRemoved) applied.push(`Removed ${fixed.notesRemoved} leaked AI draft note${fixed.notesRemoved === 1 ? "" : "s"}`);
 
-      // 4. Re-score after full autonomous remediation; if any deterministic spelling/citation residuals remain, sweep them automatically.
+      // 4. Re-score after full autonomous remediation (verifying resolution of prior critiques so panel converges instead of looping); sweep any residual deterministic spelling/citation flags.
       setPeerFixStep("4/4 Re-scoring updated manuscript…");
+      const resolvedCritiques = peerReport.findings.map((f) => f.message);
       let updated = await runManuscriptPeerReview(ed.getJSON(), ed.getHTML(), lib2, d.style, topic, {
         designKey: d.plan.tpl,
         designName: t.name,
         guideline: t.guideline,
+        resolvedCritiques,
       });
       if (updated.badCitationKeys.length > 0 || updated.spellingMismatchCount > 0) {
         setPeerFixStep("4/4 Running final verification sweep…");
@@ -522,6 +524,7 @@ export function PaperWriter() {
           designKey: d.plan.tpl,
           designName: t.name,
           guideline: t.guideline,
+          resolvedCritiques,
         });
       }
       setPeerReport(updated);
