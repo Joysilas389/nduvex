@@ -618,3 +618,61 @@ export async function auditAndCleanCitations(
   const keptCount = citedKeys.size - removed.length;
   return { html: out, removed, keptCount };
 }
+
+export type SelfCorrectionResult = {
+  html: string;
+  removedCitations: CitationAuditItem[];
+  textFixes: number;
+  summary: string;
+};
+
+/**
+ * Automatic agentic self-correction pass run immediately after AI drafting or blank-filling.
+ * Detects and fixes mistakes before the researcher even sees them:
+ *  1. Audits every [@key] citation against the Source Library and manuscript topic (removes broken,
+ *     conference-digest, or AI-confirmed off-topic citations, flagging them in yellow).
+ *  2. Repairs mechanical text glitches outside HTML tags (doubled words like "the the", empty "()",
+ *     double punctuation like ".." or ",.").
+ */
+export async function selfCorrectHtml(
+  html: string,
+  lib: Paper[],
+  opts: {
+    topic: string;
+    onProgress?: (label: string) => void;
+  },
+): Promise<SelfCorrectionResult> {
+  opts.onProgress?.("Self-checking citations and text integrity…");
+  const audit = await auditAndCleanCitations(html, lib, opts);
+  let out = audit.html;
+  let textFixes = 0;
+
+  // Repair doubled consecutive words outside HTML tags (e.g. "the the", "criteria criteria").
+  out = out.replace(/(?![^<]*>)\b([a-z]{2,20})\s+\1\b/gi, (_m, w: string) => {
+    textFixes++;
+    return `<mark>${w}</mark>`;
+  });
+  // Clean accidental empty parentheses left after edits (e.g. " ()").
+  out = out.replace(/(?![^<]*>)\s*\(\s*\)/g, () => {
+    textFixes++;
+    return "";
+  });
+  // Clean accidental ",." or ".." (not ellipsis "...").
+  out = out.replace(/(?![^<]*>)(?:,\.|(?<!\.)\.\.(?!\.))/g, () => {
+    textFixes++;
+    return ".";
+  });
+
+  const parts: string[] = [];
+  if (audit.removed.length) {
+    parts.push(`removed ${audit.removed.length} off-topic/broken citation${audit.removed.length === 1 ? "" : "s"}`);
+  }
+  if (textFixes) {
+    parts.push(`repaired ${textFixes} text glitch${textFixes === 1 ? "" : "es"}`);
+  }
+  const summary = parts.length
+    ? `Self-corrected: ${parts.join(" & ")}`
+    : "Self-check passed: all citations & text look clean";
+
+  return { html: out, removedCitations: audit.removed, textFixes, summary };
+}
