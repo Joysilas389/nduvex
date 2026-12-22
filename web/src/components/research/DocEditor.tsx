@@ -87,8 +87,12 @@ export const EXTENSIONS = [
   FigureNode,
 ];
 
-/** The document as HTML, for printing. */
-export const toHtml = (doc: JSONContent) => generateHTML(doc, EXTENSIONS);
+/** The document as HTML, for printing (preserves yellow highlights on both <mark> and bracketed blanks). */
+export const toHtml = (doc: JSONContent) =>
+  generateHTML(doc, EXTENSIONS).replace(
+    /(?![^<]*>)(\[(?![@\d\]])[^\]]{1,120}\])/g,
+    '<mark class="wd-blank">$1</mark>',
+  );
 
 // ---------- Sections: the text between a heading and the next heading of the same level or higher ----------
 

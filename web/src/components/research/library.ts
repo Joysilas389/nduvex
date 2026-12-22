@@ -310,11 +310,10 @@ async function searchOne(
   }
 
   if (source === "openalex") {
-    const filters: string[] = [];
+    const filters: string[] = [opts.reviews ? "type:review" : "type:article|review"];
     if (opts.from) filters.push(`from_publication_date:${opts.from}-01-01`);
     if (opts.to) filters.push(`to_publication_date:${opts.to}-12-31`);
     if (opts.oaOnly) filters.push("is_oa:true");
-    if (opts.reviews) filters.push("type:review");
     const sel = "id,doi,display_name,publication_year,cited_by_count,authorships,ids,primary_location,biblio,open_access,abstract_inverted_index";
     const url = `https://api.openalex.org/works?search=${encodeURIComponent(query)}&per_page=${perPage}&select=${sel}${filters.length ? `&filter=${filters.join(",")}` : ""}`;
     const j = (await getJson(url, signal)) as { meta?: { count?: number }; results?: OaWork[] };
@@ -322,7 +321,7 @@ async function searchOne(
   }
 
   if (source === "crossref") {
-    const flt: string[] = [];
+    const flt: string[] = ["type:journal-article"];
     if (opts.from) flt.push(`from-pub-date:${opts.from}`);
     if (opts.to) flt.push(`until-pub-date:${opts.to}`);
     const url = `https://api.crossref.org/works?query=${encodeURIComponent(query)}&rows=${perPage}${flt.length ? `&filter=${flt.join(",")}` : ""}`;
@@ -426,17 +425,57 @@ async function searchOne(
   return { papers, total: j.total ?? papers.length };
 }
 
+/** Detect conference poster/supplement digests, errata, or authorless proceedings entries. */
+export function isNonResearchJunk(p: Paper): boolean {
+  const t = (p.title ?? "").trim();
+  const j = (p.journal ?? "").trim();
+  const iss = (p.issue ?? "").trim();
+  const pg = (p.pages ?? "").trim();
+  if (/\b(poster sessions?|eposter|oral presentations?|meeting abstracts?|conference abstracts?|abstracts? of the|abstract book|erratum|corrigendum|retraction notice|author correction|publisher correction)\b/i.test(t)) return true;
+  if (!p.authors?.length && !p.group && /\b(suppl(?:ement)?|proceedings|congress|symposium|annual meeting)\b/i.test(`${j} ${iss}`)) return true;
+  if (!p.abstract && /\bsuppl/i.test(`${j} ${iss}`) && /^[SAP]-?\d+/i.test(pg)) return true;
+  return false;
+}
+
+/** Rank papers dynamically by word-boundary overlap with query tokens (title weighted 3x, abstract 1x). */
+function rankByQuery(papers: Paper[], query: string): Paper[] {
+  const qTokens = [...new Set(
+    query.toLowerCase().replace(/[^a-z0-9\s-]/g, " ").split(/\s+/).filter((w) => w.length >= 3),
+  )];
+  if (!qTokens.length) return papers;
+  const wordSet = (s: string) => new Set(s.toLowerCase().replace(/[^a-z0-9\s-]/g, " ").split(/\s+/).filter(Boolean));
+  const scored = papers.map((p, idx) => {
+    const tWords = wordSet(p.title ?? "");
+    const aWords = wordSet(p.abstract ?? "");
+    let score = 0;
+    for (const tok of qTokens) {
+      if (tWords.has(tok)) score += 3;
+      else if (aWords.has(tok)) score += 1;
+    }
+    if (p.abstract && p.abstract.length > 80) score += 0.5;
+    if (p.kind === "protocol") score -= 1.5;
+    return { p, score, idx };
+  });
+  scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
+  return scored.map((x) => x.p);
+}
+
 export async function search(
   source: Source,
   q: string,
-  opts: { from?: string; to?: string; oaOnly?: boolean; reviews?: boolean },
+  opts: { from?: string; to?: string; oaOnly?: boolean; reviews?: boolean; excludeProtocols?: boolean },
   signal?: AbortSignal,
 ): Promise<SearchMeta> {
   const query = q.trim().slice(0, 500);
-  if (source !== "all") return searchOne(source, query, opts, 25, signal);
+  if (source !== "all") {
+    const res = await searchOne(source, query, opts, 25, signal);
+    return { ...res, papers: res.papers.filter((p) => !isNonResearchJunk(p)) };
+  }
 
-  // Federated parallel search across all 7 academic databases with auto-deduplication
-  const targets: Exclude<Source, "all">[] = ["epmc", "pubmed", "openalex", "crossref", "s2", "ctgov", "doaj"];
+  // Federated parallel search across all 7 academic databases with auto-deduplication & relevance ranking
+  const targets: Exclude<Source, "all">[] = opts.excludeProtocols
+    ? ["epmc", "pubmed", "openalex", "crossref", "s2", "doaj"]
+    : ["epmc", "pubmed", "openalex", "crossref", "s2", "ctgov", "doaj"];
   const settled = await Promise.allSettled(targets.map((s) => searchOne(s, query, opts, 10, signal)));
   const combined: Paper[] = [];
   let total = 0;
@@ -444,15 +483,16 @@ export async function search(
   settled.forEach((res, idx) => {
     const label = SOURCES.find((x) => x.key === targets[idx])?.name ?? targets[idx];
     if (res.status === "fulfilled") {
-      combined.push(...res.value.papers);
+      const clean = res.value.papers.filter((p) => !isNonResearchJunk(p));
+      combined.push(...clean);
       total += res.value.total;
-      bySource.push({ name: label, count: res.value.papers.length, ok: true });
+      bySource.push({ name: label, count: clean.length, ok: true });
     } else {
       bySource.push({ name: label, count: 0, ok: false });
     }
   });
   const { unique, removed } = dedupePapers(combined);
-  return { papers: unique, total, bySource, dupesRemoved: removed };
+  return { papers: rankByQuery(unique, query), total, bySource, dupesRemoved: removed };
 }
 
 /** Look up one paper by DOI (OpenAlex) or PMID (Europe PMC). */
@@ -557,7 +597,7 @@ export function authorDate(p: Paper, style: Style): string {
 }
 
 /** [@key] and [@a; @b] in the text. */
-export const CITE_KEYS = /\[@([a-z0-9]+(?:\s*[;,]\s*@[a-z0-9]+)*)\]/g;
+export const CITE_KEYS = /\[@([a-zA-Z0-9_.:-]+(?:\s*[;,]\s*@[a-zA-Z0-9_.:-]+)*)\]/g;
 export function keysIn(text: string): string[] {
   return [...text.matchAll(CITE_KEYS)].flatMap((m) => m[1].split(/[;,]/).map((k) => k.trim().replace(/^@/, "")));
 }
@@ -569,15 +609,36 @@ export function keysIn(text: string): string[] {
 export function resolveCitations(texts: string[], lib: Paper[], style: Style): { out: string[]; refs: string[]; missing: string[] } {
   const byKey = new Map(lib.map((p) => [p.key, p]));
   const numbered = STYLES.find((s) => s.key === style)!.numbered;
+  const identityOf = (p: Paper) => {
+    const doi = (p.doi ?? "").trim().toLowerCase().replace(/^https?:\/\/(?:dx\.)?doi\.org\//, "");
+    if (doi) return `doi:${doi}`;
+    return `ty:${(p.title ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "")}:${(p.year ?? "").trim()}`;
+  };
   const order: string[] = [];
+  const canonById = new Map<string, string>();
+  const keyToCanon = new Map<string, string>();
   const missing = new Set<string>();
-  for (const t of texts) for (const k of keysIn(t)) { if (!byKey.has(k)) missing.add(k); else if (!order.includes(k)) order.push(k); }
+  for (const t of texts) {
+    for (const k of keysIn(t)) {
+      const p = byKey.get(k);
+      if (!p) { missing.add(k); continue; }
+      const id = identityOf(p);
+      let canon = canonById.get(id);
+      if (!canon) {
+        canon = k;
+        canonById.set(id, canon);
+        order.push(canon);
+      }
+      keyToCanon.set(k, canon);
+    }
+  }
   const num = new Map(order.map((k, i) => [k, i + 1]));
   const out = texts.map((t) => t.replace(CITE_KEYS, (whole, inner: string) => {
     const ks = inner.split(/[;,]/).map((k) => k.trim().replace(/^@/, ""));
     if (ks.some((k) => !byKey.has(k))) return whole;
-    if (numbered) return `[${ranges(ks.map((k) => num.get(k)!).sort((x, y) => x - y))}]`;
-    return `(${ks.map((k) => authorDate(byKey.get(k)!, style)).join("; ")})`;
+    const canonKs = [...new Set(ks.map((k) => keyToCanon.get(k) ?? k))];
+    if (numbered) return `[${ranges(canonKs.map((k) => num.get(k)!).sort((x, y) => x - y))}]`;
+    return `(${canonKs.map((k) => authorDate(byKey.get(k)!, style)).join("; ")})`;
   }));
   let papers = order.map((k) => byKey.get(k)!);
   if (!numbered) papers = [...papers].sort((x, y) => (names(x)[0]?.family ?? x.title).localeCompare(names(y)[0]?.family ?? y.title) || x.year.localeCompare(y.year));
