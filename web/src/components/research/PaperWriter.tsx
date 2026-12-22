@@ -16,7 +16,7 @@ import {
   blankDraft, cleanWriter, loadWriter, nodeText, outlineDoc, parseOutline, partId, resolveDoc, saveWriter, refOf, sectionsOf, templateOutline, titleOf, textToHtml, toDocx, toMarkdown, wordCount,
   type Part, type WriterDraft,
 } from "./writer";
-import { auditReferences, formatSingleRefHtml, type RefAuditReport } from "./refAudit";
+import { auditReferences, formatSingleRefHtml, unifyInTextCitationsToKeys, type RefAuditReport } from "./refAudit";
 
 // The paper writer: a word processor for the whole paper. Plan the study, get an outline (from
 // the reporting guideline or suggested by NDUVEX AI), then either write section by section, with
@@ -273,13 +273,21 @@ export function PaperWriter() {
     window.addEventListener("afterprint", cleanup);
     requestAnimationFrame(() => setTimeout(() => { window.print(); }, 150));
   };
-  const refreshRefs = async () => {
+  const refreshRefs = async (overrideStyle?: Style) => {
     if (!ed) return;
+    const useStyle = overrideStyle ?? d.style;
     const lib2 = loadLibrary();
     setLib(lib2);
-    const r = resolveDoc(ed.getJSON(), lib2, d.style);
-    if (!r.count) { note("Nothing to list yet: cite papers from your library with Cite"); return; }
-    // Write the arranged, deduplicated list into the References section; in-text citations stay as [@key] until export.
+    const unified = unifyInTextCitationsToKeys(ed.getJSON(), lib2);
+    if (unified.converted > 0) {
+      ed.commands.setContent(unified.doc, { emitUpdate: true });
+    }
+    const r = resolveDoc(unified.doc, lib2, useStyle);
+    if (!r.count) {
+      if (!overrideStyle) note("Nothing to list yet: cite papers from your library with Cite");
+      return;
+    }
+    // Write the arranged, deduplicated list into the References section in the exact same style as in-text citations.
     const { fillSection } = await editorTools();
     const body = r.doc.content ?? [];
     const at = body.findIndex((n) => n.type === "heading" && isRefs(nodeText(n)));
@@ -287,7 +295,12 @@ export function PaperWriter() {
     fillSection(ed, "References", list, "replace");
     setRefAudit(null);
     warnMissing(r.missing);
-    if (!r.missing.length) note(`References arranged (${r.count} paper${r.count > 1 ? "s" : ""}, ${STYLES.find((s) => s.key === d.style)!.name})`);
+    const sName = STYLES.find((s) => s.key === useStyle)!.name;
+    if (!r.missing.length) note(`In-text & References unified in ${sName} (${r.count} paper${r.count > 1 ? "s" : ""}${unified.converted ? `, ${unified.converted} in-text converted` : ""})`);
+  };
+  const changeStyle = (next: Style) => {
+    setD((x) => ({ ...x, style: next }));
+    if (ed) void refreshRefs(next);
   };
   const exportJson = () => download(new Blob([JSON.stringify({ ...d, doc: ed?.getJSON() ?? d.doc }, null, 1)], { type: "application/json" }), "paper.nduvex-writer.json");
   const importJson = (f?: File) => f?.text().then((x) => { try { const nd = cleanWriter(JSON.parse(x)); setD(nd); if (nd.doc) ed?.commands.setContent(nd.doc); note("Draft opened"); } catch { note("That is not a writer draft file"); } });
@@ -485,10 +498,10 @@ export function PaperWriter() {
                 <div className="d-flex flex-wrap gap-2 align-items-center mb-2">
                   {PROXY && <button type="button" className="btn btn-primary btn-sm" onClick={() => setAll((x) => !x)} aria-expanded={all}><i className="bi bi-magic me-1" />AI writes the whole paper</button>}
                   <label className="visually-hidden" htmlFor="wr-style">Citation style</label>
-                  <select id="wr-style" className="form-select form-select-sm w-auto" value={d.style} onChange={(e) => setD((x) => ({ ...x, style: e.target.value as Style }))}>
+                  <select id="wr-style" className="form-select form-select-sm w-auto" value={d.style} onChange={(e) => changeStyle(e.target.value as Style)}>
                     {STYLES.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
                   </select>
-                  <button type="button" className="btn btn-outline-secondary btn-sm" onClick={refreshRefs}><i className="bi bi-list-ol me-1" />Update reference list</button>
+                  <button type="button" className="btn btn-outline-secondary btn-sm" onClick={() => void refreshRefs()}><i className="bi bi-list-ol me-1" />Update reference list</button>
                   <button type="button" className="btn btn-outline-secondary btn-sm" onClick={() => setGramOpen((x) => !x)}><i className="bi bi-spellcheck me-1" />Grammar</button>
                   <button type="button" className="btn btn-outline-secondary btn-sm" onClick={() => {
                     const list = [...secs.entries()].filter(([k, v]) => !isRefs(k) && v.trim()).map(([k, v]) => ({ title: titleOf(k), text: v }));
@@ -1331,6 +1344,8 @@ export function PaperWriter() {
                     onArrangeRefs={() => void refreshRefs()}
                     onAuditRefs={() => void runRefAudit()}
                     auditingRefs={auditingRefs}
+                    citationStyle={d.style}
+                    onCitationStyleChange={(s) => changeStyle(s as Style)}
                   />
                 </Suspense>
                 <p className="small text-body-secondary mt-2 mb-0"><i className="bi bi-lock-fill me-1" />The paper stays in this browser. Citations stay as [@key] while you write and become {STYLES.find((s) => s.key === d.style)!.name} citations, with the reference list, when you export. Read every AI draft against your own results and papers, rewrite it in your own words, and declare AI use.</p>

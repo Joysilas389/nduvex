@@ -76,3 +76,40 @@ test("auditReferences detects empty References, missing keys, and wrong order, t
   assert.equal(r3.ok, false);
   assert.ok(r3.issues.some((i) => i.code === "wrong_order"));
 });
+
+test("auditReferences detects in-text vs References style mismatch and unifyInTextCitationsToKeys fixes it", async () => {
+  // Author-year in-text inside a Vancouver (numbered) manuscript => style_mismatch!
+  const mixedDoc = {
+    type: "doc",
+    content: [
+      { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Introduction" }] },
+      { type: "paragraph", content: [{ type: "text", text: "Prior work (Smith et al., 2024) confirmed (Adams, 2023)." }] },
+      { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "References" }] },
+      { type: "paragraph", content: [{ type: "text", text: "Smith J. (2024). Prediction of adverse pregnancy outcomes." }] },
+    ],
+  };
+  const r1 = await auditReferences(mixedDoc, sampleLib, "vancouver", false);
+  assert.equal(r1.ok, false);
+  assert.ok(r1.issues.some((i) => i.code === "style_mismatch"));
+
+  // Numbered in-text [1] inside an APA (author-year) manuscript => style_mismatch!
+  const mixedApaDoc = {
+    type: "doc",
+    content: [
+      { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Introduction" }] },
+      { type: "paragraph", content: [{ type: "text", text: "Prior work [1] confirmed [@adams2023]." }] },
+      { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "References" }] },
+      { type: "paragraph", content: [{ type: "text", text: "1. Adams J. Fetal monitoring biomarkers." }] },
+    ],
+  };
+  const r2 = await auditReferences(mixedApaDoc, sampleLib, "apa", false);
+  assert.equal(r2.ok, false);
+  assert.ok(r2.issues.filter((i) => i.code === "style_mismatch").length >= 2);
+
+  // Auto-unification converts hardcoded (Smith et al., 2024) and (Adams, 2023) to [@key]
+  const { unifyInTextCitationsToKeys } = await import("../src/components/research/refAudit.ts");
+  const u = unifyInTextCitationsToKeys(mixedDoc, sampleLib);
+  assert.equal(u.converted, 2);
+  const res = resolveDoc(u.doc, sampleLib, "vancouver");
+  assert.equal(res.count, 2);
+});
