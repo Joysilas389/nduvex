@@ -8,7 +8,7 @@ export const MODELS: { key: Model; name: string; note: string }[] = [
   { key: "careful", name: "Careful", note: "deeper reasoning for harder questions" },
 ];
 
-export const PROXY: string = (import.meta.env.VITE_AI_PROXY as string | undefined)?.trim() ?? "";
+export const PROXY: string = ((import.meta as { env?: Record<string, string | undefined> }).env?.VITE_AI_PROXY)?.trim() ?? "";
 
 // Earlier versions let people paste a key; remove any that is still stored on this device.
 try { localStorage.removeItem("nduvex-ai-key"); sessionStorage.removeItem("nduvex-ai-key"); } catch { /* blocked */ }

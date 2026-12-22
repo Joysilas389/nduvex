@@ -396,23 +396,29 @@ export function applySingleReplacement(
 
   let chosen = matches[0];
   if (matches.length > 1 && opts?.context) {
-    const ctxTokens = opts.context
-      .toLowerCase()
-      .replace(/[^a-z0-9\s]/g, " ")
-      .split(/\s+/)
-      .filter((w) => w.length >= 3);
-    if (ctxTokens.length) {
-      let bestScore = -1;
-      for (const hit of matches) {
-        const surrounding = html
-          .slice(Math.max(0, hit.index - 120), Math.min(html.length, hit.index + hit.length + 120))
-          .replace(/<[^>]+>/g, " ")
-          .toLowerCase();
-        const score = ctxTokens.filter((w) => surrounding.includes(w)).length;
-        if (score > bestScore) {
-          bestScore = score;
-          chosen = hit;
-        }
+    const normPlain = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
+    const ctxNorm = normPlain(opts.context);
+    const ctxTokens = ctxNorm.replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((w) => w.length >= 3);
+    const blockOf = (idx: number, len: number) => {
+      const before = html.slice(Math.max(0, idx - 400), idx);
+      const after = html.slice(idx + len, Math.min(html.length, idx + len + 400));
+      const openCut = Math.max(before.lastIndexOf("</p>"), before.lastIndexOf("</li>"), before.lastIndexOf("<p"), before.lastIndexOf("<li"));
+      const closeRel = after.search(/<\/(?:p|li|h[1-4])>/i);
+      const left = openCut >= 0 ? before.slice(openCut) : before;
+      const right = closeRel >= 0 ? after.slice(0, closeRel) : after;
+      return normPlain(left + html.slice(idx, idx + len) + right);
+    };
+    let bestScore = -1;
+    for (const hit of matches) {
+      const block = blockOf(hit.index, hit.length);
+      let score = 0;
+      if (ctxNorm && block.includes(ctxNorm)) score += 1000;
+      if (ctxTokens.length) {
+        score += ctxTokens.filter((w) => block.includes(w)).length;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        chosen = hit;
       }
     }
   }

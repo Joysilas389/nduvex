@@ -25,8 +25,8 @@ import {
 const DocEditor = lazy(() => import("./DocEditor"));
 const editorTools = () => import("./DocEditor");
 
-const LIT = /intro|background|literature|review|rationale|discussion|conclusion|abstract|comparison|context|gap/i;
-const isRefs = (t: string) => /^(references|bibliography|reference list)$/i.test(t.trim());
+const LIT = /intro|background|literature|review|rationale|method|protocol|search|synthesis|criteria|discussion|conclusion|abstract|comparison|context|gap/i;
+const isRefs = (t: string) => /^(?:\d+\.?\s+)?(references|bibliography|reference list):?$/i.test(t.trim());
 
 function download(blob: Blob, name: string) {
   const a = document.createElement("a");

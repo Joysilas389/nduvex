@@ -11,7 +11,7 @@
 //   6. Optional NDUVEX AI evidence-grounded critique (when VITE_AI_PROXY is configured)
 
 import { ask, loadPrefs, PROXY } from "../../ai/client";
-import { search, type Paper } from "./library";
+import { keysIn, search, type Paper } from "./library";
 
 const RUN = 6; // minimum consecutive words counted as verbatim overlap
 
@@ -171,7 +171,7 @@ export function runOriginalityReport(
       const ws = wordsOf(s);
       wordsChecked += ws.length;
       const g = grams(ws, RUN);
-      const citeKeys = [...s.matchAll(/@([a-z0-9_-]+)/gi)].map((m) => m[1].toLowerCase());
+      const citeKeys = keysIn(s).map((k) => k.toLowerCase());
       const cited = citeKeys.length > 0 || /\[\d+([,–-]\s*\d+)*\]/.test(s);
       const info = informativeTokens(ws, df, totalDocs);
 

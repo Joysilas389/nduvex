@@ -12,6 +12,7 @@
     "preview": "vite preview",
     "typecheck": "tsc -b",
     "runtimes": "node scripts/runtimes.mjs",
+    "test": "node --experimental-strip-types --import ./tests/ts-loader.mjs --test tests/*.test.ts",
     "build": "tsc -b && vite build"
   },
   "dependencies": {
