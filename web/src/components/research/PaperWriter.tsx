@@ -290,7 +290,7 @@ export function PaperWriter() {
   const print = async () => {
     const r = resolved();
     const { toHtml } = await editorTools();
-    setPrinting(toHtml(r.doc));
+    setPrinting(toHtml(r.doc).replace(/<\/?mark[^>]*>/gi, ""));
     const cleanup = () => {
       setPrinting("");
       window.removeEventListener("afterprint", cleanup);
@@ -939,13 +939,27 @@ export function PaperWriter() {
                     scrollToSection(ed, targetSec);
                     note(`Added ICMJE AI-use disclosure to ${targetSec}`);
                   }}><i className="bi bi-card-checklist me-1" />AI disclosure</button>
-                  <div className="ms-auto d-flex flex-wrap gap-2">
-                    <div className="btn-group btn-group-sm">
-                      <button type="button" className="btn btn-primary" onClick={() => exportDocx(false)}><i className="bi bi-file-earmark-word me-1" />Word</button>
-                      <button type="button" className="btn btn-outline-primary" title="Word file with line numbers, as many journals ask for review" onClick={() => exportDocx(true)}>+ line nos</button>
+                  <div className="ms-auto d-flex flex-wrap align-items-center gap-2">
+                    <div className="btn-group btn-group-sm" role="group" aria-label="Word and PDF export">
+                      <button type="button" className="btn btn-primary" onClick={() => exportDocx(false)} title="Download publication-ready Word (.docx) with embedded tables, figures, and formatted References"><i className="bi bi-file-earmark-word me-1" />Word</button>
+                      <button type="button" className="btn btn-outline-primary" title="Word file with line numbers for peer review submission" onClick={() => exportDocx(true)}>+ line nos</button>
+                      <button type="button" className="btn btn-outline-primary" title="Save clean publication PDF (auto-strips draft yellow highlights)" onClick={print}><i className="bi bi-file-earmark-pdf me-1" />Save PDF</button>
                     </div>
-                    <button type="button" className="btn btn-outline-secondary btn-sm" onClick={print}><i className="bi bi-printer me-1" />PDF</button>
-                    <button type="button" className="btn btn-outline-secondary btn-sm" onClick={exportMd}><i className="bi bi-markdown" /></button>
+                    <button
+                      type="button"
+                      className="btn btn-outline-secondary btn-sm"
+                      title="Strip all yellow AI review highlights from the manuscript"
+                      onClick={() => {
+                        if (!ed) return;
+                        const cleaned = ed.getHTML().replace(/<\/?mark[^>]*>/gi, "");
+                        ed.commands.setContent(cleaned);
+                        setD((x) => ({ ...x, doc: ed.getJSON() }));
+                        note("Cleared all draft highlights from manuscript");
+                      }}
+                    >
+                      <i className="bi bi-eraser me-1" />Clear highlights
+                    </button>
+                    <button type="button" className="btn btn-outline-secondary btn-sm" title="Export Markdown (.md)" onClick={exportMd}><i className="bi bi-markdown" /></button>
                     <select className="form-select form-select-sm w-auto" aria-label="More" value="" onChange={(e) => { const v = e.target.value; e.target.value = ""; if (v === "re") rebuild(); }}>
                       <option value="">More…</option><option value="re">Start the document again from the outline</option>
                     </select>
