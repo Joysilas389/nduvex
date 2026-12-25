@@ -91,7 +91,7 @@ function planFromProject(p: ReturnType<typeof useProject>["active"]): Partial<Wr
 
 export function PaperWriter() {
   const { active, assets, pendingInsert, consumePendingInsert, logAgent } = useProject();
-  const [d, setD] = useState<WriterDraft>(loadWriter);
+  const [d, setD] = useState<WriterDraft>(() => loadWriter(active?.id));
   const [ed, setEd] = useState<Editor | null>(null);
   const [flash, setFlash] = useState("");
   const [cur, setCur] = useState<string>("");
@@ -136,33 +136,48 @@ export function PaperWriter() {
   const [lib, setLib] = useState<Paper[]>(loadLibrary);
   const folders = useMemo(loadFolders, []);
   const t = TEMPLATES.find((x) => x.key === d.plan.tpl) ?? TEMPLATES[0];
-  useEffect(() => { const id = setTimeout(() => { if (!saveWriter(d)) note("Storage is full: save the draft to a file"); }, 400); return () => clearTimeout(id); }, [d]);
+  useEffect(() => { const id = setTimeout(() => { if (!saveWriter(d, active?.id)) note("Storage is full: save the draft to a file"); }, 400); return () => clearTimeout(id); }, [d, active?.id]);
   const note = (m: string) => { setFlash(m); setTimeout(() => setFlash(""), 2600); };
 
-  // Auto-fill Plan fields from the active project folder (for any study type) whenever
-  // the user opens Paper Writer with blank fields or switches to a different project folder.
+  // Per-project isolated draft loading & automatic sync from active project + Analyse Studio assets.
   const syncedProjId = useRef<string | null>(null);
   useEffect(() => {
     if (!active) return;
-    const patch = planFromProject(active);
-    if (!patch) return;
     const switched = syncedProjId.current !== null && syncedProjId.current !== active.id;
     syncedProjId.current = active.id;
-    setD((x) => {
-      if (switched) {
-        return { ...x, plan: { ...x.plan, ...patch } };
-      }
-      // On initial load, only fill fields that are still blank (never overwrite user edits).
-      const next = { ...x.plan };
+    const patch = planFromProject(active);
+    const statText = assets
+      .filter((a) => (a.kind === "stat_snippet" || a.kind === "note") && a.text?.trim())
+      .map((a) => a.text!.trim())
+      .join("\n\n");
+
+    const applyProjectDefaults = (base: WriterDraft): WriterDraft => {
+      const nextPlan = { ...base.plan };
       let changed = false;
-      if (!next.title.trim() && patch.title) { next.title = patch.title; changed = true; }
-      if (!next.question.trim() && patch.question) { next.question = patch.question; changed = true; }
-      if (!next.methods.trim() && patch.methods) { next.methods = patch.methods; changed = true; }
-      if (!next.results.trim() && patch.results) { next.results = patch.results; changed = true; }
-      if (!x.outline.length && patch.tpl && next.tpl !== patch.tpl) { next.tpl = patch.tpl; changed = true; }
-      return changed ? { ...x, plan: next } : x;
-    });
-  }, [active]);
+      if (patch) {
+        if (!nextPlan.title.trim() && patch.title) { nextPlan.title = patch.title; changed = true; }
+        if (!nextPlan.question.trim() && patch.question) { nextPlan.question = patch.question; changed = true; }
+        if (!nextPlan.methods.trim() && patch.methods) { nextPlan.methods = patch.methods; changed = true; }
+        if (!nextPlan.results.trim() && (patch.results || statText)) { nextPlan.results = patch.results || statText; changed = true; }
+        if (!base.outline.length && patch.tpl && nextPlan.tpl !== patch.tpl) { nextPlan.tpl = patch.tpl; changed = true; }
+      } else if (!nextPlan.results.trim() && statText) {
+        nextPlan.results = statText;
+        changed = true;
+      }
+      return changed ? { ...base, plan: nextPlan } : base;
+    };
+
+    if (switched) {
+      const fresh = applyProjectDefaults(loadWriter(active.id));
+      setD(fresh);
+      setEd(null);
+      setPeerReport(null);
+      setPeerFixLog(null);
+      setRefAudit(null);
+    } else {
+      setD((x) => applyProjectDefaults(x));
+    }
+  }, [active, assets]);
 
   // In-app Research Agent: fulfill pending figure/table/snippet inserts into the live editor.
   useEffect(() => {
