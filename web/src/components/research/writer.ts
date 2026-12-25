@@ -11,15 +11,17 @@ export type Plan = { title: string; tpl: string; question: string; methods: stri
 export type WriterDraft = { plan: Plan; outline: Part[]; doc: JSONContent | null; step: "plan" | "outline" | "write"; style: Style; ai: string[] };
 
 const STORE = "nduvex-writer-v1";
+const storeKey = (projectId?: string) => (projectId ? `nduvex-writer-v2:${projectId}` : STORE);
 export const BLANK_PLAN: Plan = { title: "", tpl: TEMPLATES[0].key, question: "", methods: "", results: "", sources: "all" };
 export const blankDraft = (): WriterDraft => ({ plan: { ...BLANK_PLAN }, outline: [], doc: null, step: "plan", style: "vancouver", ai: [] });
 const s = (v: unknown, n: number) => (typeof v === "string" ? v.slice(0, n) : "");
 let seq = 0;
 export const partId = () => `s${Date.now().toString(36)}${(seq++).toString(36)}`;
 
-export function loadWriter(): WriterDraft {
+export function loadWriter(projectId?: string): WriterDraft {
   try {
-    const o = JSON.parse(localStorage.getItem(STORE) ?? "null") as Partial<WriterDraft> | null;
+    const raw = localStorage.getItem(storeKey(projectId));
+    const o = raw ? (JSON.parse(raw) as Partial<WriterDraft> | null) : null;
     return o ? cleanWriter(o) : blankDraft();
   } catch { return blankDraft(); }
 }
@@ -33,8 +35,8 @@ export function cleanWriter(o: Partial<WriterDraft>): WriterDraft {
   const doc = o.doc && typeof o.doc === "object" && (o.doc as JSONContent).type === "doc" ? (o.doc as JSONContent) : null;
   return { plan, outline, doc, step: o.step === "outline" || o.step === "write" ? o.step : "plan", style: STYLES.some((x) => x.key === o.style) ? (o.style as Style) : "vancouver", ai: Array.isArray(o.ai) ? o.ai.filter((x): x is string => typeof x === "string").slice(-200) : [] };
 }
-export function saveWriter(d: WriterDraft): boolean {
-  try { localStorage.setItem(STORE, JSON.stringify(d)); return true; } catch { return false; }
+export function saveWriter(d: WriterDraft, projectId?: string): boolean {
+  try { localStorage.setItem(storeKey(projectId), JSON.stringify(d)); return true; } catch { return false; }
 }
 
 /** The reporting guideline's sections as an outline: Methods and Results become parents. */
