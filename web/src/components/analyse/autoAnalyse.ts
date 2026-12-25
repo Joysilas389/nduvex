@@ -3,6 +3,7 @@ import { compareGroups } from "../../engine/analyse";
 import { family } from "../../format";
 import type { Comparison, DatasetProfile } from "../../types";
 import { fmtP, tableRows } from "./CompareGroups";
+import { isClinicalAiMlProject, runAutoClinicalMl, type AutoMlOutput } from "./autoMl";
 
 const PII_OR_ADMIN_RE =
   /^(?:no\.?|id|mrn|index|row)$|\b(first[\s_-]?name|last[\s_-]?name|full[\s_-]?name|patient[\s_-]?name|surname|phone|mobile|tel|telephone|contact|email|e-mail|address|street|house|folder|hospital[\s_-]?id|patient[\s_-]?id|national[\s_-]?id|ssn|nhis[\s_-]?no|entered[\s_-]?by|reviewed[\s_-]?by|created[\s_-]?by|updated[\s_-]?by|recorded[\s_-]?by|remarks?|notes?|comments?)\b/i;
@@ -125,6 +126,7 @@ export interface AutoAnalyseOutput {
   figureSvgDataUrl: string;
   figureCaption: string;
   statsSummaryText: string;
+  ml: AutoMlOutput | null;
 }
 
 /**
@@ -207,10 +209,27 @@ export async function runAutoAnalyse(
     .slice(0, 6)
     .map((r) => `- ${r.column}: ${r.test!.name}, p = ${fmtP(r.test!.p)}${r.p_holm !== null ? ` (Holm-adjusted p = ${fmtP(r.p_holm)})` : ""}`);
 
+  let ml: AutoMlOutput | null = null;
+  if (isClinicalAiMlProject(opts.studyType ?? "", opts.topic ?? "")) {
+    opts.onProgress?.(`Training & 5-fold cross-validating Clinical AI/ML models for "${selection.groupCol}"…`);
+    try {
+      ml = await runAutoClinicalMl(
+        file,
+        selection.groupCol,
+        selection.numbers,
+        selection.labels,
+        p.markers?.learned.map((m) => m.token) ?? [],
+      );
+    } catch {
+      ml = null;
+    }
+  }
+
   const statsSummaryText = [
     `Verified On-Device Analysis Summary (N = ${totalN.toLocaleString("en-US")} records analysed; ${selection.skippedPii.length} PII/admin columns excluded):`,
     `- Primary outcome / grouping variable: ${selection.groupCol} — ${groupBreakdown}`,
     sigFindings.length ? `Key statistical comparisons across ${selection.groupCol}:\n${sigFindings.join("\n")}` : "",
+    ml ? `\n${ml.mlSummaryText}` : "",
   ]
     .filter(Boolean)
     .join("\n");
@@ -225,5 +244,6 @@ export async function runAutoAnalyse(
     figureSvgDataUrl,
     figureCaption,
     statsSummaryText,
+    ml,
   };
 }

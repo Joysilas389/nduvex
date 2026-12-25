@@ -265,6 +265,24 @@ test("auditReferences ignores reporting guidelines like (STARD 2015) in Vancouve
   assert.ok(!peerRep.findings.some((f) => f.category === "acronyms" && /\bNONE\b/.test(f.message)));
 });
 
+test("autoMl detects Clinical AI/ML study intent and computes valid AUROC, Brier, and ROC+Calibration SVG", async () => {
+  const { isClinicalAiMlProject, evaluatePredictions, buildRocCalibrationSvg } = await import("../src/components/analyse/autoMl.ts");
+  assert.equal(isClinicalAiMlProject("diagnostic", "Sickle Cell Disease Screening"), true);
+  assert.equal(isClinicalAiMlProject("observational", "Machine Learning Prediction of Sickle Cell Phenotypes"), true);
+  assert.equal(isClinicalAiMlProject("qualitative", "Patient perspectives on sickle cell care"), false);
+  const y = [1, 1, 1, 1, 1, 0, 0, 0, 0, 0];
+  const pGood = [0.92, 0.85, 0.78, 0.71, 0.62, 0.35, 0.25, 0.18, 0.12, 0.05];
+  const pBase = [0.7, 0.6, 0.55, 0.45, 0.5, 0.4, 0.5, 0.3, 0.2, 0.1];
+  const m1 = evaluatePredictions("L2 Logistic Regression", y, pGood);
+  const m2 = evaluatePredictions("Naive Bayes", y, pBase);
+  assert.ok(m1.auroc > 0.95 && m1.auroc <= 1.0);
+  assert.ok(m1.brier < 0.1);
+  assert.equal(m1.calBins.length, 5);
+  const svg = buildRocCalibrationSvg(m1, m2, "Variant vs Normal (AA)", 10);
+  assert.match(svg, /^data:image\/svg\+xml/);
+});
+
+
 
 
 
