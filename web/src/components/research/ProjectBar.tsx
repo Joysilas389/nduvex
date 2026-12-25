@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
-import { buildBlueprintFromTopic } from "../../ai/guideEngine";
+import { buildBlueprintFromTopic, detectStudyType } from "../../ai/guideEngine";
 import { useProject } from "../../project/store";
 import { STUDY_TYPES, generateTopicIdeas, getStudyType } from "../../project/studyTemplates";
 import type { StudyTypeId } from "../../project/types";
@@ -12,6 +12,7 @@ export function ProjectBar() {
   const [quickTopic, setQuickTopic] = useState("");
   const [name, setName] = useState("");
   const [studyType, setStudyType] = useState<StudyTypeId>("cross_sectional");
+  const [manualStudyType, setManualStudyType] = useState(false);
   const [domain, setDomain] = useState("");
   const [population, setPopulation] = useState("");
   const [exposure, setExposure] = useState("");
@@ -23,6 +24,7 @@ export function ProjectBar() {
     const bp = buildBlueprintFromTopic(quickTopic);
     setName(bp.projectName);
     setStudyType(bp.studyType);
+    setManualStudyType(false);
     setDomain(bp.topic);
     setPopulation(bp.population);
     setExposure(bp.exposure);
@@ -146,7 +148,11 @@ export function ProjectBar() {
                     className="form-control"
                     placeholder="e.g. systematic review of prediction of IUFD in chronic and gdm patients"
                     value={quickTopic}
-                    onChange={(e) => setQuickTopic(e.target.value)}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setQuickTopic(v);
+                      if (!manualStudyType && v.trim().length >= 5) setStudyType(detectStudyType(v));
+                    }}
                     onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); autoFill(); } }}
                   />
                   <button type="button" className="btn btn-primary" onClick={autoFill} disabled={!quickTopic.trim()}>
@@ -157,11 +163,20 @@ export function ProjectBar() {
               <div className="row g-2">
                 <div className="col-12 col-md-6">
                   <label className="form-label small fw-semibold mb-1">Project name</label>
-                  <input className="form-control form-control-sm" placeholder="e.g. Maternal Nutrition Cohort 2026" value={name} onChange={(e) => setName(e.target.value)} />
+                  <input
+                    className="form-control form-control-sm"
+                    placeholder="e.g. Maternal Nutrition Cohort 2026"
+                    value={name}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setName(v);
+                      if (!manualStudyType && v.trim().length >= 5) setStudyType(detectStudyType(v));
+                    }}
+                  />
                 </div>
                 <div className="col-12 col-md-6">
-                  <label className="form-label small fw-semibold mb-1">Study type (sets outline & checklist automatically)</label>
-                  <select className="form-select form-select-sm" value={studyType} onChange={(e) => setStudyType(e.target.value as StudyTypeId)}>
+                  <label className="form-label small fw-semibold mb-1">Study type (auto-detected — edit anytime)</label>
+                  <select className="form-select form-select-sm" value={studyType} onChange={(e) => { setManualStudyType(true); setStudyType(e.target.value as StudyTypeId); }}>
                     {STUDY_TYPES.map((s) => (
                       <option key={s.id} value={s.id}>{s.label} ({s.guideline})</option>
                     ))}
