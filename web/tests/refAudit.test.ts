@@ -247,5 +247,24 @@ test("runManuscriptPeerReview returns all 6 specialized editorial agents and fla
   assert.ok(rep.findings.some((f) => /Reference pool is sparse/i.test(f.message)));
 });
 
+test("auditReferences ignores reporting guidelines like (STARD 2015) in Vancouver and peerReview ignores table tokens like NONE", async () => {
+  const { runManuscriptPeerReview } = await import("../src/components/research/peerReview.ts");
+  const doc = {
+    type: "doc",
+    content: [
+      { type: "heading", attrs: { level: 1 }, content: [{ type: "text", text: "Diagnostic Accuracy of HemotypeSC (STARD 2015)" }] },
+      { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Methods" }] },
+      { type: "paragraph", content: [{ type: "text", text: "Reported according to Standards for Reporting of Diagnostic Accuracy Studies (STARD 2015) [@smith2024]. NHIS Status: NONE. Confirmatory Action: NONE. Other: NONE." }] },
+      { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "References" }] },
+      { type: "paragraph", content: [{ type: "text", text: "1. Smith J. Intrauterine fetal death prediction in diabetes. Lancet. 2024." }] },
+    ],
+  };
+  const refRep = await auditReferences(doc, sampleLib, "vancouver", false);
+  assert.ok(!refRep.issues.some((i) => i.code === "style_mismatch"), `Unexpected style_mismatch: ${JSON.stringify(refRep.issues)}`);
+  const peerRep = await runManuscriptPeerReview(doc, "<p>NONE NONE NONE</p>", sampleLib, "vancouver", "Diagnostic Accuracy of HemotypeSC", { designKey: "diagnostic", guideline: "STARD 2015" });
+  assert.ok(!peerRep.findings.some((f) => f.category === "acronyms" && /\bNONE\b/.test(f.message)));
+});
+
+
 
 

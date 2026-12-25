@@ -69,6 +69,7 @@ const SPELLING_PAIRS: [string, string][] = [
 
 const IGNORE_ACRONYMS = new Set([
   "DOI", "URL", "PDF", "USA", "UK", "WHO", "CDC", "NIH", "FDA", "SPSS", "SQL", "CSV", "HTTP", "HTTPS", "PMC", "DOAJ", "MEDLINE", "NDUVEX", "SD", "IQR", "SE", "CI", "OR", "RR", "HR", "MD", "AUC", "ROC", "BMI",
+  "NONE", "DONE", "MALE", "FEMALE", "ACTIVE", "EXPIRED", "OTHER", "NA", "NR", "PASS", "FAIL", "YES", "NO", "HIGH", "LOW", "TOTAL", "MEAN", "MEDIAN",
 ]);
 
 function matchCase(source: string, target: string): string {

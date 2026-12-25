@@ -98,7 +98,10 @@ export async function auditReferences(
   const currentLines = extractCurrentRefLines(doc);
 
   if (styleMeta.numbered) {
-    const ayHits = [...bodyText.matchAll(AUTHOR_YEAR_RE)].map((m) => m[0]);
+    const GUIDELINE_TOKEN_RE = /^(?:STARD|PRISMA|CONSORT|STROBE|TRIPOD|SPIRIT|CARE|COREQ|SRQR|ARRIVE|MIQE|SQUIRE|GRAMMS|GRADE|PROBAST|ROBINS|QUADAS|MOOSE|CHEERS|RECORD|TIDieR)$/i;
+    const ayHits = [...bodyText.matchAll(AUTHOR_YEAR_RE)]
+      .filter((m) => !GUIDELINE_TOKEN_RE.test(m[1] ?? ""))
+      .map((m) => m[0]);
     if (ayHits.length > 0) {
       issues.push({
         severity: "error",
