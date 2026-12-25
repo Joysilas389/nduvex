@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AiAssist } from "../../ai/AiAssist";
-import { PROXY } from "../../ai/client";
+import { PROXY, ask, loadPrefs } from "../../ai/client";
 import { useProject } from "../../project/store";
 import {
   SOURCES, STATUSES, STYLES, addPapers, backup, editPaper, findDuplicates, forAi, formatRef, fromBibtex, fromRis, keysIn, loadFolders, loadLibrary, lookup, mergePapers, newId, restore,
@@ -178,6 +178,77 @@ export function Library() {
     setList(r.list);
     if (!quiet) note(r.added ? `${r.added} paper${r.added > 1 ? "s" : ""} saved to your library` : "Already in your library");
     return r;
+  };
+  const [aiPickBusy, setAiPickBusy] = useState(false);
+  const [aiPicks, setAiPicks] = useState<Map<string, string> | null>(null);
+  const aiSelectBestFit = async () => {
+    if (!hits?.papers.length || aiPickBusy) return;
+    setAiPickBusy(true);
+    setAiPicks(null);
+    try {
+      const topic = active?.meta.title || active?.name || q.trim();
+      const rq = active?.meta.researchQuestion || "";
+      const candidates = hits.papers.slice(0, 32);
+      const picked = new Map<string, string>();
+
+      if (PROXY) {
+        const listText = candidates
+          .map((p, i) => `[${i}] "${p.title}" (${p.year}, ${p.journal || p.source}) | ${(p.abstract ?? "No abstract").slice(0, 220)}`)
+          .join("\n");
+        const reply = await ask({
+          system:
+            "You are a research librarian screening candidate papers for a specific study. Read each title and abstract, select ONLY the papers (up to 12) that directly fit the study's population, outcome, or methodology, and give a crisp 1-sentence reason for selecting EACH paper.\n" +
+            "Reply with one line per selected paper: `INDEX: concise reason why this paper fits`.",
+          user: `Study topic: ${topic}${rq ? `\nResearch question: ${rq}` : ""}\n\nCandidate papers:\n${listText}`,
+          prefs: loadPrefs(),
+          signal: new AbortController().signal,
+          onText: () => {},
+        });
+        for (const line of reply.split(/\r?\n/)) {
+          const m = /^\[?(\d+)\]?\s*[-–:]\s*(.+)$/.exec(line.trim());
+          if (m && candidates[Number(m[1])]) {
+            picked.set(candidates[Number(m[1])].id, m[2].trim());
+          }
+        }
+      }
+
+      // Deterministic fallback if offline or AI returned empty
+      if (picked.size === 0) {
+        const kws = [...new Set(`${topic} ${q}`.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((w) => w.length >= 4))];
+        const scored = candidates
+          .map((p) => {
+            const hay = `${p.title} ${p.abstract ?? ""}`.toLowerCase();
+            const matched = kws.filter((k) => hay.includes(k));
+            return { p, matched };
+          })
+          .filter((x) => x.matched.length >= Math.min(2, Math.max(1, kws.length)))
+          .sort((a, b) => b.matched.length - a.matched.length)
+          .slice(0, 10);
+        for (const { p, matched } of scored) {
+          picked.set(p.id, `Matches core study terms (${matched.slice(0, 4).join(", ")}) in title/abstract.`);
+        }
+      }
+
+      const selectedPapers = candidates
+        .filter((p) => picked.has(p.id))
+        .map((p) => ({
+          ...p,
+          status: "unread" as const,
+          notes: [p.notes?.trim(), `AI selection reason: ${picked.get(p.id)}`].filter(Boolean).join("\n"),
+        }));
+
+      setAiPicks(picked);
+      if (selectedPapers.length > 0) {
+        const r = keep(selectedPapers, true);
+        note(`AI selected & saved ${r.added} best-fit paper${r.added === 1 ? "" : "s"} with reasons`);
+      } else {
+        note("No candidate papers strongly matched this study topic — try refining the search words");
+      }
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "AI paper selection failed");
+    } finally {
+      setAiPickBusy(false);
+    }
   };
   const byId = async () => {
     setBusy(true); setErr("");
@@ -359,12 +430,23 @@ export function Library() {
                     {!!hits.dupesRemoved && <span className="ms-1 text-success">({hits.dupesRemoved} duplicate{hits.dupesRemoved === 1 ? "" : "s"} auto-removed)</span>}
                   </span>
                   {hits.papers.length > 0 && (
-                    <button type="button" className="btn btn-outline-primary btn-sm py-0 px-2" onClick={() => keep(hits.papers.slice(0, 10))}>
-                      <i className="bi bi-bookmark-plus me-1" />Save top {Math.min(10, hits.papers.length)}
-                    </button>
+                    <>
+                      <button type="button" className="btn btn-primary btn-sm py-0 px-2" disabled={aiPickBusy} onClick={() => void aiSelectBestFit()} title="AI reads every title & abstract, selects only the best-fitting papers for your study, saves them, and explains why each was picked">
+                        <i className={`bi ${aiPickBusy ? "bi-hourglass-split" : "bi-stars"} me-1`} />{aiPickBusy ? "AI reading papers…" : "AI Select Best Fit"}
+                      </button>
+                      <button type="button" className="btn btn-outline-primary btn-sm py-0 px-2" onClick={() => keep(hits.papers.slice(0, 10))}>
+                        <i className="bi bi-bookmark-plus me-1" />Save top {Math.min(10, hits.papers.length)}
+                      </button>
+                    </>
                   )}
-                  <button type="button" className="btn btn-link btn-sm ms-auto" onClick={() => setHits(null)}>Close results</button>
+                  <button type="button" className="btn btn-link btn-sm ms-auto" onClick={() => { setHits(null); setAiPicks(null); }}>Close results</button>
                 </div>
+                {aiPicks && (
+                  <div className="alert alert-success py-2 px-3 mb-2 small">
+                    <div className="fw-semibold"><i className="bi bi-stars me-1" />AI read {Math.min(32, hits.papers.length)} results and selected {aiPicks.size} best-fit paper{aiPicks.size === 1 ? "" : "s"} (saved with reasons in notes{view.startsWith("f:") ? " into current folder" : ""}):</div>
+                    <div className="text-body-secondary" style={{ fontSize: "0.75rem" }}>Each selected paper below shows its exact rationale — you can still manually Save or remove any paper.</div>
+                  </div>
+                )}
                 {hits.bySource && (
                   <div className="d-flex flex-wrap gap-1 mb-2">
                     {hits.bySource.map((s) => (
@@ -376,8 +458,10 @@ export function Library() {
                 )}
                 {hits.papers.length === 0 && <p className="small mb-0">No papers matched. Try fewer or broader words.</p>}
                 <div className="d-flex flex-column gap-2">
-                  {hits.papers.map((p, k) => (
-                    <motion.div key={p.id} className="lib-hit" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(k, 12) * 0.025 }}>
+                  {hits.papers.map((p, k) => {
+                    const aiReason = aiPicks?.get(p.id);
+                    return (
+                    <motion.div key={p.id} className={`lib-hit${aiReason ? " border-success" : ""}`} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(k, 12) * 0.025 }}>
                       <div className="d-flex gap-2 align-items-start">
                         <div className="flex-grow-1">
                           <div className="fw-semibold small">{p.title}</div>
@@ -387,6 +471,11 @@ export function Library() {
                             {p.openAccess && <span className="badge text-bg-success ms-2">Free full text</span>}
                             {!!p.citedBy && <span className="ms-2">cited by {p.citedBy}</span>}
                           </div>
+                          {aiReason && (
+                            <div className="mt-1 px-2 py-1 rounded bg-success-subtle text-success-emphasis" style={{ fontSize: "0.75rem" }}>
+                              <i className="bi bi-check-circle-fill me-1" /><strong>AI Pick:</strong> {aiReason}
+                            </div>
+                          )}
                           {p.abstract && <details className="small mt-1"><summary>Abstract</summary><p className="mb-0 mt-1">{p.abstract}</p></details>}
                         </div>
                         <div className="d-flex flex-column gap-1">
@@ -396,7 +485,8 @@ export function Library() {
                         </div>
                       </div>
                     </motion.div>
-                  ))}
+                    );
+                  })}
                 </div>
               </motion.div>
             )}
