@@ -57,7 +57,19 @@ export function pickAutoAnalysisColumns(p: DatasetProfile, topic = ""): AutoPlan
   );
   const groupCol = rankedGroups[0]?.c.name ?? "";
 
-  const vars = allUsable.filter(({ c }) => c.name !== groupCol).slice(0, 12);
+  const vars = allUsable
+    .filter(({ c, f }) => {
+      if (c.name === groupCol) return false;
+      // Skip constant columns and high-cardinality free-text/location columns (>10 levels) that bloat Table 1.
+      if (f === "groups" && (c.distinct < 2 || c.distinct > 10)) return false;
+      return true;
+    })
+    .sort((a, b) => {
+      // Prefer continuous variables & compact categorical variables (2–6 levels) with minimal missingness.
+      const score = (x: typeof a) => (x.f === "numbers" ? 10 : Math.max(0, 8 - x.c.distinct)) - (x.c.missing / Math.max(1, p.rows)) * 10;
+      return score(b) - score(a);
+    })
+    .slice(0, 8);
   const numbers = vars.filter((v) => v.f === "numbers").map((v) => v.c.name);
   const labels = vars.filter((v) => v.f === "groups").map((v) => v.c.name);
 
