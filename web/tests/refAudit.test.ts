@@ -227,4 +227,25 @@ test("autoFixPeerReviewHtml expands PRISMA/GRADE, inserts Keywords, strips badCi
   assert.match(res.html, /<h2>References<\/h2><p>Smith \(2024\)\. Fetal outcomes in diabetes\.<\/p>/);
 });
 
+test("runManuscriptPeerReview returns all 6 specialized editorial agents and flags sparse reference pools", async () => {
+  const { runManuscriptPeerReview } = await import("../src/components/research/peerReview.ts");
+  const filler = "Gestational diabetes mellitus and intrauterine fetal death remain clinically significant challenges in obstetric surveillance. ".repeat(65);
+  const doc = {
+    type: "doc",
+    content: [
+      { type: "heading", attrs: { level: 1 }, content: [{ type: "text", text: "Systematic Review and Narrative Synthesis of IUFD in Diabetes" }] },
+      { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Abstract" }] },
+      { type: "paragraph", content: [{ type: "text", text: "Short abstract with Keywords: IUFD; diabetes; prediction." }] },
+      { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Introduction" }] },
+      { type: "paragraph", content: [{ type: "text", text: `${filler} [@smith2024]` }] },
+    ],
+  };
+  const rep = await runManuscriptPeerReview(doc, "<p>[@smith2024]</p>", sampleLib, "apa", "IUFD in diabetes", { designKey: "prisma", guideline: "PRISMA 2020" });
+  assert.equal(rep.editorialStages.length, 6);
+  assert.equal(rep.editorialStages[0].agent, "Editor-in-Chief (Triage)");
+  assert.equal(rep.editorialStages[4].agent, "Statistical Reviewer");
+  assert.ok(rep.findings.some((f) => /Reference pool is sparse/i.test(f.message)));
+});
+
+
 

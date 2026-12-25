@@ -129,7 +129,7 @@ pub(crate) fn search(cols: &[Col], s: &RowSampler) -> Vec<Separation> {
             cut,
             lower_median: lm,
             upper_median: um,
-            ratio: (log && lm > 0.0).then(|| um / lm),
+            ratio: (log && lm > 0.0).then_some(um / lm),
             normalised_gap: g,
             p_value: p,
             minority_upper: upper.len() <= lower.len(),
