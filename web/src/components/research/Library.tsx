@@ -104,7 +104,15 @@ export function Library() {
   const [filter, setFilter] = useState("");
   const [inside, setInside] = useState(true);
   const [text, setText] = useState<Map<string, string> | null>(null);
-  const [view, setView] = useState<View>("all");
+  const [view, setView] = useState<View>(() => {
+    try {
+      const saved = localStorage.getItem("nduvex-lib-view-v1") as View | null;
+      return saved || "all";
+    } catch { return "all"; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem("nduvex-lib-view-v1", view); } catch { /* ignore */ }
+  }, [view]);
   const [sort, setSort] = useState<Sort>("added");
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState<string | null>(null);
@@ -176,14 +184,31 @@ export function Library() {
     catch (e) { if (!ac.signal.aborted) setErr(e instanceof Error && e.name !== "TypeError" ? e.message : "Could not reach the index. Check your connection and try again."); }
     finally { if (stop.current === ac) setBusy(false); }
   };
-  /** Add papers to the library, into the folder being viewed, and say how many were new. */
+  /** Add papers to the library, into the selected folder (tagging existing papers too), and say how many were saved. */
   const keep = (ps: Paper[], quiet = false) => {
     const into = view.startsWith("f:") ? view.slice(2) : "";
-    const r = addPapers(latest.current, into ? ps.map((p) => ({ ...p, folders: [...new Set([...(p.folders ?? []), into])] })) : ps);
-    latest.current = r.list;
-    setList(r.list);
-    if (!quiet) note(r.added ? `${r.added} paper${r.added > 1 ? "s" : ""} saved to your library` : "Already in your library");
-    return r;
+    const tagged = into ? ps.map((p) => ({ ...p, folders: [...new Set([...(p.folders ?? []), into])] })) : ps;
+    const r = addPapers(latest.current, tagged);
+    let nextList = r.list;
+    let folderTagged = 0;
+    if (into && r.ids.length) {
+      const idSet = new Set(r.ids);
+      nextList = nextList.map((p) => {
+        if (!idSet.has(p.id) || p.folders?.includes(into)) return p;
+        folderTagged++;
+        return { ...p, folders: [...(p.folders ?? []), into] };
+      });
+    }
+    latest.current = nextList;
+    setList(nextList);
+    const folderName = into ? folders.find((f) => f.id === into)?.name : "";
+    const dest = folderName ? ` into "${folderName}"` : "";
+    if (!quiet) {
+      if (r.added) note(`${r.added} paper${r.added > 1 ? "s" : ""} saved${dest}`);
+      else if (folderTagged) note(`${folderTagged} existing paper${folderTagged > 1 ? "s" : ""} added${dest}`);
+      else note(`Already in ${folderName ? `"${folderName}"` : "your library"}`);
+    }
+    return { ...r, list: nextList };
   };
   const [aiPickBusy, setAiPickBusy] = useState(false);
   const [aiPicks, setAiPicks] = useState<Map<string, string> | null>(null);
@@ -437,6 +462,20 @@ export function Library() {
                   </span>
                   {hits.papers.length > 0 && (
                     <>
+                      {folders.length > 0 && (
+                        <select
+                          aria-label="Save search results to folder"
+                          className="form-select form-select-sm py-0"
+                          style={{ width: "auto", fontSize: "0.78rem" }}
+                          value={view.startsWith("f:") ? view : ""}
+                          onChange={(e) => setView((e.target.value || "all") as View)}
+                        >
+                          <option value="">Save to: Whole library</option>
+                          {folders.map((fo) => (
+                            <option key={fo.id} value={`f:${fo.id}`}>Save to: {fo.name}</option>
+                          ))}
+                        </select>
+                      )}
                       <button type="button" className="btn btn-primary btn-sm py-0 px-2" disabled={aiPickBusy} onClick={() => void aiSelectBestFit()} title="AI reads every title & abstract, selects only the best-fitting papers for your study, saves them, and explains why each was picked">
                         <i className={`bi ${aiPickBusy ? "bi-hourglass-split" : "bi-stars"} me-1`} />{aiPickBusy ? "AI reading papers…" : "AI Select Best Fit"}
                       </button>
