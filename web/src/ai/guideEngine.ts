@@ -130,9 +130,13 @@ export function buildBlueprintFromTopic(rawInput: string): FieldBlueprint {
   const isReview = studyType === "systematic_review" || studyType === "scoping_review";
   const isPred = /predict|model|risk score/i.test(input);
 
-  const projectName = isReview
-    ? `${cap(parts.topic)} — ${st.label}`
-    : `${cap(parts.topic)} Study`;
+  const isConversational = /^(i want to|help me|please |can you|write a|make a|start a)\b/i.test(input);
+  const wordCount = input.split(/\s+/).filter(Boolean).length;
+  const projectName = !isConversational && wordCount >= 4
+    ? cap(input)
+    : isReview
+      ? `${cap(parts.topic)} — ${st.label}`
+      : `${cap(parts.topic)} Study`;
 
   const researchQuestion = isReview
     ? isPred
