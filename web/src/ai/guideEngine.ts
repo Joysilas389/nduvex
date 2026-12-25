@@ -49,14 +49,17 @@ function extractParts(raw: string, studyType: StudyTypeId): { topic: string; pop
   const predMatch = /(?:prediction|predicting|predictors?|risk factors?)\s+(?:of|for)\s+([^,]+?)\s+(?:in|among)\s+(.+)$/i.exec(text);
   if (predMatch) {
     const outRaw = cleanText(predMatch[1]);
-    const popRaw = cleanText(predMatch[2]);
+    const popRaw = cleanText(predMatch[2].replace(/:\s*[^:]+$/, ""));
     const isChronGdm = /chronic/i.test(popRaw) && /gdm|gestational/i.test(popRaw);
+    const isObstetric = /pregnan|fetal|foetal|iufd|stillbirth|gestational|obstetric|maternal|ultrasound/i.test(low);
     const population = isChronGdm
       ? "Pregnant women with chronic (pre-existing) diabetes mellitus or gestational diabetes mellitus (GDM)"
       : cap(expandAbbr(popRaw));
     const outcome = cap(expandAbbr(outRaw));
     const exposure = /predict/i.test(low)
-      ? "Clinical, laboratory, and ultrasound predictors or multivariable prediction models"
+      ? (isObstetric
+          ? "Clinical, laboratory, and ultrasound predictors or multivariable prediction models"
+          : "Clinical, demographic, and laboratory predictors or multivariable prediction models")
       : "Key risk factors and clinical predictors";
     const topic = isChronGdm
       ? "Prediction of intrauterine foetal death in diabetes in pregnancy"
