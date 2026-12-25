@@ -83,15 +83,28 @@ function extractParts(raw: string, studyType: StudyTypeId): { topic: string; pop
     };
   }
 
-  // Fallback for any short or broad topic
+  // "prediction of X" without an explicit "in/among Y" clause
+  const predOnly = /(?:prediction|predicting|predictors?|classification|risk\s*model(?:ing)?)\s+(?:of|for)\s+([^,:;]+)$/i.exec(text);
+  if (predOnly && predOnly[1].trim().length > 2) {
+    const outRaw = cleanText(predOnly[1]);
+    return {
+      topic: cap(expandAbbr(outRaw)),
+      population: `Patients evaluated for ${expandAbbr(outRaw)}`,
+      exposure: studyType === "prediction" ? "Clinical, demographic, and laboratory predictors (AI/ML model)" : "Key clinical and demographic predictors",
+      outcome: cap(expandAbbr(outRaw)),
+    };
+  }
+
+  // Fallback for any short or broad topic (never emit parenthetical form-hint instructions!)
   const stripped = cleanText(
     text.replace(/^(i want to (do|write|start) (a|an)|help me (with|write)|systematic review of|study of|paper on)\s+/i, ""),
   );
+  const cleanTopic = cap(stripped) || "Clinical research study";
   return {
-    topic: cap(stripped) || "General clinical research topic",
-    population: "Target study participants (specify age group, setting, and eligibility)",
-    exposure: "Main predictor, exposure, test, or intervention under study",
-    outcome: "Primary outcome to measure (specify timeframe and definition)",
+    topic: cleanTopic,
+    population: `Patients in the ${cleanTopic} cohort`,
+    exposure: studyType === "prediction" ? "Clinical, demographic, and laboratory predictors (AI/ML model)" : studyType === "diagnostic" ? "Index diagnostic test vs reference standard" : "Primary clinical predictors and exposures",
+    outcome: cleanTopic,
   };
 }
 
