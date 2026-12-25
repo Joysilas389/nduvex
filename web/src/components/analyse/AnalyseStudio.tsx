@@ -52,8 +52,7 @@ const ToolFallback = () => (
 );
 
 import { readTab, writeTab } from "../../lib/tabState";
-import { runAutoAnalyse, type AutoAnalyseOutput } from "./autoAnalyse";
-import { isClinicalAiMlProject } from "./autoMl";
+import { detectAnalysisProfile, runAutoAnalyse, type AutoAnalyseOutput } from "./autoAnalyse";
 
 const TOOL_KEYS: readonly Tool[] = TOOLS.map((t) => t.key);
 
@@ -74,11 +73,11 @@ export function AnalyseStudio({ p, file, onFile }: { p: DatasetProfile | null; f
   const apply = (x: Plan) => { setPlan((o) => ({ ...x, n: (o?.n ?? 0) + 1 })); setTool(x.tool); requestAnimationFrame(() => out.current?.scrollIntoView({ behavior: "smooth", block: "start" })); };
   const label = TOOLS.find((t) => t.key === tool)!.label;
 
-  const isMlStudy = isClinicalAiMlProject(active?.studyType || "", active?.meta.title || active?.name || "");
+  const modeProfile = detectAnalysisProfile(active?.studyType || "", active?.meta.title || active?.name || "");
 
   const triggerAutoAnalyse = async () => {
     if (!p || !file || autoBusy) return;
-    setAutoBusy(isMlStudy ? "Running Clinical AI/ML 5-fold CV & baseline tests…" : "Selecting clinical variables & running statistical tests…");
+    setAutoBusy(`Running ${modeProfile.shortTag} (${modeProfile.guideline}) analysis…`);
     setAutoErr("");
     try {
       const res = await runAutoAnalyse(p, file, {
@@ -87,7 +86,7 @@ export function AnalyseStudio({ p, file, onFile }: { p: DatasetProfile | null; f
         onProgress: (m) => setAutoBusy(m),
       });
       setAutoRes(res);
-      // Save real Table 1, Figure 1 SVG, and Verified Stats (+ Table 2 ML Metrics & Figure 2 ROC/Calibration for Clinical AI/ML studies) directly to Project!
+      // Save real Table 1, Figure 1 SVG, and Verified Stats (+ Table 2 ML Metrics & Figure 2 ROC/Calibration when applicable) directly to Project!
       publishAsset({
         kind: "table",
         title: `Table 1 — Baseline by ${res.selection.groupCol}`,
@@ -99,7 +98,7 @@ export function AnalyseStudio({ p, file, onFile }: { p: DatasetProfile | null; f
       if (res.ml) {
         publishAsset({
           kind: "table",
-          title: `Table 2 — Clinical AI/ML 5-Fold CV Performance`,
+          title: `Table 2 — ${modeProfile.shortTag} 5-Fold CV Performance`,
           caption: res.ml.mlTableCaption,
           sourceStudio: "analyse",
           targetSection: "Results",
@@ -128,7 +127,7 @@ export function AnalyseStudio({ p, file, onFile }: { p: DatasetProfile | null; f
       }
       publishAsset({
         kind: "stat_snippet",
-        title: res.ml ? `Verified Clinical AI/ML & Baseline Summary (${res.selection.groupCol})` : `Verified Analysis Summary (${res.selection.groupCol})`,
+        title: `Verified ${modeProfile.guideline} Analysis Summary (${res.selection.groupCol})`,
         caption: res.selection.rationale,
         sourceStudio: "analyse",
         targetSection: "Results",
@@ -143,10 +142,10 @@ export function AnalyseStudio({ p, file, onFile }: { p: DatasetProfile | null; f
       });
       logAgent(
         "analytic",
-        res.ml ? "Autonomous Clinical AI/ML & baseline analysis" : "Autonomous on-device analysis",
+        `Autonomous ${modeProfile.shortTag} (${modeProfile.guideline}) analysis`,
         res.ml
           ? `Computed Table 1, Table 2 (AUROC ${res.ml.models[0].auroc.toFixed(3)}), Figure 1 & Figure 2 (ROC/Calibration) for ${res.selection.groupCol}`
-          : `Computed Table 1 + Figure 1 grouped by ${res.selection.groupCol} (saved to Project)`,
+          : `Computed ${modeProfile.guideline} Table 1 + Figure 1 grouped by ${res.selection.groupCol} (saved to Project)`,
         "done",
         "analyse",
       );
@@ -191,15 +190,11 @@ export function AnalyseStudio({ p, file, onFile }: { p: DatasetProfile | null; f
             <div className="card-body py-2 px-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
               <div className="small">
                 <strong className="text-primary"><i className="bi bi-stars me-1" />Autonomous Analysis Agent</strong>
-                {isMlStudy && <span className="badge text-bg-primary ms-2">Clinical AI/ML Mode (TRIPOD+AI)</span>}
-                <span className="text-body-secondary ms-2">
-                  {isMlStudy
-                    ? "Auto-selects clinical target & de-identified predictors, runs baseline Table 1 + leak-free 5-fold CV ML models (AUROC, Calibration, DCA) on-device, and saves Tables 1–2 & Figures 1–2 to your Paper."
-                    : "Auto-selects clinical outcome & de-identified variables, runs statistical tests on-device, and saves Table 1 + Figure 1 to your Paper — or pick any tool manually below."}
-                </span>
+                <span className="badge text-bg-primary ms-2">{modeProfile.badge}</span>
+                <span className="text-body-secondary ms-2">{modeProfile.description}</span>
               </div>
               <button type="button" className="btn btn-primary btn-sm flex-shrink-0" disabled={Boolean(autoBusy)} onClick={() => void triggerAutoAnalyse()}>
-                <i className={`bi ${autoBusy ? "bi-hourglass-split" : "bi-magic"} me-1`} />{autoBusy || (isMlStudy ? "Auto-Analyse Clinical AI/ML" : "Auto-Analyse with AI")}
+                <i className={`bi ${autoBusy ? "bi-hourglass-split" : "bi-magic"} me-1`} />{autoBusy || `Auto-Analyse (${modeProfile.shortTag})`}
               </button>
             </div>
             {autoErr && <div className="alert alert-danger py-1 px-3 mx-3 mb-2 small">{autoErr}</div>}
