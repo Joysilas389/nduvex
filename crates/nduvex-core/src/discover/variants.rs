@@ -181,7 +181,7 @@ fn similarity(
             n += 1;
         }
     }
-    (n > 0).then(|| (1.0 - sum / n as f64, n))
+    (n > 0).then_some((1.0 - sum / n as f64, n))
 }
 
 pub(crate) fn search(cols: &[Col], p: &DatasetProfile, s: &RowSampler) -> Vec<Variant> {
