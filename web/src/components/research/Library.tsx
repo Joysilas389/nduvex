@@ -45,13 +45,19 @@ const blank = (): Paper => ({ id: newId("m"), key: "", title: "", authors: [], y
 function queryFromProject(p: { name: string; meta: { outcome?: string; population?: string; exposure?: string; keywords?: string; title?: string; researchQuestion?: string } } | null): string {
   if (!p) return "";
   if (p.meta.keywords?.trim()) return p.meta.keywords.trim();
-  const raw = [p.meta.outcome, p.meta.population, p.meta.exposure].filter((x) => x && x.trim()).join(" ")
-    || p.meta.title?.trim()
-    || p.name?.trim()
+  // Prioritize the explicit project title/name first so domain & method terms (e.g. "machine learning", "prediction", "sickle cell") are never crowded out by generic PICO framing.
+  const raw = [p.meta.title, p.name, p.meta.outcome, p.meta.exposure, p.meta.population]
+    .filter((x) => x && x.trim())
+    .join(" ")
     || p.meta.researchQuestion?.trim()
     || "";
   const seen = new Set<string>();
-  const skip = new Set(["with", "from", "that", "this", "among", "within", "across", "after", "before", "into", "over", "under", "between", "related", "associated", "evaluating", "assessment", "comparative", "evidence", "prevalence", "factors", "systematic", "review", "meta", "analysis", "study", "model", "models", "pre-existing", "patients", "women"]);
+  const skip = new Set([
+    "the", "and", "for", "with", "from", "that", "this", "among", "within", "across", "after", "before", "into", "over", "under", "between",
+    "related", "associated", "evaluating", "evaluated", "assessment", "comparative", "evidence", "prevalence", "factors", "systematic", "review",
+    "meta", "analysis", "study", "model", "models", "pre-existing", "patients", "women", "cohort", "demographic", "laboratory", "predictors",
+    "primary", "target", "participants", "general", "research", "topic",
+  ]);
   const words = raw
     .replace(/[():,.;?!—–-]+/g, " ")
     .split(/\s+/)
@@ -62,7 +68,7 @@ function queryFromProject(p: { name: string; meta: { outcome?: string; populatio
       seen.add(lw);
       return true;
     })
-    .slice(0, 10);
+    .slice(0, 7);
   return words.join(" ");
 }
 
