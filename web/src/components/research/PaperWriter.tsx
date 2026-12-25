@@ -451,8 +451,11 @@ export function PaperWriter() {
           }
         };
 
-        // Auto-align Title (h1 + plan.title) whenever Editor Panel flags "meta-analysis" title (handles "and", "&", "&amp;") when narrative synthesis was performed.
-        const needsTitleAlign = peerReport.findings.some((f) => /title.*meta[- ]?analysis|no meta[- ]?analysis|meta[- ]?analysis was never performed|retitle|systematic review\s*(?:&|and)\s*meta/i.test(f.message));
+        const isSystematic = /prisma|systematic/i.test(`${t.key} ${t.guideline} ${t.name}`);
+        const designPhrase = isSystematic ? "systematic review and narrative synthesis" : `${t.name.toLowerCase()} reported according to ${t.guideline}`;
+
+        // Auto-align Title (h1 + plan.title) only for systematic reviews when Editor Panel flags "meta-analysis" title without meta-analysis.
+        const needsTitleAlign = isSystematic && peerReport.findings.some((f) => /title.*meta[- ]?analysis|no meta[- ]?analysis|meta[- ]?analysis was never performed|retitle|systematic review\s*(?:&|and)\s*meta/i.test(f.message));
         if (needsTitleAlign) {
           const curHtml = ed.getHTML();
           const fixedTitleHtml = curHtml.replace(
@@ -475,7 +478,7 @@ export function PaperWriter() {
           [...new Set(topic.toLowerCase().replace(/[^a-z0-9\s-]/g, " ").split(/\s+/).filter((w) => w.length > 4 && !/^(systematic|review|analysis|narrative|synthesis|study|patients|women)$/.test(w)))]
             .slice(0, 6)
             .join("; ") ||
-          "intrauterine fetal death; gestational diabetes; chronic diabetes; prediction; narrative synthesis";
+          `${t.name.toLowerCase()}; ${t.guideline.toLowerCase()}; clinical research`;
 
         const needsAbstract = peerReport.findings.some((f) => f.category === "abstract" || /abstract|keywords|title.*meta|retitle/i.test(f.message));
         const needsMethods = peerReport.findings.some((f) => /methods|synthesis|meta-analysis|pooling|probast|rob|model|date|sources|duplicate|search|selection|collection|tense|threshold|repetitive/i.test(f.message));
@@ -483,20 +486,29 @@ export function PaperWriter() {
         const needsIntro = peerReport.findings.some((f) => /misplaced citation|single reference|introduction|internal consistency|redefines|scoping|arithmetic|6\.2%|36\.4%|ethnic|prevalence/i.test(f.message));
 
         if (needsIntro) {
-          await reviseSections(/intro|background/i, `Align design framing to "systematic review and narrative synthesis". Fix ALL arithmetic errors (e.g., 6/58 = 10.3% and 36/58 = 62.1%, or omit uncertain figures rather than miscalculating), avoid unsupported overclaims, and ensure every [@key] matches its real abstract.`);
+          await reviseSections(/intro|background/i, `Align design framing strictly to "${designPhrase}". Fix ALL arithmetic errors (or omit uncertain figures rather than miscalculating), avoid unsupported overclaims, and ensure every [@key] matches its real abstract.`);
         }
         if (needsMethods) {
+          const methodsRule = isSystematic
+            ? `Keep THIS subsection concise (120–180 words) and distinct from other Methods subsections (zero repetition). State clearly in past tense that narrative synthesis was performed (no meta-analysis, no DerSimonian–Laird/REML), use NOS/ROBINS-I/PROBAST only (no RoB 2 if no RCTs), and note that federated API retrieval deduplicates records by DOI/title before screening (PRISMA item 16a).`
+            : `Keep THIS subsection concise (120–180 words) and distinct from other Methods subsections (zero repetition). Report actual completed procedures in past tense strictly following ${t.guideline} using only the verified workspace facts (do NOT call this study a systematic review or meta-analysis).`;
           await reviseSections(
-            /information sources|search|bias|synthesis method/i,
-            `Keep THIS subsection concise (120–180 words) and distinct from other Methods subsections (zero repetition). State clearly in past tense that narrative synthesis was performed (no meta-analysis, no DerSimonian–Laird/REML), use NOS/ROBINS-I/PROBAST only (no RoB 2 if no RCTs), and note that federated API retrieval deduplicates records by DOI/title before screening (PRISMA item 16a).`,
+            isSystematic ? /information sources|search|bias|synthesis method/i : /methods|design|participants|test|analysis|statistical/i,
+            methodsRule,
             true,
           );
         }
         if (needsConclusions) {
-          await reviseSections(/conclusion/i, `Write a concise, cautious narrative-synthesis and research-gap conclusion reflecting Table 1 and Table 2 (Very Low GRADE certainty, non-registration, and limited federated database yield) without overclaiming.`);
+          const concRule = isSystematic
+            ? `Write a concise, cautious narrative-synthesis and research-gap conclusion reflecting Table 1 and Table 2 (Very Low GRADE certainty, non-registration, and limited federated database yield) without overclaiming.`
+            : `Write a concise, evidence-grounded conclusion strictly aligned with the verified ${t.name.toLowerCase()} (${t.guideline}) results in Table 1 and Figure 1, noting study limitations transparently without overclaiming.`;
+          await reviseSections(/conclusion/i, concRule);
         }
         if (needsAbstract) {
-          await reviseSections(/abstract|summary/i, `Condense strictly to 210–255 words (NEVER exceed 280 words). Frame strictly as a "systematic review and narrative synthesis" (NEVER mention meta-analysis, DerSimonian–Laird, REML, or Freeman–Tukey). Report exact verified counts matching Figure 1, Table 1, and Table 2 (GRADE certainty), and end with: "Keywords: ${kwClean}".`);
+          const absRule = isSystematic
+            ? `Condense strictly to 210–255 words (NEVER exceed 280 words). Frame strictly as a "systematic review and narrative synthesis" (NEVER mention meta-analysis, DerSimonian–Laird, REML, or Freeman–Tukey). Report exact verified counts matching Figure 1, Table 1, and Table 2 (GRADE certainty), and end with: "Keywords: ${kwClean}".`
+            : `Condense strictly to 210–255 words (NEVER exceed 280 words). Frame strictly as a ${designPhrase} (NEVER call it a systematic review or meta-analysis). Report exact verified counts and statistics matching Figure 1 and Table 1, and end with: "Keywords: ${kwClean}".`;
+          await reviseSections(/abstract|summary/i, absRule);
         }
       }
 
@@ -593,24 +605,33 @@ export function PaperWriter() {
       const { fillSection, findSection } = await editorTools();
       const targetSec = findSection(ed, "Study selection and characteristics") ? "Study selection and characteristics" : "Results";
       fillSection(ed, targetSec, syn.resultsNarrativeHtml, "replace");
-      // Embed Figure 1 (PRISMA 2020 / CONSORT / STROBE / STARD / TRIPOD+AI / COREQ / CARE / SPIRIT / ARRIVE or workspace chart) + extra workspace figures.
-      const secAfter = findSection(ed, targetSec);
-      let insertPos = secAfter ? secAfter.to : ed.state.doc.content.size;
-      ed.chain().focus().insertContentAt(insertPos, {
-        type: "figure",
-        attrs: {
-          src: syn.prismaSvgDataUrl,
-          caption: syn.figureCaption,
-          widthMm: 155,
-        },
-      }).run();
+      // Embed Figure 1 (PRISMA 2020 / CONSORT / STROBE / STARD / TRIPOD+AI / COREQ / CARE / SPIRIT / ARRIVE or workspace chart) + extra workspace figures without duplicating existing images.
+      const existingSrcs = new Set<string>();
+      ed.state.doc.descendants((n) => {
+        if (n.type.name === "figure" && typeof n.attrs?.src === "string") existingSrcs.add(n.attrs.src);
+      });
+      if (syn.prismaSvgDataUrl && !existingSrcs.has(syn.prismaSvgDataUrl)) {
+        const secAfter = findSection(ed, targetSec);
+        const insertPos = secAfter ? secAfter.to : ed.state.doc.content.size;
+        ed.chain().focus().insertContentAt(insertPos, {
+          type: "figure",
+          attrs: {
+            src: syn.prismaSvgDataUrl,
+            caption: syn.figureCaption,
+            widthMm: 155,
+          },
+        }).run();
+        existingSrcs.add(syn.prismaSvgDataUrl);
+      }
       for (const ef of syn.extraFigures.slice(0, 3)) {
+        if (!ef.src || existingSrcs.has(ef.src)) continue;
         const curSec = findSection(ed, targetSec);
-        insertPos = curSec ? curSec.to : ed.state.doc.content.size;
+        const insertPos = curSec ? curSec.to : ed.state.doc.content.size;
         ed.chain().focus().insertContentAt(insertPos, {
           type: "figure",
           attrs: { src: ef.src, caption: ef.caption, widthMm: ef.widthMm ?? 150 },
         }).run();
+        existingSrcs.add(ef.src);
       }
       await refreshRefs();
       if (!opts.silent) {
