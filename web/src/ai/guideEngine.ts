@@ -19,19 +19,19 @@ export type FieldBlueprint = {
 const cap = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 const cleanText = (s: string) => s.replace(/\s+/g, " ").replace(/[.?!]+$/, "").trim();
 
-function detectStudyType(raw: string): StudyTypeId {
+export function detectStudyType(raw: string): StudyTypeId {
   const s = raw.toLowerCase();
   if (/systematic review|meta[- ]?analysis|prisma/.test(s)) return "systematic_review";
   if (/scoping review/.test(s)) return "scoping_review";
   if (/randomi[sz]ed|\brct\b|clinical trial|intervention trial/.test(s)) return "rct";
   if (/case[- ]?control/.test(s)) return "case_control";
-  if (/diagnostic|sensitivity|specificity|accuracy|screening test/.test(s)) return "diagnostic";
+  if (/diagnostic|sensitivity|specificity|accuracy|screening|prediction|machine learning|deep learning|clinical ai|validation study|clinical validation|nomogram|tripod|stard/.test(s)) return "diagnostic";
   if (/qualitative|interview|focus group|thematic/.test(s)) return "qualitative";
   if (/mixed[- ]?method/.test(s)) return "mixed_methods";
   if (/cohort|longitudinal|prospective|follow[- ]?up/.test(s)) return "cohort";
   if (/audit|quality improvement|squire|register/.test(s)) return "audit";
   if (/case report|case series/.test(s)) return "case_report";
-  if (/lab|in vitro|assay|experimental/.test(s)) return "lab_experimental";
+  if (/lab|in vitro|assay|experimental|molecular|genomic|bioinformatic|omics/.test(s)) return "lab_experimental";
   return "cross_sectional";
 }
 
