@@ -8,6 +8,7 @@ export type StudyTypeId =
   | "cohort"
   | "case_control"
   | "rct"
+  | "prediction"
   | "diagnostic"
   | "systematic_review"
   | "qualitative"

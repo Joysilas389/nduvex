@@ -704,8 +704,57 @@ const qualitative: Template = {
   ],
 };
 
+const tripodTemplate: Template = {
+  key: "tripod",
+  name: "Clinical AI / ML prediction model",
+  short: "Clinical AI/ML",
+  guideline: "TRIPOD+AI",
+  cite: "Collins GS, Moons KGM, Dhiman P, et al. TRIPOD+AI statement: updated guidance for reporting clinical prediction models that use regression or machine learning methods. BMJ 2024;385:e078378.",
+  items: [
+    { id: "1", text: "Identify the study as developing and/or evaluating a multivariable clinical prediction model (AI/ML)." },
+    { id: "2", text: "Structured abstract reporting objectives, data source, predictors, model validation, AUROC (95% CI), calibration, and conclusions." },
+    { id: "3a", text: "Explain the clinical context and rationale for developing or evaluating the prediction model." },
+    { id: "4", text: "Describe the study design, source of data, setting, and eligibility criteria." },
+    { id: "6", text: "Clearly define the outcome predicted and the candidate predictors, including blinding/timing." },
+    { id: "9", text: "Describe how missing data and preprocessing were handled without data leakage." },
+    { id: "12", text: "Specify model type, hyperparameter tuning, cross-validation/splitting, discrimination, calibration, and clinical utility (DCA)." },
+    { id: "18", text: "Report participant flow, outcome prevalence, and baseline characteristics (Table 1)." },
+    { id: "20", text: "Report model discrimination (AUROC 95% CI, AUPRC), calibration (Brier, plot), operating thresholds, DCA, and feature importance (Table 2, Figures 1–2)." },
+    { id: "23", text: "Discuss limitations, fairness/bias, clinical utility, and need for external validation." },
+  ],
+  sections: [
+    TITLE("clinical prediction model study (TRIPOD+AI)", ["1"]),
+    ABSTRACT(["2"], "Among [N] participants ([n] events, [%]), the 5-fold cross-validated L2 logistic regression model achieved an AUROC of [val] (95% CI [low–high]), AUPRC of [val], and Brier score of [val]."),
+    INTRO(["3a"], ["Accurate risk prediction of [outcome] in [population] is needed to guide [clinical decision].", "Existing approaches have limited [accuracy / accessibility / calibration] in [setting]."]),
+    { key: "data", title: "Source of data and participants", group: "Methods", target: 200,
+      guide: "Describe the cohort source, setting, eligibility criteria, and de-identification.",
+      starters: ["We conducted a retrospective clinical prediction model development and internal validation study following the TRIPOD+AI reporting guideline."],
+      items: ["4"] },
+    { key: "predictors", title: "Outcome and predictors", group: "Methods", target: 220,
+      guide: "Define the binary/clinical target outcome, candidate de-identified predictors, and missing-data handling.",
+      starters: ["The primary prediction target was [outcome definition]. Direct identifiers and administrative columns were excluded prior to modeling."],
+      items: ["6", "9"] },
+    { key: "modeling", title: "Model development and validation", group: "Methods", target: 280,
+      guide: "Detail leak-free stratified 5-fold cross-validation, algorithms compared, discrimination (AUROC 95% CI, AUPRC), calibration (Brier, calibration plot), and Decision Curve Analysis.",
+      starters: ["All preprocessing (imputation and z-score standardization) was fitted strictly within each training fold of stratified 5-fold cross-validation to prevent data leakage."],
+      items: ["12"] },
+    { key: "cohort", title: "Cohort characteristics", group: "Results", target: 220,
+      guide: "Report cohort size, outcome prevalence, and baseline characteristics (Table 1, Figure 1).",
+      starters: ["A total of [N] de-identified records were analysed, with [n] ([%]) positive events (Table 1, Figure 1)."],
+      items: ["18"] },
+    { key: "performance", title: "Model performance and explainability", group: "Results", target: 420,
+      guide: "Report out-of-fold AUROC (95% CI), AUPRC, Brier score, Sensitivity, Specificity, PPV, NPV, F1, MCC, DCA net benefit, and top standardized predictors (Table 2, Figure 2).",
+      starters: ["Across stratified 5-fold cross-validation, L2-regularized logistic regression achieved an out-of-fold AUROC of [val] (95% CI [low–high]) and Brier score of [val] (Table 2, Figure 2)."],
+      items: ["20"] },
+    { ...DISCUSSION(["23"]), starters: ["In this TRIPOD+AI clinical prediction study, we developed and internally validated an interpretable machine-learning model for [outcome].", "Key limitations include [single-centre cohort / need for prospective external validation]."] },
+    CONCLUSION,
+    DECLARATIONS(["23"]),
+    REFERENCES,
+  ],
+};
+
 export const TEMPLATES: Template[] = [
-  { ...diagnostic, family: "Primary studies" }, { ...crossSectional, family: "Primary studies" }, { ...cohort, family: "Primary studies" }, { ...caseControl, family: "Primary studies" },
+  { ...tripodTemplate, family: "Primary studies" }, { ...diagnostic, family: "Primary studies" }, { ...crossSectional, family: "Primary studies" }, { ...cohort, family: "Primary studies" }, { ...caseControl, family: "Primary studies" },
   trial, qualitative, systematic, scoping, scopingProtocol, caseReport,
 ];
 export const FAMILIES = ["Primary studies", "Reviews and protocols", "Other papers"] as const;

@@ -54,6 +54,7 @@ const STUDY_TO_TPL: Record<string, string> = {
   cross_sectional: "strobe-cs",
   cohort: "strobe-co",
   case_control: "strobe-cc",
+  prediction: "tripod",
   diagnostic: "stard",
   rct: "consort",
   systematic_review: "prisma",

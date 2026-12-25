@@ -25,7 +25,8 @@ export function detectStudyType(raw: string): StudyTypeId {
   if (/scoping review/.test(s)) return "scoping_review";
   if (/randomi[sz]ed|\brct\b|clinical trial|intervention trial/.test(s)) return "rct";
   if (/case[- ]?control/.test(s)) return "case_control";
-  if (/diagnostic|sensitivity|specificity|accuracy|screening|prediction|machine learning|deep learning|clinical ai|validation study|clinical validation|nomogram|tripod|stard/.test(s)) return "diagnostic";
+  if (/clinical\s*ai|artificial\s*intelligence|machine\s*learning|\bml\b|deep\s*learning|predict(?:ion|ive|ing|or)?|risk\s*(?:model|score)|nomogram|tripod|classif(?:ier|ication)|random\s*forest|xgboost|neural\s*network/.test(s)) return "prediction";
+  if (/diagnostic|sensitivity|specificity|accuracy|screening|validation study|clinical validation|stard/.test(s)) return "diagnostic";
   if (/qualitative|interview|focus group|thematic/.test(s)) return "qualitative";
   if (/mixed[- ]?method/.test(s)) return "mixed_methods";
   if (/cohort|longitudinal|prospective|follow[- ]?up/.test(s)) return "cohort";
