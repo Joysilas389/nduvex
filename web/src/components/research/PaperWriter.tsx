@@ -1703,14 +1703,56 @@ export function PaperWriter() {
                       try {
                         const lib2 = loadLibrary();
                         const topic = d.plan.title || d.plan.question || active?.meta.title || "";
+                        // Guarantee all necessary Tables & Figures from Analyse Studio / Auto-Synthesize are embedded in Results regardless of study type.
+                        let hasFigure = false;
+                        let hasTable = false;
+                        ed.state.doc.descendants((n) => {
+                          if (n.type.name === "figure") hasFigure = true;
+                          if (n.type.name === "table") hasTable = true;
+                        });
+                        if ((!hasFigure || !hasTable) && (assets.length > 0 || lib2.length > 0)) {
+                          const syn = await runAutonomousSynthesis(lib2, topic, {
+                            designKey: t.key,
+                            designName: t.name,
+                            guideline: t.guideline,
+                            assets,
+                            meta: active?.meta,
+                            autoExpand: false,
+                          });
+                          const { fillSection, findSection } = await editorTools();
+                          const targetSec = findSection(ed, "Study selection and characteristics")
+                            ? "Study selection and characteristics"
+                            : findSection(ed, "Participants")
+                              ? "Participants"
+                              : "Results";
+                          if (!hasTable && syn.table1Html) {
+                            fillSection(ed, targetSec, syn.table1Html, "append");
+                          }
+                          if (!hasFigure && syn.prismaSvgDataUrl) {
+                            const secAfter = findSection(ed, targetSec);
+                            const insertPos = secAfter ? secAfter.to : ed.state.doc.content.size;
+                            ed.chain().focus().insertContentAt(insertPos, {
+                              type: "figure",
+                              attrs: { src: syn.prismaSvgDataUrl, caption: syn.figureCaption, widthMm: 155 },
+                            }).run();
+                            for (const ef of syn.extraFigures.slice(0, 3)) {
+                              const curSec = findSection(ed, targetSec);
+                              const pos = curSec ? curSec.to : ed.state.doc.content.size;
+                              ed.chain().focus().insertContentAt(pos, {
+                                type: "figure",
+                                attrs: { src: ef.src, caption: ef.caption, widthMm: ef.widthMm ?? 150 },
+                              }).run();
+                            }
+                          }
+                        }
                         const checked = await selfCorrectHtml(ed.getHTML(), lib2, { topic });
                         const cleaned = await autoFixPeerReviewHtml(checked.html, lib2, topic, gramLang === "en-GB" ? "UK" : "US");
                         ed.commands.setContent(cleaned.html);
                         setD((x) => ({ ...x, doc: ed.getJSON() }));
                         if (checked.removedCitations.length) setCiteAuditRemoved(checked.removedCitations);
                         await refreshRefs();
-                        note(`${checked.summary} · Peer-review pre-cleanup applied`);
-                        logAgent("research", "Autonomous post-draft QA", `${checked.summary}; removed ${cleaned.notesRemoved} draft notes, ${cleaned.spellingFixed} spelling fixes`, "done", "research");
+                        note(`${checked.summary} · Tables, Figures & QA applied`);
+                        logAgent("research", "Autonomous post-draft QA", `${checked.summary}; embedded Tables & Figures; removed ${cleaned.notesRemoved} draft notes`, "done", "research");
                       } catch { /* non-fatal */ }
                     }}
                     onClose={() => setAll(false)} />}
