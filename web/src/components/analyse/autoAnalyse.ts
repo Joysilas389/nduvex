@@ -3,7 +3,7 @@ import { compareGroups } from "../../engine/analyse";
 import { family } from "../../format";
 import type { Comparison, DatasetProfile } from "../../types";
 import { fmtP, tableRows } from "./CompareGroups";
-import { isClinicalAiMlProject, runAutoClinicalMl, type AutoMlOutput } from "./autoMl";
+import { runAutoClinicalMl, type AutoMlOutput } from "./autoMl";
 
 const PII_OR_ADMIN_RE =
   /^(?:no\.?|id|mrn|index|row)$|\b(first[\s_-]?name|last[\s_-]?name|full[\s_-]?name|patient[\s_-]?name|surname|phone|mobile|tel|telephone|contact|email|e-mail|address|street|house|folder|hospital[\s_-]?id|patient[\s_-]?id|national[\s_-]?id|ssn|nhis[\s_-]?no|entered[\s_-]?by|reviewed[\s_-]?by|created[\s_-]?by|updated[\s_-]?by|recorded[\s_-]?by|remarks?|notes?|comments?)\b/i;
@@ -14,6 +14,109 @@ const OUTCOME_PRIORITY_RE =
 /** Returns true if a column looks like PII, a direct identifier, or an administrative audit column. */
 export function isPiiOrAdminCol(name: string): boolean {
   return PII_OR_ADMIN_RE.test(name.trim());
+}
+
+export interface AnalysisModeProfile {
+  key: "prediction" | "diagnostic" | "rct" | "observational" | "bioinformatics" | "systematic" | "qualitative" | "case" | "protocol";
+  badge: string;
+  shortTag: string;
+  guideline: string;
+  description: string;
+  runMlCv: boolean;
+}
+
+/** Universally detect the active project's research design & statistical workflow from studyType + title/topic. */
+export function detectAnalysisProfile(studyType = "", topic = ""): AnalysisModeProfile {
+  const st = studyType.toLowerCase().trim();
+  const hay = `${st} ${topic.toLowerCase()}`;
+  if (st === "prediction" || st === "tripod" || /\b(clinical\s*ai|artificial\s*intelligence|machine\s*learning|\bml\b|deep\s*learning|predict(?:ion|ive|ing|or)?|risk\s*(?:model|score)|classif(?:ier|ication)|tripod|random\s*forest|xgboost|neural\s*network)\b/i.test(hay)) {
+    return {
+      key: "prediction",
+      badge: "Clinical AI/ML Mode (TRIPOD+AI)",
+      shortTag: "Clinical AI/ML",
+      guideline: "TRIPOD+AI",
+      description: "Auto-selects target & de-identified predictors, runs compact Table 1 + leak-free 5-fold CV ML models (AUROC 95% CI, Brier, Sens/Spec, DCA), and saves Tables 1–2 & Figures 1–2.",
+      runMlCv: true,
+    };
+  }
+  if (st === "diagnostic" || st === "stard" || /\b(diagnostic\s*accuracy|sensitivity|specificity|screening\s*test|point[- ]of[- ]care|stard|biomarker\s*validation)\b/i.test(hay)) {
+    return {
+      key: "diagnostic",
+      badge: "Diagnostic Accuracy Mode (STARD 2015)",
+      shortTag: "Diagnostic",
+      guideline: "STARD 2015",
+      description: "Auto-selects index/reference groups & de-identified variables, computes compact Table 1 + cross-validated Sensitivity/Specificity/PPV/NPV/AUROC (Table 2) & Figures 1–2.",
+      runMlCv: true,
+    };
+  }
+  if (st === "rct" || st === "consort" || /\b(randomi[sz]ed|clinical\s*trial|\brct\b|placebo|double[- ]blind|consort|intervention\s*arm|non[- ]inferiority)\b/i.test(hay)) {
+    return {
+      key: "rct",
+      badge: "Clinical Trial Mode (CONSORT 2010)",
+      shortTag: "Clinical Trial",
+      guideline: "CONSORT 2010",
+      description: "Auto-selects treatment arm & de-identified baseline covariates, runs CONSORT baseline balance & Holm-adjusted arm comparisons (Table 1) + Figure 1.",
+      runMlCv: false,
+    };
+  }
+  if (st === "bioinformatics" || st === "lab" || st === "arrive" || /\b(genomic|transcriptom|proteom|bioinformatic|qpcr|rna[- ]?seq|gwas|snp|variant|molecular|assay|ic50|dose[- ]response|arrive|miqe)\b/i.test(hay)) {
+    return {
+      key: "bioinformatics",
+      badge: "Molecular & Bioinformatics Mode (ARRIVE/MIQE)",
+      shortTag: "Bioinformatics",
+      guideline: "ARRIVE / MIQE",
+      description: "Auto-selects experimental/molecular groups, runs multiple-testing (Holm) adjusted comparisons (Table 1) + Figure 1 on-device.",
+      runMlCv: false,
+    };
+  }
+  if (st === "systematic" || st === "prisma" || /\b(systematic\s*review|meta[- ]?analysis|scoping\s*review|prisma)\b/i.test(hay)) {
+    return {
+      key: "systematic",
+      badge: "Evidence Synthesis Mode (PRISMA 2020)",
+      shortTag: "Evidence Synthesis",
+      guideline: "PRISMA 2020",
+      description: "Summarizes extracted study-level dataset into compact Table 1 & Figure 1 (use Research → Paper Auto-Synthesize for PRISMA 2020 flow & GRADE).",
+      runMlCv: false,
+    };
+  }
+  if (st === "qualitative" || st === "coreq" || /\b(qualitative|interview|focus\s*group|thematic|phenomenolog|coreq|srqr)\b/i.test(hay)) {
+    return {
+      key: "qualitative",
+      badge: "Qualitative Study Mode (COREQ/SRQR)",
+      shortTag: "Qualitative",
+      guideline: "COREQ / SRQR",
+      description: "Summarizes participant demographics & coding counts into compact Table 1 & Figure 1 with zero PII.",
+      runMlCv: false,
+    };
+  }
+  if (st === "case" || st === "care" || /\b(case\s*report|case\s*series|care\s*guideline)\b/i.test(hay)) {
+    return {
+      key: "case",
+      badge: "Case Report / Series Mode (CARE)",
+      shortTag: "Case Series",
+      guideline: "CARE",
+      description: "Summarizes de-identified clinical characteristics & outcomes into compact Table 1 & Figure 1.",
+      runMlCv: false,
+    };
+  }
+  if (st === "protocol" || st === "spirit" || /\b(protocol|spirit\s*2013|pilot\s*protocol)\b/i.test(hay)) {
+    return {
+      key: "protocol",
+      badge: "Study Protocol Mode (SPIRIT)",
+      shortTag: "Protocol",
+      guideline: "SPIRIT",
+      description: "Computes pilot/feasibility baseline summaries (Table 1) & Figure 1 directly from uploaded pilot data.",
+      runMlCv: false,
+    };
+  }
+  return {
+    key: "observational",
+    badge: "Observational & Epi Mode (STROBE)",
+    shortTag: "Cohort / Epi",
+    guideline: "STROBE",
+    description: "Auto-selects primary outcome/exposure & de-identified covariates, computes compact Table 1 with Holm-adjusted p-values + Figure 1 for STROBE reporting.",
+    runMlCv: false,
+  };
 }
 
 export interface AutoPlanSelection {
@@ -209,9 +312,10 @@ export async function runAutoAnalyse(
     .slice(0, 6)
     .map((r) => `- ${r.column}: ${r.test!.name}, p = ${fmtP(r.test!.p)}${r.p_holm !== null ? ` (Holm-adjusted p = ${fmtP(r.p_holm)})` : ""}`);
 
+  const modeProfile = detectAnalysisProfile(opts.studyType ?? "", opts.topic ?? "");
   let ml: AutoMlOutput | null = null;
-  if (isClinicalAiMlProject(opts.studyType ?? "", opts.topic ?? "")) {
-    opts.onProgress?.(`Training & 5-fold cross-validating Clinical AI/ML models for "${selection.groupCol}"…`);
+  if (modeProfile.runMlCv) {
+    opts.onProgress?.(`Training & 5-fold cross-validating ${modeProfile.shortTag} models for "${selection.groupCol}"…`);
     try {
       ml = await runAutoClinicalMl(
         file,
@@ -226,7 +330,7 @@ export async function runAutoAnalyse(
   }
 
   const statsSummaryText = [
-    `Verified On-Device Analysis Summary (N = ${totalN.toLocaleString("en-US")} records analysed; ${selection.skippedPii.length} PII/admin columns excluded):`,
+    `Verified On-Device ${modeProfile.guideline} Analysis Summary (${modeProfile.badge}; N = ${totalN.toLocaleString("en-US")} records analysed; ${selection.skippedPii.length} PII/admin columns excluded):`,
     `- Primary outcome / grouping variable: ${selection.groupCol} — ${groupBreakdown}`,
     sigFindings.length ? `Key statistical comparisons across ${selection.groupCol}:\n${sigFindings.join("\n")}` : "",
     ml ? `\n${ml.mlSummaryText}` : "",
