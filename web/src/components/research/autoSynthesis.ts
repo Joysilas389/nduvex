@@ -1,6 +1,6 @@
 import { ask, loadPrefs, PROXY } from "../../ai/client";
 import type { PaperMeta, ProjectAsset } from "../../project/types";
-import { isNonResearchJunk, type Paper } from "./library";
+import { addPapers, isNonResearchJunk, saveLibrary, search, type Paper } from "./library";
 
 export type StudyFamily =
   | "systematic"
@@ -37,6 +37,8 @@ export interface AutoSynthesisOpts {
   guideline?: string;
   assets?: ProjectAsset[];
   meta?: Partial<PaperMeta>;
+  /** Automatically run focused synonym queries across 7 databases when <8 primary studies survive screening. */
+  autoExpand?: boolean;
   onProgress?: (msg: string) => void;
 }
 
@@ -59,6 +61,8 @@ export interface SynthesisResult {
   resultsNotesText: string;
   methodsComplianceNote: string;
   keywordsLine: string;
+  autoFetchedCount: number;
+  autoQueriesUsed: string[];
 }
 
 const STOP = new Set([
@@ -415,6 +419,80 @@ export async function runAutonomousSynthesis(
     });
   }
 
+  // Autonomous Sparse-Reference Detection & Focused Query Expansion:
+  // If rigorous screening left <8 relevant primary studies, automatically run 3 focused synonym queries
+  // across all academic databases, save relevant primary studies into Source Library, and re-run once.
+  let autoFetchedCount = 0;
+  const autoQueriesUsed: string[] = [];
+  const shouldAutoExpand = opts.autoExpand ?? (typeof window !== "undefined");
+  if (shouldAutoExpand && included.length < 8 && topic.trim().length >= 8) {
+    opts.onProgress?.(`Only ${included.length} primary stud${included.length === 1 ? "y" : "ies"} survived screening — auto-running focused synonym queries…`);
+    const baseKws = topicKeywords(topic);
+    const synMap: Record<string, string[]> = {
+      iufd: ["stillbirth", "intrauterine fetal demise", "fetal death"],
+      stillbirth: ["intrauterine fetal death", "fetal demise"],
+      gdm: ["gestational diabetes", "diabetes in pregnancy"],
+      diabetes: ["gestational diabetes", "pregestational diabetes mellitus"],
+      prediction: ["risk factors", "prognostic model", "cohort"],
+      hypertension: ["preeclampsia", "hypertensive disorders of pregnancy"],
+      sepsis: ["septic shock", "bloodstream infection"],
+      mortality: ["survival", "death", "case fatality"],
+    };
+    const queries: string[] = [];
+    if (PROXY) {
+      try {
+        const qReply = await ask({
+          system:
+            "Generate exactly 3 distinct, focused academic database search queries (5–8 words each, no quotes or boolean punctuation) using clinical/MeSH synonyms to find PRIMARY cohort, case-control, RCT, or prediction studies for this topic. One query per line.",
+          user: `Topic: ${topic}\nPopulation: ${opts.meta?.population ?? ""}\nExposure: ${opts.meta?.exposure ?? ""}\nOutcome: ${opts.meta?.outcome ?? ""}`,
+          prefs: loadPrefs(),
+          signal: new AbortController().signal,
+          onText: () => {},
+        });
+        for (const l of qReply.split(/\r?\n/)) {
+          const clean = l.replace(/^[-*\d.)\s"']+/, "").replace(/["']+$/, "").trim();
+          if (clean.length >= 10 && clean.length <= 120) queries.push(clean);
+        }
+      } catch { /* fallback below */ }
+    }
+    if (queries.length < 2) {
+      const expanded = baseKws.flatMap((k) => synMap[k] ?? [k]);
+      const core = baseKws.slice(0, 4).join(" ");
+      queries.push(
+        `${expanded.slice(0, 4).join(" ")} cohort`,
+        `${core} risk factors predictors`,
+        `${expanded.slice(1, 5).join(" ")} clinical outcomes`,
+      );
+    }
+    const finalQueries = [...new Set(queries)].slice(0, 3);
+    const fetchedCandidates: Paper[] = [];
+    for (const q of finalQueries) {
+      autoQueriesUsed.push(q);
+      opts.onProgress?.(`Auto-fetching focused papers: "${q.slice(0, 48)}"…`);
+      try {
+        const res = await search("all", q, { excludeProtocols: family === "systematic" });
+        for (const p of res.papers) {
+          if (isNonResearchJunk(p)) continue;
+          if (family === "systematic" && /\b(systematic review|meta[- ]?analysis|scoping review|umbrella review|narrative review)\b/i.test(p.title)) continue;
+          const hay = `${p.title} ${p.abstract ?? ""}`.toLowerCase();
+          const hits = baseKws.filter((k) => hay.includes(k) || (synMap[k] ?? []).some((sy) => hay.includes(sy))).length;
+          if (hits >= Math.min(2, Math.max(1, baseKws.length))) {
+            fetchedCandidates.push(p);
+          }
+        }
+      } catch { /* non-fatal per query */ }
+    }
+    if (fetchedCandidates.length > 0) {
+      const merged = addPapers(lib, fetchedCandidates.slice(0, 30));
+      if (merged.added > 0) {
+        autoFetchedCount = merged.added;
+        try { saveLibrary(merged.list); } catch { /* ignore in non-browser */ }
+        const expandedRes = await runAutonomousSynthesis(merged.list, topic, { ...opts, autoExpand: false });
+        return { ...expandedRes, autoFetchedCount, autoQueriesUsed };
+      }
+    }
+  }
+
   const reasonCounts = new Map<string, number>();
   for (const ex of excluded) reasonCounts.set(ex.reason, (reasonCounts.get(ex.reason) ?? 0) + 1);
   const excludedReasons = [...reasonCounts.entries()].sort((a, b) => b[1] - a[1]);
@@ -648,5 +726,7 @@ export async function runAutonomousSynthesis(
     resultsNotesText: resultsNotesLines.filter(Boolean).join("\n"),
     methodsComplianceNote,
     keywordsLine,
+    autoFetchedCount,
+    autoQueriesUsed,
   };
 }

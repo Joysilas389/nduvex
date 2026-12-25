@@ -638,7 +638,8 @@ td.missing { color: var(--bs-secondary-color) !important; font-style: italic; ba
 
 /* 12 Art-Directed A0 Poster Templates (1190 × 1684 CSS px = 841 × 1189 mm) */
 .nd-pt { width: 1190px; height: 1684px; background: var(--pt-paper); color: var(--pt-ink); font-family: var(--pt-fb, "Helvetica Neue", ui-sans-serif, system-ui, -apple-system, sans-serif); display: flex; flex-direction: column; overflow: hidden; box-sizing: border-box; font-variant-numeric: tabular-nums lining-nums; }
-.nd-pt * { box-sizing: border-box; }
+.nd-pt * { box-sizing: border-box; min-width: 0; }
+.nd-pt p, .nd-pt h1, .nd-pt h2, .nd-pt h3, .nd-pt li, .nd-pt figcaption { overflow-wrap: break-word; }
 .nd-pt h1, .nd-pt h2, .nd-pt h3 { font-family: var(--pt-fh, var(--pt-fb, ui-sans-serif, system-ui, sans-serif)); }
 .nd-pt h1 { margin: 0; font-weight: 800; line-height: 1.05; letter-spacing: -0.025em; text-wrap: balance; }
 .nd-pt-title-hi { color: var(--pt-accent); }

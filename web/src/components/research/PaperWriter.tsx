@@ -372,7 +372,7 @@ export function PaperWriter() {
     try {
       const lib2 = loadLibrary();
       const topic = d.plan.title || d.plan.question || active?.meta.title || "";
-      const hasPending = peerReport.findings.some((f) => /pending|protocol|no findings|figure 1|table 1|table 2|flow-diagram|per-database|absent/i.test(f.message));
+      const hasPending = peerReport.findings.some((f) => /pending|protocol|no findings|figure 1|table 1|table 2|flow-diagram|per-database|absent|reference pool is sparse/i.test(f.message));
       let hasFigure = false;
       let hasTable = false;
       ed.state.doc.descendants((n) => {
@@ -380,11 +380,17 @@ export function PaperWriter() {
         if (n.type.name === "table") hasTable = true;
       });
 
-      // 1. Autonomously compute real counts, screen library / pull workspace assets, and embed Figure 1 + Table 1 + Table 2 if missing or pending.
+      // 1. Autonomously compute real counts, auto-expand focused synonym queries if sparse (<8 primary studies), and embed Figure 1 + Table 1 + Table 2.
       let syn = null;
       if ((hasPending || !hasFigure || !hasTable) && (lib2.length > 0 || assets.length > 0)) {
         syn = await runAutoSynthesis({ silent: true });
-        if (syn) applied.push(`Synthesized ${syn.designLabel}: embedded Figure 1 + Table 1 & Table 2 (${syn.included.length} verified primary studies) directly into Results`);
+        if (syn) {
+          if (syn.autoFetchedCount > 0) {
+            setLib(loadLibrary());
+            applied.push(`Auto-fetched +${syn.autoFetchedCount} focused primary papers across ${syn.autoQueriesUsed.length} synonym queries`);
+          }
+          applied.push(`Synthesized ${syn.designLabel}: embedded Figure 1 + Table 1 & Table 2 (${syn.included.length} verified primary studies) directly into Results`);
+        }
       }
 
       // 2. If AI proxy is active and Abstract / Methods / Conclusions / Editor Panel issues were flagged, fix ONLY the specific affected sections (NEVER overwrite Results / Study selection where Figure 1 & Tables live!).
@@ -1736,6 +1742,26 @@ export function PaperWriter() {
                         <button type="button" className="btn-close btn-sm" aria-label="Dismiss peer review" onClick={() => { setPeerReport(null); setPeerFixLog(null); }} />
                       </div>
                     </div>
+                    {peerReport.editorialStages?.length > 0 && (
+                      <div className="row g-1 mt-2">
+                        {peerReport.editorialStages.map((st, idx) => (
+                          <div key={st.agent} className="col-12 col-md-6">
+                            <div className="d-flex align-items-start gap-2 p-2 rounded border bg-white bg-opacity-75 h-100">
+                              <span
+                                className={`badge flex-shrink-0 mt-1 ${st.status === "pass" ? "text-bg-success" : st.status === "minor" ? "text-bg-warning" : "text-bg-danger"}`}
+                                style={{ fontSize: "0.65rem" }}
+                              >
+                                {idx + 1}. {st.status.toUpperCase()}
+                              </span>
+                              <div className="min-w-0">
+                                <div className="fw-semibold text-body" style={{ fontSize: "0.78rem" }}>{st.agent}</div>
+                                <div className="text-body-secondary" style={{ fontSize: "0.71rem" }}>{st.summary}</div>
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                     {peerFixStep && (
                       <div className="mt-2 px-2 py-1 rounded bg-white bg-opacity-75 text-primary fw-semibold">
                         <span className="spinner-border spinner-border-sm me-2" aria-hidden="true" />
