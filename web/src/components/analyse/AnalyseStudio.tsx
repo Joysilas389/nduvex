@@ -53,6 +53,7 @@ const ToolFallback = () => (
 
 import { readTab, writeTab } from "../../lib/tabState";
 import { runAutoAnalyse, type AutoAnalyseOutput } from "./autoAnalyse";
+import { isClinicalAiMlProject } from "./autoMl";
 
 const TOOL_KEYS: readonly Tool[] = TOOLS.map((t) => t.key);
 
@@ -73,9 +74,11 @@ export function AnalyseStudio({ p, file, onFile }: { p: DatasetProfile | null; f
   const apply = (x: Plan) => { setPlan((o) => ({ ...x, n: (o?.n ?? 0) + 1 })); setTool(x.tool); requestAnimationFrame(() => out.current?.scrollIntoView({ behavior: "smooth", block: "start" })); };
   const label = TOOLS.find((t) => t.key === tool)!.label;
 
+  const isMlStudy = isClinicalAiMlProject(active?.studyType || "", active?.meta.title || active?.name || "");
+
   const triggerAutoAnalyse = async () => {
     if (!p || !file || autoBusy) return;
-    setAutoBusy("Selecting clinical variables & running statistical tests…");
+    setAutoBusy(isMlStudy ? "Running Clinical AI/ML 5-fold CV & baseline tests…" : "Selecting clinical variables & running statistical tests…");
     setAutoErr("");
     try {
       const res = await runAutoAnalyse(p, file, {
@@ -84,7 +87,7 @@ export function AnalyseStudio({ p, file, onFile }: { p: DatasetProfile | null; f
         onProgress: (m) => setAutoBusy(m),
       });
       setAutoRes(res);
-      // Save real Table 1, Figure 1 SVG, and Verified Stats directly to Project so Paper Writer & Poster pick them up automatically!
+      // Save real Table 1, Figure 1 SVG, and Verified Stats (+ Table 2 ML Metrics & Figure 2 ROC/Calibration for Clinical AI/ML studies) directly to Project!
       publishAsset({
         kind: "table",
         title: `Table 1 — Baseline by ${res.selection.groupCol}`,
@@ -93,6 +96,16 @@ export function AnalyseStudio({ p, file, onFile }: { p: DatasetProfile | null; f
         targetSection: "Results",
         table: { header: res.tableHeader, rows: res.tableRows },
       });
+      if (res.ml) {
+        publishAsset({
+          kind: "table",
+          title: `Table 2 — Clinical AI/ML 5-Fold CV Performance`,
+          caption: res.ml.mlTableCaption,
+          sourceStudio: "analyse",
+          targetSection: "Results",
+          table: { header: res.ml.mlTableHeader, rows: res.ml.mlTableRows },
+        });
+      }
       publishAsset({
         kind: "figure",
         title: `Figure 1 — ${res.selection.groupCol} Distribution`,
@@ -102,9 +115,20 @@ export function AnalyseStudio({ p, file, onFile }: { p: DatasetProfile | null; f
         imageDataUrl: res.figureSvgDataUrl,
         widthMm: 155,
       });
+      if (res.ml) {
+        publishAsset({
+          kind: "figure",
+          title: `Figure 2 — ROC & Calibration Plot (5-Fold CV)`,
+          caption: res.ml.rocCalCaption,
+          sourceStudio: "analyse",
+          targetSection: "Results",
+          imageDataUrl: res.ml.rocCalSvgDataUrl,
+          widthMm: 160,
+        });
+      }
       publishAsset({
         kind: "stat_snippet",
-        title: `Verified Analysis Summary (${res.selection.groupCol})`,
+        title: res.ml ? `Verified Clinical AI/ML & Baseline Summary (${res.selection.groupCol})` : `Verified Analysis Summary (${res.selection.groupCol})`,
         caption: res.selection.rationale,
         sourceStudio: "analyse",
         targetSection: "Results",
@@ -117,7 +141,15 @@ export function AnalyseStudio({ p, file, onFile }: { p: DatasetProfile | null; f
         cautions: [],
         settings: { group: res.selection.groupCol, variables: [...res.selection.numbers, ...res.selection.labels] },
       });
-      logAgent("analytic", "Autonomous on-device analysis", `Computed Table 1 + Figure 1 grouped by ${res.selection.groupCol} (saved to Project)`, "done", "analyse");
+      logAgent(
+        "analytic",
+        res.ml ? "Autonomous Clinical AI/ML & baseline analysis" : "Autonomous on-device analysis",
+        res.ml
+          ? `Computed Table 1, Table 2 (AUROC ${res.ml.models[0].auroc.toFixed(3)}), Figure 1 & Figure 2 (ROC/Calibration) for ${res.selection.groupCol}`
+          : `Computed Table 1 + Figure 1 grouped by ${res.selection.groupCol} (saved to Project)`,
+        "done",
+        "analyse",
+      );
     } catch (e) {
       setAutoErr(e instanceof Error ? e.message : "Auto-analysis failed");
     } finally {
@@ -159,19 +191,34 @@ export function AnalyseStudio({ p, file, onFile }: { p: DatasetProfile | null; f
             <div className="card-body py-2 px-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
               <div className="small">
                 <strong className="text-primary"><i className="bi bi-stars me-1" />Autonomous Analysis Agent</strong>
-                <span className="text-body-secondary ms-2">Auto-selects clinical outcome &amp; de-identified variables, runs statistical tests on-device, and saves Table 1 + Figure 1 to your Paper — or pick any tool manually below.</span>
+                {isMlStudy && <span className="badge text-bg-primary ms-2">Clinical AI/ML Mode (TRIPOD+AI)</span>}
+                <span className="text-body-secondary ms-2">
+                  {isMlStudy
+                    ? "Auto-selects clinical target & de-identified predictors, runs baseline Table 1 + leak-free 5-fold CV ML models (AUROC, Calibration, DCA) on-device, and saves Tables 1–2 & Figures 1–2 to your Paper."
+                    : "Auto-selects clinical outcome & de-identified variables, runs statistical tests on-device, and saves Table 1 + Figure 1 to your Paper — or pick any tool manually below."}
+                </span>
               </div>
               <button type="button" className="btn btn-primary btn-sm flex-shrink-0" disabled={Boolean(autoBusy)} onClick={() => void triggerAutoAnalyse()}>
-                <i className={`bi ${autoBusy ? "bi-hourglass-split" : "bi-magic"} me-1`} />{autoBusy || "Auto-Analyse with AI"}
+                <i className={`bi ${autoBusy ? "bi-hourglass-split" : "bi-magic"} me-1`} />{autoBusy || (isMlStudy ? "Auto-Analyse Clinical AI/ML" : "Auto-Analyse with AI")}
               </button>
             </div>
             {autoErr && <div className="alert alert-danger py-1 px-3 mx-3 mb-2 small">{autoErr}</div>}
             {autoRes && !autoBusy && (
               <div className="alert alert-success py-2 px-3 mx-3 mb-2 small">
-                <div className="fw-semibold mb-1"><i className="bi bi-check-circle-fill me-1" />Saved Table 1, Figure 1 &amp; Verified Stats to your Project!</div>
+                <div className="fw-semibold mb-1">
+                  <i className="bi bi-check-circle-fill me-1" />
+                  {autoRes.ml
+                    ? `Saved Table 1, Table 2 (ML 5-Fold CV: AUROC ${autoRes.ml.models[0].auroc.toFixed(3)}, Brier ${autoRes.ml.models[0].brier.toFixed(3)}), Figure 1 & Figure 2 (ROC + Calibration) to your Project!`
+                    : "Saved Table 1, Figure 1 & Verified Stats to your Project!"}
+                </div>
                 <div className="mb-1">{autoRes.selection.rationale}</div>
+                {autoRes.ml && (
+                  <div className="mb-1">
+                    <strong>Clinical AI/ML Target:</strong> {autoRes.ml.positiveDefinition} ({autoRes.ml.nPositive}/{autoRes.ml.nTotal} events, {(autoRes.ml.prevalence * 100).toFixed(1)}%) · <strong>LogReg AUROC:</strong> {autoRes.ml.models[0].auroc.toFixed(3)} (95% CI {autoRes.ml.models[0].aurocCiLow.toFixed(3)}–{autoRes.ml.models[0].aurocCiHigh.toFixed(3)}) · <strong>Sens/Spec:</strong> {(autoRes.ml.models[0].sensitivity * 100).toFixed(1)}% / {(autoRes.ml.models[0].specificity * 100).toFixed(1)}%
+                  </div>
+                )}
                 <div className="text-body-secondary" style={{ fontSize: "0.78rem" }}>
-                  You can now switch to <strong>Research → Paper</strong> and click <strong>Auto-Synthesize</strong> or <strong>AI writes the whole paper</strong>—your real Table 1 &amp; Figure 1 will embed automatically (or tweak any manual tool below).
+                  You can now switch to <strong>Research → Paper</strong> and click <strong>Auto-Synthesize</strong> or <strong>AI writes the whole paper</strong>—all verified tables &amp; figures will embed automatically.
                 </div>
               </div>
             )}
