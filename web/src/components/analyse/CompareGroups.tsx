@@ -66,11 +66,18 @@ export function CompareGroups({ p, file, preset }: { p: DatasetProfile; file: Fi
     [p, beh],
   );
   const defaultGroup = useMemo(() => {
-    const by = [...groupCols].sort((a, b) => a.missing - b.missing || Math.abs(a.distinct - 3) - Math.abs(b.distinct - 3));
+    const clean = groupCols.filter((c) => !/^(?:no\.?|id)$|\b(entered|reviewed|created|updated|phone|name|address)\b/i.test(c.name));
+    const pool = clean.length ? clean : groupCols;
+    const by = [...pool].sort((a, b) => a.missing - b.missing || Math.abs(a.distinct - 3) - Math.abs(b.distinct - 3));
     return by[0]?.name ?? "";
   }, [groupCols]);
   const [group, setGroup] = useState(() => presetName(preset?.group, groupCols) ?? defaultGroup);
-  const [chosen, setChosen] = useState<Set<string>>(() => new Set(presetNames(preset?.variables, varCols) ?? varCols.slice(0, DEFAULT_VARS + 1).map((v) => v.name)));
+  const [chosen, setChosen] = useState<Set<string>>(() => {
+    const pre = presetNames(preset?.variables, varCols);
+    if (pre) return new Set(pre);
+    const nonPii = varCols.filter((v) => !/^(?:no\.?|id|mrn)$|\b(first[\s_-]?name|last[\s_-]?name|full[\s_-]?name|phone|mobile|tel|contact|email|address|entered[\s_-]?by|reviewed[\s_-]?by|remarks?|notes?)\b/i.test(v.name));
+    return new Set((nonPii.length ? nonPii : varCols).slice(0, DEFAULT_VARS + 1).map((v) => v.name));
+  });
   const [picker, setPicker] = useState(false);
   const [q, setQ] = useState("");
   const [res, setRes] = useState<{ c: Comparison; ms: number } | null>(null);
