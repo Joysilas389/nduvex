@@ -52,22 +52,78 @@ const ToolFallback = () => (
 );
 
 import { readTab, writeTab } from "../../lib/tabState";
+import { runAutoAnalyse, type AutoAnalyseOutput } from "./autoAnalyse";
 
 const TOOL_KEYS: readonly Tool[] = TOOLS.map((t) => t.key);
 
 /** The analytics studio: tools on the left, the working surface on the right. */
 export function AnalyseStudio({ p, file, onFile }: { p: DatasetProfile | null; file: File | null; onFile: (f: File) => void }) {
-  const { publishAsset, sendAssetToPaper, logAgent } = useProject();
+  const { active, publishAsset, sendAssetToPaper, logAgent } = useProject();
   const reduce = useReducedMotion();
   const [tool, setToolState] = useState<Tool>(() => readTab("nduvex-tab-analyse", TOOL_KEYS, p ? "compare" : "epicalc"));
   const setTool = (t: Tool) => { writeTab("nduvex-tab-analyse", t); setToolState(t); };
   const out = useRef<HTMLDivElement>(null);
   // Settings applied from a plan; the count remounts the tool so it starts from them.
   const [plan, setPlan] = useState<(Plan & { n: number }) | null>(null);
+  const [autoBusy, setAutoBusy] = useState("");
+  const [autoErr, setAutoErr] = useState("");
+  const [autoRes, setAutoRes] = useState<AutoAnalyseOutput | null>(null);
   const preset = plan?.tool === tool ? plan.settings : undefined;
   const pkey = `${tool}-${plan?.tool === tool ? plan.n : 0}`;
   const apply = (x: Plan) => { setPlan((o) => ({ ...x, n: (o?.n ?? 0) + 1 })); setTool(x.tool); requestAnimationFrame(() => out.current?.scrollIntoView({ behavior: "smooth", block: "start" })); };
   const label = TOOLS.find((t) => t.key === tool)!.label;
+
+  const triggerAutoAnalyse = async () => {
+    if (!p || !file || autoBusy) return;
+    setAutoBusy("Selecting clinical variables & running statistical tests…");
+    setAutoErr("");
+    try {
+      const res = await runAutoAnalyse(p, file, {
+        topic: active?.meta.title || active?.name || "",
+        studyType: active?.studyType || "",
+        onProgress: (m) => setAutoBusy(m),
+      });
+      setAutoRes(res);
+      // Save real Table 1, Figure 1 SVG, and Verified Stats directly to Project so Paper Writer & Poster pick them up automatically!
+      publishAsset({
+        kind: "table",
+        title: `Table 1 — Baseline by ${res.selection.groupCol}`,
+        caption: res.tableCaption,
+        sourceStudio: "analyse",
+        targetSection: "Results",
+        table: { header: res.tableHeader, rows: res.tableRows },
+      });
+      publishAsset({
+        kind: "figure",
+        title: `Figure 1 — ${res.selection.groupCol} Distribution`,
+        caption: res.figureCaption,
+        sourceStudio: "analyse",
+        targetSection: "Results",
+        imageDataUrl: res.figureSvgDataUrl,
+        widthMm: 155,
+      });
+      publishAsset({
+        kind: "stat_snippet",
+        title: `Verified Analysis Summary (${res.selection.groupCol})`,
+        caption: res.selection.rationale,
+        sourceStudio: "analyse",
+        targetSection: "Results",
+        text: res.statsSummaryText,
+      });
+      // Also sync manual Compare Groups tool to the exact AI-selected group & clean variables so the user can inspect/tweak manually too!
+      apply({
+        tool: "compare",
+        why: res.selection.rationale,
+        cautions: [],
+        settings: { group: res.selection.groupCol, variables: [...res.selection.numbers, ...res.selection.labels] },
+      });
+      logAgent("analytic", "Autonomous on-device analysis", `Computed Table 1 + Figure 1 grouped by ${res.selection.groupCol} (saved to Project)`, "done", "analyse");
+    } catch (e) {
+      setAutoErr(e instanceof Error ? e.message : "Auto-analysis failed");
+    } finally {
+      setAutoBusy("");
+    }
+  };
   return (
     <div className="row g-3">
       <div className="col-lg-3">
@@ -98,6 +154,29 @@ export function AnalyseStudio({ p, file, onFile }: { p: DatasetProfile | null; f
         <p className="small text-body-secondary mt-3 mb-0"><i className="bi bi-lock-fill me-1" />Every calculation runs in the NDUVEX engine on this device.</p>
       </div>
       <div className="col-lg-9 min-w-0">
+        {p && file && (
+          <div className="card shadow-sm border-primary-subtle mb-3">
+            <div className="card-body py-2 px-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
+              <div className="small">
+                <strong className="text-primary"><i className="bi bi-stars me-1" />Autonomous Analysis Agent</strong>
+                <span className="text-body-secondary ms-2">Auto-selects clinical outcome &amp; de-identified variables, runs statistical tests on-device, and saves Table 1 + Figure 1 to your Paper — or pick any tool manually below.</span>
+              </div>
+              <button type="button" className="btn btn-primary btn-sm flex-shrink-0" disabled={Boolean(autoBusy)} onClick={() => void triggerAutoAnalyse()}>
+                <i className={`bi ${autoBusy ? "bi-hourglass-split" : "bi-magic"} me-1`} />{autoBusy || "Auto-Analyse with AI"}
+              </button>
+            </div>
+            {autoErr && <div className="alert alert-danger py-1 px-3 mx-3 mb-2 small">{autoErr}</div>}
+            {autoRes && !autoBusy && (
+              <div className="alert alert-success py-2 px-3 mx-3 mb-2 small">
+                <div className="fw-semibold mb-1"><i className="bi bi-check-circle-fill me-1" />Saved Table 1, Figure 1 &amp; Verified Stats to your Project!</div>
+                <div className="mb-1">{autoRes.selection.rationale}</div>
+                <div className="text-body-secondary" style={{ fontSize: "0.78rem" }}>
+                  You can now switch to <strong>Research → Paper</strong> and click <strong>Auto-Synthesize</strong> or <strong>AI writes the whole paper</strong>—your real Table 1 &amp; Figure 1 will embed automatically (or tweak any manual tool below).
+                </div>
+              </div>
+            )}
+          </div>
+        )}
         {p && PROXY && !NO_DATA_TOOLS.has(tool) && tool !== "charts" && tool !== "procedures" && tool !== "builder" && <AnalysisPlanner p={p} onApply={apply} />}
         <AnimatePresence mode="wait" initial={false}>
           <motion.div key={pkey} ref={out} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.22, ease: EASE_SCI }}>
