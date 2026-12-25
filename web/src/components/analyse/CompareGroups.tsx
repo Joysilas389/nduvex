@@ -47,7 +47,24 @@ export function tableRows(c: Comparison, dec: (col: string) => number): { cells:
     } else {
       out.push({ head: true, cells: [`${r.column}, n (%)`, ...Array(k).fill(""), r.test ? fmtP(r.test.p) + holm : "–"] });
       const tot = c.groups.map((_, j) => r.counts.reduce((a, row) => a + row[j], 0));
-      r.levels.forEach((l, i) => out.push({ sub: true, cells: [l, ...r.counts[i].map((n, j) => `${int(n)} (${pctOf(n, tot[j])})`), ""] }));
+      const ranked = r.levels
+        .map((l, i) => ({ l, row: r.counts[i], sum: r.counts[i].reduce((a, b) => a + b, 0) }))
+        .sort((a, b) => b.sum - a.sum);
+      const MAX_LEVELS = 6;
+      const shown = ranked.length > MAX_LEVELS ? ranked.slice(0, 5) : ranked;
+      const collapsed = ranked.length > MAX_LEVELS ? ranked.slice(5) : [];
+      shown.forEach(({ l, row }) => out.push({ sub: true, cells: [l, ...row.map((n, j) => `${int(n)} (${pctOf(n, tot[j])})`), ""] }));
+      if (collapsed.length) {
+        const otherCounts = c.groups.map((_, j) => collapsed.reduce((a, item) => a + item.row[j], 0));
+        out.push({
+          sub: true,
+          cells: [
+            `Other (${collapsed.length} categories)`,
+            ...otherCounts.map((n, j) => `${int(n)} (${pctOf(n, tot[j])})`),
+            "",
+          ],
+        });
+      }
       if (r.missing.some((m) => m > 0)) out.push({ sub: true, cells: ["Missing", ...r.missing.map((m) => int(m)), ""] });
     }
   }
