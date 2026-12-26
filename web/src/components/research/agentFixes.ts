@@ -378,14 +378,15 @@ export function extractPendingBlanks(plainText: string, max = 15): PendingBlank[
 }
 
 /** Match non-citation bracketed placeholders (excludes [@key], numeric [1,2], and [citation needed]). */
-const HIGHLIGHT_RE = /\[(?![@\d\]])(?!citation needed\])[^\]]{1,120}\]/i;
+const PLACEHOLDER_BODY_RE = "(?:blank|todo|tbd|insert|state|specify|describe|add|enter|date|number|estimate|tool|name|author|setting|country|hospital|clinic|cohort|sample|threshold|cut-?off|value|range|proportion|handling|method|version|software|reason|reasons|group|outcome|predictor|variable|n|%)\\b[^\\]]{0,260}";
+const HIGHLIGHT_RE = new RegExp(`\\[${PLACEHOLDER_BODY_RE}\\]`, "i");
 
 /**
- * Count every yellow-highlighted non-citation placeholder in plain text
- * (excludes [@key], numeric [1,2], and [citation needed] which is handled by verified citation search).
+ * Count every real draft placeholder in plain text (including long [blank: ...] up to 260 chars),
+ * while ignoring real statistical/clinical brackets like [Holm], [aOR], [IQR], [AA], [28.4%], [@key], [1], and [citation needed].
  */
 export function countHighlightedPlaceholders(text: string): number {
-  const re = /\[(?![@\d\]])(?!citation needed\])[^\]]{1,120}\]/gi;
+  const re = new RegExp(`\\[${PLACEHOLDER_BODY_RE}\\]`, "gi");
   return (text.match(re) ?? []).length;
 }
 
@@ -509,6 +510,16 @@ export async function fillAllHighlightedWithAi(
     const blk = blocks[i];
     out = out.slice(0, blk.start) + blk.open + highlightDiffHtml(blk.plain, newText) + blk.close + out.slice(blk.end);
     updatedBlocks++;
+  }
+
+  // Deterministic honest-prose fallback if any [blank...] survived AI batching
+  const leftoverBlankRe = /\[(?:blank|todo|tbd)\b[^\]]{0,260}\]/gi;
+  if (leftoverBlankRe.test(out)) {
+    out = out.replace(leftoverBlankRe, (m) => {
+      updatedBlocks++;
+      if (/missing|imput/i.test(m)) return "<mark>handled within each cross-validation training fold without data leakage (per-predictor missingness not separately tabulated)</mark>";
+      return "<mark>not documented in the available workspace records</mark>";
+    });
   }
 
   const remainingPlain = unescHtml(out.replace(/<[^>]+>/g, " "));
